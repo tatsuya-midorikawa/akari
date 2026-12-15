@@ -1,6 +1,6 @@
 # akari (灯り)
 
-**akari (灯り)** は、Tsuzuri 言語向けの関数型デスクトップ UI フレームワークです。[GPUI](https://github.com/zed-industries/gpui) の GPU プリミティブ描画アーキテクチャを参考に、Tsuzuri の静的純粋性検査（`pure def`）・所有権・パイプライン演算子 `|>` に合わせた API を提供します。
+**akari (灯り)** は、Tsuzuri 言語向けの関数型デスクトップ UI フレームワークです。Tsuzuri の静的純粋性検査（`pure def`）・所有権・パイプライン演算子 `|>` に合わせた API を提供します。
 
 ## 特徴
 
