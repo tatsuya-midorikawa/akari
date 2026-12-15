@@ -1,0 +1,377 @@
+namespace Akari
+
+/// レイアウト計算後の矩形要素です。
+record PlacedBox {
+    id: string,
+    bounds: Geom.Bounds,
+    style: Style,
+    is_focused_input: bool,
+}
+
+/// レイアウト計算後のテキスト要素です。
+record PlacedText {
+    input_id: string,
+    text: string,
+    bounds: Geom.Bounds,
+    color: Color,
+    font_size: f64,
+    marked: Maybe<(i64 * i64)>,
+    caret_index: Maybe<i64>,
+}
+
+/// ヒットテストおよび入力ディスパッチ対象のスロットです。
+record InteractiveSlot<'msg> {
+    id: string,
+    is_text_input: bool,
+    current_value: string,
+    bounds: Geom.Bounds,
+    event: Maybe<Node.Event<'msg>>,
+}
+
+/// 1 フレーム分のレイアウト計算結果です。
+record LayoutResult<'msg> {
+    viewport: Geom.Size,
+    boxes: [PlacedBox],
+    texts: [PlacedText],
+    slots: Vec<InteractiveSlot<'msg>>,
+}
+
+/// UTF-16 コード単位幅を用いた決定論的なテキスト計測関数です（ヘッドレス検証およびフォールバック用）。
+pure def estimate_char_advance :: i16u -> f64 -> f64 = \unit font_size ->
+    if unit >= 0xd800i16u && unit <= 0xdbffi16u then
+        font_size * 1.0
+    else
+        if unit >= 0xdc00i16u && unit <= 0xdfffi16u then
+            0.0
+        else
+            if unit < 0x0080i16u then font_size * 0.56 else font_size * 1.0
+
+pure def fallback_advance_to :: ref string -> f64 -> i64 -> f64 = \text font_size utf16_idx ->
+    let limit = if utf16_idx < 0 then 0 else if utf16_idx > text.length then text.length else utf16_idx
+    let mut i = 0
+    let mut x = 0.0
+    while i < limit do
+        x = x + estimate_char_advance text[i] font_size
+        i = i + 1
+    x
+
+pure def fallback_measure :: ref string -> f64 -> Geom.Size = \text font_size ->
+    let w = fallback_advance_to text font_size text.length
+    let h = font_size * 1.35
+    Geom.size w h
+
+private union MeasuredNode<'msg> =
+    | MEmpty of Geom.Size
+    | MText of (Geom.Size * Node.TextData)
+    | MInput of (Geom.Size * Node.InputData<'msg>)
+    | MBox of (Geom.Size * Style * string * Vec<Node.Event<'msg>> * Vec<MeasuredNode<'msg>>)
+
+private pure def measured_size_and_grow :: ref MeasuredNode<'msg> -> (Geom.Size * f64) = \mnode ->
+    match mnode with
+    | MEmpty sz -> (sz, 0.0)
+    | MText (sz, d) -> (sz, d.style.flex_grow)
+    | MInput (sz, { style = st }) -> (sz, st.flex_grow)
+    | MBox (sz, st, _, _, _) -> (sz, st.flex_grow)
+
+private pure def measured_explicit_size :: ref MeasuredNode<'msg> -> (Maybe<f64> * Maybe<f64> * bool) = \mnode ->
+    match mnode with
+    | MEmpty _ -> (Maybe.None, Maybe.None, false)
+    | MText (_, d) -> (d.style.width, d.style.height, false)
+    | MInput (_, { style = st }) -> (st.width, st.height, true)
+    | MBox (_, st, _, _, _) -> (st.width, st.height, true)
+
+private def rec measure_tree ::
+    own (ref string -> f64 -> Geom.Size) ->
+    ref ImeState ->
+    own Node<'msg> ->
+    MeasuredNode<'msg> =
+    \measure ime node ->
+        match node with
+        | Node.Empty -> MEmpty (Geom.size 0.0 0.0)
+        | Node.Text d ->
+            let m = measure (ref d.content) d.style.font_size
+            let w = Maybe.or m.width d.style.width
+            let h = Maybe.or m.height d.style.height
+            MText (Geom.size w h, d)
+        | Node.TextInput d ->
+            let active = ime.focused_id == d.id && d.id != ""
+            let m =
+                if active then
+                    if ime.buffer == "" then
+                        measure (ref d.placeholder) d.style.font_size
+                    else
+                        measure (ref ime.buffer) d.style.font_size
+                else
+                    if d.value == "" then
+                        measure (ref d.placeholder) d.style.font_size
+                    else
+                        measure (ref d.value) d.style.font_size
+            let pad = d.style.padding
+            let min_w = m.width + pad.left + pad.right + 4.0
+            let min_h = d.style.font_size * 1.35 + pad.top + pad.bottom
+            let w = Maybe.or (if min_w < 180.0 then 180.0 else min_w) d.style.width
+            let h = Maybe.or min_h d.style.height
+            MInput (Geom.size w h, d)
+        | Node.Box d ->
+            let st = d.style
+            let pad = st.padding
+            let count = Vec.len (ref d.children)
+            let mut rev_src: Vec<Node<'msg>> = Vec.with_cap count
+            let mut src_kids = d.children
+            while not (Vec.is_empty (ref src_kids)) do
+                match Vec.pop_mut (ref mut src_kids) with
+                | Maybe.Some ch -> Vec.push ch (ref mut rev_src)
+                | Maybe.None -> ()
+            let mut measured_kids: Vec<MeasuredNode<'msg>> = Vec.with_cap count
+            let mut main_sum = 0.0
+            let mut cross_max = 0.0
+            while not (Vec.is_empty (ref rev_src)) do
+                match Vec.pop_mut (ref mut rev_src) with
+                | Maybe.Some ch ->
+                    let mch = measure_tree measure ime ch
+                    let (csz, _) = measured_size_and_grow (ref mch)
+                    match st.direction with
+                    | Style.Direction.Row ->
+                        main_sum = main_sum + csz.width
+                        if csz.height > cross_max then cross_max = csz.height else ()
+                    | Style.Direction.Column ->
+                        main_sum = main_sum + csz.height
+                        if csz.width > cross_max then cross_max = csz.width else ()
+                    Vec.push mch (ref mut measured_kids)
+                | Maybe.None -> ()
+            let gaps = if count > 1 then st.gap * ((count - 1) as f64) else 0.0
+            let (auto_w, auto_h) =
+                match st.direction with
+                | Style.Direction.Row ->
+                    (main_sum + gaps + pad.left + pad.right, cross_max + pad.top + pad.bottom)
+                | Style.Direction.Column ->
+                    (cross_max + pad.left + pad.right, main_sum + gaps + pad.top + pad.bottom)
+            let w = Maybe.or auto_w st.width
+            let h = Maybe.or auto_h st.height
+            MBox (Geom.size w h, st, d.id, d.events, measured_kids)
+
+private def push_events ::
+    own string ->
+    bool ->
+    own string ->
+    Geom.Bounds ->
+    own Vec<Node.Event<'msg>> ->
+    own Vec<InteractiveSlot<'msg>> ->
+    Vec<InteractiveSlot<'msg>> =
+    \slot_id is_input cur_val b evs slots ->
+        let mut src = evs
+        let mut acc = slots
+        if is_input && Vec.is_empty (ref src) then
+            let slot = InteractiveSlot {
+                id: slot_id,
+                is_text_input: true,
+                current_value: cur_val,
+                bounds: b,
+                event: Maybe.None,
+            }
+            acc |> Vec.add slot
+        else
+            while not (Vec.is_empty (ref src)) do
+                match Vec.pop_mut (ref mut src) with
+                | Maybe.Some ev ->
+                    let slot = InteractiveSlot {
+                        id: $"{slot_id}",
+                        is_text_input: is_input,
+                        current_value: $"{cur_val}",
+                        bounds: b,
+                        event: Maybe.Some ev,
+                    }
+                    acc = acc |> Vec.add slot
+                | Maybe.None -> ()
+            acc
+
+private record LayoutAcc<'msg> {
+    boxes: Vec<PlacedBox>,
+    texts: Vec<PlacedText>,
+    slots: Vec<InteractiveSlot<'msg>>,
+}
+
+private def rec place_measured ::
+    ref ImeState ->
+    Geom.Bounds ->
+    own MeasuredNode<'msg> ->
+    own LayoutAcc<'msg> ->
+    LayoutAcc<'msg> =
+    \ime rect mnode acc_in ->
+        match mnode with
+        | MEmpty _ -> acc_in
+        | MText (_, d) ->
+            if d.content != "" then
+                let pt = PlacedText {
+                    input_id: "",
+                    text: d.content,
+                    bounds: rect,
+                    color: d.style.text_color,
+                    font_size: d.style.font_size,
+                    marked: Maybe.None,
+                    caret_index: Maybe.None,
+                }
+                let next_texts = acc_in.texts |> Vec.add pt
+                { acc_in with texts = next_texts }
+            else
+                acc_in
+        | MInput (_, d) ->
+            let input_id = d.id
+            let placeholder = d.placeholder
+            let raw_val = d.value
+            let st = d.style
+            let evs = d.events
+            let active = ime.focused_id == input_id && input_id != ""
+            let effective_val = if active then $"{ime.buffer}" else raw_val
+            let pb = PlacedBox {
+                id: $"{input_id}",
+                bounds: rect,
+                style: st,
+                is_focused_input: active,
+            }
+            let inner = Geom.inset st.padding rect
+            let showing_placeholder = effective_val == ""
+            let display_text = if showing_placeholder then placeholder else $"{effective_val}"
+            let txt_color =
+                if showing_placeholder then
+                    Color.hex 0x64748b
+                else
+                    st.text_color
+            let marked_opt = if active then ime.marked else Maybe.None
+            let caret_opt =
+                if active then
+                    Maybe.Some (ImeState.clamp_index effective_val.length ime.selected_loc)
+                else
+                    Maybe.None
+            let pt = PlacedText {
+                input_id: $"{input_id}",
+                text: display_text,
+                bounds: inner,
+                color: txt_color,
+                font_size: st.font_size,
+                marked: marked_opt,
+                caret_index: caret_opt,
+            }
+            let next_boxes = acc_in.boxes |> Vec.add pb
+            let next_texts = acc_in.texts |> Vec.add pt
+            let next_slots = push_events input_id true effective_val rect evs acc_in.slots
+            LayoutAcc { boxes: next_boxes, texts: next_texts, slots: next_slots }
+        | MBox (_, st, node_id, evs, kids) ->
+            let pb = PlacedBox {
+                id: $"{node_id}",
+                bounds: rect,
+                style: st,
+                is_focused_input: false,
+            }
+            let init_boxes = acc_in.boxes |> Vec.add pb
+            let mut acc = { acc_in with boxes = init_boxes }
+            let inner = Geom.inset st.padding rect
+            let count = Vec.len (ref kids)
+            let mut base_sizes: Vec<Geom.Size> = Vec.with_cap count
+            let mut grows: Vec<f64> = Vec.with_cap count
+            let mut fixed_main = 0.0
+            let mut grow_total = 0.0
+            let mut i = 0
+            while i < count do
+                let c_ref = Vec.at i (ref kids)
+                let (csz, g) = measured_size_and_grow c_ref
+                Vec.push csz (ref mut base_sizes)
+                Vec.push g (ref mut grows)
+                match st.direction with
+                | Style.Direction.Row -> fixed_main = fixed_main + csz.width
+                | Style.Direction.Column -> fixed_main = fixed_main + csz.height
+                grow_total = grow_total + g
+                i = i + 1
+            let total_gaps = if count > 1 then st.gap * ((count - 1) as f64) else 0.0
+            let avail_main =
+                match st.direction with
+                | Style.Direction.Row -> inner.size.width - fixed_main - total_gaps
+                | Style.Direction.Column -> inner.size.height - fixed_main - total_gaps
+            let extra_main = if avail_main > 0.0 then avail_main else 0.0
+            let mut children_rev: Vec<MeasuredNode<'msg>> = Vec.with_cap count
+            let mut src_kids = kids
+            while not (Vec.is_empty (ref src_kids)) do
+                match Vec.pop_mut (ref mut src_kids) with
+                | Maybe.Some ch -> Vec.push ch (ref mut children_rev)
+                | Maybe.None -> ()
+            let mut cursor =
+                match st.direction with
+                | Style.Direction.Row -> inner.origin.x
+                | Style.Direction.Column -> inner.origin.y
+            let mut k = 0
+            while k < count do
+                match Vec.pop_mut (ref mut children_rev) with
+                | Maybe.Some child ->
+                    let bsz = deref (Vec.at k (ref base_sizes))
+                    let g = deref (Vec.at k (ref grows))
+                    let (exp_w, exp_h, stretch_col) = measured_explicit_size (ref child)
+                    let share =
+                        if grow_total > 0.0 && g > 0.0 then
+                            extra_main * (g / grow_total)
+                        else
+                            0.0
+                    let child_rect =
+                        match st.direction with
+                        | Style.Direction.Row ->
+                            let w = bsz.width + share
+                            let h = Maybe.or bsz.height exp_h
+                            let r = Geom.bounds cursor inner.origin.y w h
+                            cursor = cursor + w + st.gap
+                            r
+                        | Style.Direction.Column ->
+                            let h = bsz.height + share
+                            let w =
+                                if stretch_col then
+                                    Maybe.or inner.size.width exp_w
+                                else
+                                    bsz.width
+                            let r = Geom.bounds inner.origin.x cursor w h
+                            cursor = cursor + h + st.gap
+                            r
+                    acc = place_measured ime child_rect child acc
+                | Maybe.None -> ()
+                k = k + 1
+            let next_slots = push_events node_id false "" rect evs acc.slots
+            { acc with slots = next_slots }
+
+/// ルートノードとビューポート寸法からレイアウト結果と対話スロットを計算します。
+def compute ::
+    own (ref string -> f64 -> Geom.Size) ->
+    ref ImeState ->
+    Geom.Size ->
+    own Node<'msg> ->
+    LayoutResult<'msg> =
+    \measure ime viewport root ->
+        let measured = measure_tree measure ime root
+        let root_rect = Geom.bounds 0.0 0.0 viewport.width viewport.height
+        let init_acc = LayoutAcc {
+            boxes: Vec.empty(),
+            texts: Vec.empty(),
+            slots: Vec.empty(),
+        }
+        let fin = place_measured ime root_rect measured init_acc
+        LayoutResult {
+            viewport: viewport,
+            boxes: Vec.to_array fin.boxes,
+            texts: Vec.to_array fin.texts,
+            slots: fin.slots,
+        }
+
+test "flexbox row column padding gap and grow" =
+    let tree: Node<i64> =
+        Node.col [
+            Node.row [
+                Node.col [] |> Node.id "fixed" |> Node.width 80.0 |> Node.height 30.0,
+                Node.col [] |> Node.id "flex" |> Node.grow 1.0 |> Node.height 30.0,
+            ] |> Node.gap 10.0,
+        ]
+        |> Node.padding 20.0
+    let ime = ImeState.empty ()
+    let res = compute fallback_measure (ref ime) (Geom.size 300.0 200.0) tree
+    assert (res.boxes.length == 4)
+    let fixed_box = ref res.boxes[2]
+    let flex_box = ref res.boxes[3]
+    assert (fixed_box.id == "fixed" && fixed_box.bounds.origin.x == 20.0)
+    assert (fixed_box.bounds.size.width == 80.0)
+    assert (flex_box.id == "flex" && flex_box.bounds.origin.x == 110.0)
+    assert (flex_box.bounds.size.width == 170.0)

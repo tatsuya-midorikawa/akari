@@ -1,0 +1,839 @@
+namespace Akari::MacOS
+
+using Akari
+
+@c_layout
+record MTLOrigin {
+    x: i64u,
+    y: i64u,
+    z: i64u,
+}
+
+@c_layout
+record MTLSize {
+    width: i64u,
+    height: i64u,
+    depth: i64u,
+}
+
+@c_layout
+record MTLRegion {
+    origin: MTLOrigin,
+    size: MTLSize,
+}
+
+@c_layout
+record MTLClearColor {
+    red: f64,
+    green: f64,
+    blue: f64,
+    alpha: f64,
+}
+
+@trusted
+@count(2, none)
+extern "memcpy" def memcpy_from_f32 :: i64u -> ref [f32] -> i64u -> i64u
+
+@trusted
+@count(2, none)
+extern "memcpy" def memcpy_from_u8 :: i64u -> ref [ubyte] -> i64u -> i64u
+
+@trusted
+@count(1, none)
+extern "memcpy" def memcpy_to_u8 :: ref mut [ubyte] -> i64u -> i64u -> i64u
+
+@trusted
+@link(framework = "Metal")
+extern class sync MTLObject : ObjC.Object
+
+@trusted
+@link(framework = "Metal")
+extern class MTLCompileOptions : Cocoa.NSObject
+
+@trusted
+@link(framework = "Metal")
+extern class sync MTLFunction : MTLObject
+
+@trusted
+@link(framework = "Metal")
+extern class sync MTLLibrary : MTLObject {
+    @returns_retained
+    "newFunctionWithName:" new_function :: ref Cocoa.NSString -> Maybe<MTLFunction>
+}
+
+@trusted
+@link(framework = "Metal")
+extern class sync MTLBuffer : MTLObject {
+    contents :: unit -> i64u
+    length :: unit -> i64u
+}
+
+@trusted
+@link(framework = "Metal")
+extern class MTLTextureDescriptor : Cocoa.NSObject {
+    class "texture2DDescriptorWithPixelFormat:width:height:mipmapped:" texture2d_descriptor ::
+        i64u -> i64u -> i64u -> bool -> Self
+    "setUsage:" set_usage :: i64u -> unit
+    "setStorageMode:" set_storage_mode :: i64u -> unit
+}
+
+@trusted
+@link(framework = "Metal")
+extern class sync MTLTexture : MTLObject {
+    width :: unit -> i64u
+    height :: unit -> i64u
+}
+
+@trusted
+@link(framework = "Metal")
+extern class MTLRenderPipelineColorAttachmentDescriptor : Cocoa.NSObject {
+    "setPixelFormat:" set_pixel_format :: i64u -> unit
+    "setBlendingEnabled:" set_blending_enabled :: bool -> unit
+    "setSourceRGBBlendFactor:" set_source_rgb_blend_factor :: i64u -> unit
+    "setDestinationRGBBlendFactor:" set_dest_rgb_blend_factor :: i64u -> unit
+    "setSourceAlphaBlendFactor:" set_source_alpha_blend_factor :: i64u -> unit
+    "setDestinationAlphaBlendFactor:" set_dest_alpha_blend_factor :: i64u -> unit
+}
+
+@trusted
+@link(framework = "Metal")
+extern class MTLRenderPipelineColorAttachmentDescriptorArray : Cocoa.NSObject {
+    "objectAtIndexedSubscript:" at :: i64u -> MTLRenderPipelineColorAttachmentDescriptor
+}
+
+@trusted
+@link(framework = "Metal")
+extern class MTLRenderPipelineDescriptor : Cocoa.NSObject {
+    "setVertexFunction:" set_vertex_function :: Maybe<ref MTLFunction> -> unit
+    "setFragmentFunction:" set_fragment_function :: Maybe<ref MTLFunction> -> unit
+    colorAttachments :: unit -> MTLRenderPipelineColorAttachmentDescriptorArray
+}
+
+@trusted
+@link(framework = "Metal")
+extern class sync MTLRenderPipelineState : MTLObject
+
+@trusted
+@link(framework = "Metal")
+extern class MTLRenderPassColorAttachmentDescriptor : Cocoa.NSObject {
+    "setTexture:" set_texture :: Maybe<ref MTLTexture> -> unit
+    "setLoadAction:" set_load_action :: i64u -> unit
+    "setStoreAction:" set_store_action :: i64u -> unit
+    "setClearColor:" set_clear_color :: MTLClearColor -> unit
+}
+
+@trusted
+@link(framework = "Metal")
+extern class MTLRenderPassColorAttachmentDescriptorArray : Cocoa.NSObject {
+    "objectAtIndexedSubscript:" at :: i64u -> MTLRenderPassColorAttachmentDescriptor
+}
+
+@trusted
+@link(framework = "Metal")
+extern class MTLRenderPassDescriptor : Cocoa.NSObject {
+    class renderPassDescriptor :: unit -> Self
+    colorAttachments :: unit -> MTLRenderPassColorAttachmentDescriptorArray
+}
+
+@trusted
+@link(framework = "Metal")
+extern class MTLRenderCommandEncoder : Cocoa.NSObject {
+    "setRenderPipelineState:" set_pipeline :: ref MTLRenderPipelineState -> unit
+    "setVertexBuffer:offset:atIndex:" set_vertex_buffer :: Maybe<ref MTLBuffer> -> i64u -> i64u -> unit
+    "setFragmentTexture:atIndex:" set_fragment_texture :: Maybe<ref MTLTexture> -> i64u -> unit
+    "drawPrimitives:vertexStart:vertexCount:instanceCount:" draw_instanced ::
+        i64u -> i64u -> i64u -> i64u -> unit
+    endEncoding :: unit -> unit
+}
+
+@trusted
+@link(framework = "Metal")
+extern class MTLBlitCommandEncoder : Cocoa.NSObject {
+    "copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:" copy_texture_to_buffer ::
+        ref MTLTexture -> i64u -> i64u -> MTLOrigin -> MTLSize -> ref MTLBuffer -> i64u -> i64u -> i64u -> unit
+    "copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:" copy_buffer_to_texture ::
+        ref MTLBuffer -> i64u -> i64u -> i64u -> MTLSize -> ref MTLTexture -> i64u -> i64u -> MTLOrigin -> unit
+    endEncoding :: unit -> unit
+}
+
+@trusted
+@link(framework = "QuartzCore")
+extern class main CAMetalDrawable : Cocoa.NSObject {
+    texture :: unit -> MTLTexture
+}
+
+@trusted
+@link(framework = "Metal")
+extern class sync MTLCommandBuffer : MTLObject {
+    "renderCommandEncoderWithDescriptor:" render_encoder :: ref MTLRenderPassDescriptor -> Maybe<MTLRenderCommandEncoder>
+    blitCommandEncoder :: unit -> Maybe<MTLBlitCommandEncoder>
+    "presentDrawable:" present_drawable :: ref CAMetalDrawable -> unit
+    commit :: unit -> unit
+    waitUntilCompleted :: unit -> unit
+}
+
+@trusted
+@link(framework = "Metal")
+extern class sync MTLCommandQueue : MTLObject {
+    commandBuffer :: unit -> Maybe<MTLCommandBuffer>
+}
+
+@trusted
+@link(framework = "Metal")
+extern class sync MTLDevice : MTLObject {
+    @returns_retained
+    newCommandQueue :: unit -> Maybe<MTLCommandQueue>
+    @returns_retained
+    "newLibraryWithSource:options:error:" new_library_with_source ::
+        ref Cocoa.NSString -> Maybe<ref MTLCompileOptions> -> ref mut Maybe<Cocoa.NSError> -> Maybe<MTLLibrary>
+    @returns_retained
+    "newRenderPipelineStateWithDescriptor:error:" new_render_pipeline ::
+        ref MTLRenderPipelineDescriptor -> ref mut Maybe<Cocoa.NSError> -> Maybe<MTLRenderPipelineState>
+    @returns_retained
+    "newBufferWithLength:options:" new_buffer_with_length :: i64u -> i64u -> Maybe<MTLBuffer>
+    @returns_retained
+    "newTextureWithDescriptor:" new_texture :: ref MTLTextureDescriptor -> Maybe<MTLTexture>
+}
+
+@trusted
+@link(framework = "QuartzCore")
+extern class main CAMetalLayer : Cocoa.CALayer {
+    class layer :: unit -> Self
+    "setDevice:" set_device :: Maybe<ref MTLDevice> -> unit
+    "setPixelFormat:" set_pixel_format :: i64u -> unit
+    "setDrawableSize:" set_drawable_size :: Cocoa.NSSize -> unit
+    "setFramebufferOnly:" set_framebuffer_only :: bool -> unit
+    nextDrawable :: unit -> Maybe<CAMetalDrawable>
+}
+
+@trusted
+@link(framework = "Metal")
+@returns_retained
+extern "MTLCreateSystemDefaultDevice" def create_default_device :: unit -> Maybe<MTLDevice>
+
+const pixel_format_bgra8: i64u = 80i64u
+const load_action_clear: i64u = 2i64u
+const store_action_store: i64u = 1i64u
+const primitive_triangle: i64u = 3i64u
+const blend_src_alpha: i64u = 4i64u
+const blend_one_minus_src_alpha: i64u = 5i64u
+const blend_one: i64u = 1i64u
+const atlas_dim: i64 = 1024
+
+/// アトラス内のグリフ領域と論理寸法を保持します。
+record AtlasEntry {
+    uv_x: f32,
+    uv_y: f32,
+    uv_w: f32,
+    uv_h: f32,
+    logical_w: f32,
+    logical_h: f32,
+} deriving (Eq, Display)
+
+/// シェルフパッキング方式のグリフテクスチャアトラスです。
+record GlyphAtlas {
+    texture: MTLTexture,
+    entries: HashMap<string, AtlasEntry>,
+    cursor_x: i64,
+    cursor_y: i64,
+    row_height: i64,
+}
+
+private record PendingAtlasUpload {
+    x: i64u,
+    y: i64u,
+    w: i64u,
+    h: i64u,
+    buffer: MTLBuffer,
+}
+
+/// Quad (SDF 角丸・枠線) および Sprite (グリフ・画像アトラス) 用の MSL シェーダソースを返します。
+pure def quad_msl_source :: unit -> string = \() ->
+    "#include <metal_stdlib>\n" +
+    "using namespace metal;\n" +
+    "struct Viewport { float2 size; float2 pad; };\n" +
+    "struct QuadInst {\n" +
+    "    float4 bounds;\n" +
+    "    float4 bg;\n" +
+    "    float4 border_col;\n" +
+    "    float4 params;\n" +
+    "};\n" +
+    "struct QuadOut {\n" +
+    "    float4 position [[position]];\n" +
+    "    float2 local_px;\n" +
+    "    float2 half_size;\n" +
+    "    float4 bg;\n" +
+    "    float4 border_col;\n" +
+    "    float radius;\n" +
+    "    float border_w;\n" +
+    "};\n" +
+    "vertex QuadOut quad_vs(\n" +
+    "    uint vid [[vertex_id]],\n" +
+    "    uint iid [[instance_id]],\n" +
+    "    constant Viewport &vp [[buffer(0)]],\n" +
+    "    constant QuadInst *quads [[buffer(1)]]\n" +
+    ") {\n" +
+    "    const float2 corners[6] = {\n" +
+    "        float2(0.0, 0.0), float2(1.0, 0.0), float2(0.0, 1.0),\n" +
+    "        float2(0.0, 1.0), float2(1.0, 0.0), float2(1.0, 1.0)\n" +
+    "    };\n" +
+    "    QuadInst q = quads[iid];\n" +
+    "    float2 uv = corners[vid];\n" +
+    "    float2 pos = q.bounds.xy + uv * q.bounds.zw;\n" +
+    "    float2 ndc = float2((pos.x / vp.size.x) * 2.0 - 1.0, 1.0 - (pos.y / vp.size.y) * 2.0);\n" +
+    "    QuadOut out;\n" +
+    "    out.position = float4(ndc, 0.0, 1.0);\n" +
+    "    out.half_size = q.bounds.zw * 0.5;\n" +
+    "    out.local_px = (uv - 0.5) * q.bounds.zw;\n" +
+    "    out.bg = q.bg;\n" +
+    "    out.border_col = q.border_col;\n" +
+    "    out.radius = min(q.params.x, min(out.half_size.x, out.half_size.y));\n" +
+    "    out.border_w = q.params.y;\n" +
+    "    return out;\n" +
+    "}\n" +
+    "fragment float4 quad_fs(QuadOut in [[stage_in]]) {\n" +
+    "    float2 q = abs(in.local_px) - (in.half_size - float2(in.radius));\n" +
+    "    float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - in.radius;\n" +
+    "    float outer_alpha = 1.0 - smoothstep(-0.5, 0.5, dist);\n" +
+    "    if (outer_alpha <= 0.001) { discard_fragment(); }\n" +
+    "    float4 color = in.bg;\n" +
+    "    if (in.border_w > 0.0) {\n" +
+    "        float inner_dist = dist + in.border_w;\n" +
+    "        float border_mix = smoothstep(-0.5, 0.5, inner_dist);\n" +
+    "        color = mix(in.bg, in.border_col, border_mix);\n" +
+    "    }\n" +
+    "    return float4(color.rgb, color.a * outer_alpha);\n" +
+    "}\n" +
+    "struct SpriteInst {\n" +
+    "    float4 bounds;\n" +
+    "    float4 uv_rect;\n" +
+    "    float4 color;\n" +
+    "};\n" +
+    "struct SpriteOut {\n" +
+    "    float4 position [[position]];\n" +
+    "    float2 uv;\n" +
+    "    float4 color;\n" +
+    "};\n" +
+    "vertex SpriteOut sprite_vs(\n" +
+    "    uint vid [[vertex_id]],\n" +
+    "    uint iid [[instance_id]],\n" +
+    "    constant Viewport &vp [[buffer(0)]],\n" +
+    "    constant SpriteInst *sprites [[buffer(1)]]\n" +
+    ") {\n" +
+    "    const float2 corners[6] = {\n" +
+    "        float2(0.0, 0.0), float2(1.0, 0.0), float2(0.0, 1.0),\n" +
+    "        float2(0.0, 1.0), float2(1.0, 0.0), float2(1.0, 1.0)\n" +
+    "    };\n" +
+    "    SpriteInst sp = sprites[iid];\n" +
+    "    float2 unit_uv = corners[vid];\n" +
+    "    float2 pos = sp.bounds.xy + unit_uv * sp.bounds.zw;\n" +
+    "    float2 ndc = float2((pos.x / vp.size.x) * 2.0 - 1.0, 1.0 - (pos.y / vp.size.y) * 2.0);\n" +
+    "    SpriteOut out;\n" +
+    "    out.position = float4(ndc, 0.0, 1.0);\n" +
+    "    out.uv = sp.uv_rect.xy + unit_uv * sp.uv_rect.zw;\n" +
+    "    out.color = sp.color;\n" +
+    "    return out;\n" +
+    "}\n" +
+    "fragment float4 sprite_fs(\n" +
+    "    SpriteOut in [[stage_in]],\n" +
+    "    texture2d<float> atlas [[texture(0)]]\n" +
+    ") {\n" +
+    "    constexpr sampler samp(mag_filter::linear, min_filter::linear, address::clamp_to_edge);\n" +
+    "    float4 tex = atlas.sample(samp, in.uv);\n" +
+    "    if (tex.a <= 0.002) { discard_fragment(); }\n" +
+    "    float a = in.color.a;\n" +
+    "    return float4(tex.rgb * in.color.rgb * a, tex.a * a);\n" +
+    "}\n"
+
+/// Metal GPU レンダラとグリフアトラスの状態を保持します。
+record Renderer {
+    device: MTLDevice,
+    queue: MTLCommandQueue,
+    quad_pipeline: MTLRenderPipelineState,
+    sprite_pipeline: MTLRenderPipelineState,
+    atlas: GlyphAtlas,
+}
+
+private def make_blend_pipeline ::
+    ref MTLDevice ->
+    ref MTLLibrary ->
+    ref string ->
+    ref string ->
+    i64u ->
+    Maybe<MTLRenderPipelineState> =
+    \device lib vs_name fs_name src_rgb_factor ->
+        let vs_ns = Cocoa.to_nsstring vs_name
+        let fs_ns = Cocoa.to_nsstring fs_name
+        match MTLLibrary.new_function lib (ref vs_ns) with
+        | Maybe.None -> Maybe.None
+        | Maybe.Some vs_fn ->
+            match MTLLibrary.new_function lib (ref fs_ns) with
+            | Maybe.None -> Maybe.None
+            | Maybe.Some fs_fn ->
+                let desc = MTLRenderPipelineDescriptor.new_ ()
+                MTLRenderPipelineDescriptor.set_vertex_function (ref desc) (Maybe.Some (ref vs_fn))
+                MTLRenderPipelineDescriptor.set_fragment_function (ref desc) (Maybe.Some (ref fs_fn))
+                let attachments = MTLRenderPipelineDescriptor.colorAttachments (ref desc)
+                let col0 = MTLRenderPipelineColorAttachmentDescriptorArray.at (ref attachments) 0i64u
+                MTLRenderPipelineColorAttachmentDescriptor.set_pixel_format (ref col0) pixel_format_bgra8
+                MTLRenderPipelineColorAttachmentDescriptor.set_blending_enabled (ref col0) true
+                MTLRenderPipelineColorAttachmentDescriptor.set_source_rgb_blend_factor (ref col0) src_rgb_factor
+                MTLRenderPipelineColorAttachmentDescriptor.set_dest_rgb_blend_factor (ref col0) blend_one_minus_src_alpha
+                MTLRenderPipelineColorAttachmentDescriptor.set_source_alpha_blend_factor (ref col0) blend_one
+                MTLRenderPipelineColorAttachmentDescriptor.set_dest_alpha_blend_factor (ref col0) blend_one_minus_src_alpha
+                let mut err: Maybe<Cocoa.NSError> = Maybe.None
+                MTLDevice.new_render_pipeline device (ref desc) (ref mut err)
+
+private def create_atlas :: ref MTLDevice -> Maybe<GlyphAtlas> = \device ->
+    let dim_u = atlas_dim as i64u
+    let tdesc = MTLTextureDescriptor.texture2d_descriptor pixel_format_bgra8 dim_u dim_u false
+    MTLTextureDescriptor.set_usage (ref tdesc) 1i64u
+    MTLTextureDescriptor.set_storage_mode (ref tdesc) 0i64u
+    match MTLDevice.new_texture device (ref tdesc) with
+    | Maybe.None -> Maybe.None
+    | Maybe.Some tex ->
+        Maybe.Some (GlyphAtlas {
+            texture: tex,
+            entries: HashMap.empty(),
+            cursor_x: 1,
+            cursor_y: 1,
+            row_height: 0,
+        })
+
+/// システム既定の Metal デバイスから Renderer を初期化します。
+def create :: unit -> Maybe<Renderer> = \() ->
+    ObjC.pool (\() ->
+        match create_default_device () with
+        | Maybe.None -> Maybe.None
+        | Maybe.Some device ->
+            match MTLDevice.newCommandQueue (ref device) with
+            | Maybe.None -> Maybe.None
+            | Maybe.Some queue ->
+                let src = quad_msl_source ()
+                let src_ns = Cocoa.to_nsstring (ref src)
+                let mut err: Maybe<Cocoa.NSError> = Maybe.None
+                match MTLDevice.new_library_with_source (ref device) (ref src_ns) Maybe.None (ref mut err) with
+                | Maybe.None -> Maybe.None
+                | Maybe.Some lib ->
+                    let qvs = "quad_vs"
+                    let qfs = "quad_fs"
+                    let svs = "sprite_vs"
+                    let sfs = "sprite_fs"
+                    match make_blend_pipeline (ref device) (ref lib) (ref qvs) (ref qfs) blend_src_alpha with
+                    | Maybe.None -> Maybe.None
+                    | Maybe.Some quad_pipe ->
+                        match make_blend_pipeline (ref device) (ref lib) (ref svs) (ref sfs) blend_one with
+                        | Maybe.None -> Maybe.None
+                        | Maybe.Some sprite_pipe ->
+                            match create_atlas (ref device) with
+                            | Maybe.None -> Maybe.None
+                            | Maybe.Some atlas ->
+                                Maybe.Some (Renderer {
+                                    device: device,
+                                    queue: queue,
+                                    quad_pipeline: quad_pipe,
+                                    sprite_pipeline: sprite_pipe,
+                                    atlas: atlas,
+                                }))
+
+private def upload_f32_buffer :: ref MTLDevice -> ref [f32] -> Maybe<MTLBuffer> = \device floats ->
+    let count = floats.length
+    if count == 0 then
+        Maybe.None
+    else
+        let byte_len = (count as i64u) * 4i64u
+        match MTLDevice.new_buffer_with_length device byte_len 0i64u with
+        | Maybe.None -> Maybe.None
+        | Maybe.Some buf ->
+            let dst = MTLBuffer.contents (ref buf)
+            let _ = memcpy_from_f32 dst floats byte_len
+            Maybe.Some buf
+
+private pure def pack_quads :: ref [Primitive.QuadInstance] -> [f32] = \quads ->
+    let n = quads.length
+    let mut out: Vec<f32> = Vec.with_cap (n * 16)
+    let mut i = 0
+    while i < n do
+        let q = quads[i]
+        Vec.push q.x (ref mut out)
+        Vec.push q.y (ref mut out)
+        Vec.push q.width (ref mut out)
+        Vec.push q.height (ref mut out)
+        Vec.push q.bg_r (ref mut out)
+        Vec.push q.bg_g (ref mut out)
+        Vec.push q.bg_b (ref mut out)
+        Vec.push q.bg_a (ref mut out)
+        Vec.push q.border_r (ref mut out)
+        Vec.push q.border_g (ref mut out)
+        Vec.push q.border_b (ref mut out)
+        Vec.push q.border_a (ref mut out)
+        Vec.push q.corner_radius (ref mut out)
+        Vec.push q.border_width (ref mut out)
+        Vec.push q.pad0 (ref mut out)
+        Vec.push q.pad1 (ref mut out)
+        i = i + 1
+    Vec.to_array out
+
+private pure def pack_sprites :: ref [Primitive.SpriteInstance] -> [f32] = \sprites ->
+    let n = sprites.length
+    let mut out: Vec<f32> = Vec.with_cap (n * 12)
+    let mut i = 0
+    while i < n do
+        let sp = sprites[i]
+        Vec.push sp.x (ref mut out)
+        Vec.push sp.y (ref mut out)
+        Vec.push sp.width (ref mut out)
+        Vec.push sp.height (ref mut out)
+        Vec.push sp.uv_x (ref mut out)
+        Vec.push sp.uv_y (ref mut out)
+        Vec.push sp.uv_w (ref mut out)
+        Vec.push sp.uv_h (ref mut out)
+        Vec.push sp.r (ref mut out)
+        Vec.push sp.g (ref mut out)
+        Vec.push sp.b (ref mut out)
+        Vec.push sp.a (ref mut out)
+        i = i + 1
+    Vec.to_array out
+
+private def prepare_text_sprites ::
+    ref MTLDevice ->
+    f64 ->
+    ref [Primitive.TextDrawCmd] ->
+    own GlyphAtlas ->
+    (GlyphAtlas * [Primitive.SpriteInstance] * Vec<PendingAtlasUpload>) =
+    \device scale cmds atlas_in ->
+        let mut atlas = atlas_in
+        let mut sprites: Vec<Primitive.SpriteInstance> = Vec.with_cap cmds.length
+        let mut uploads: Vec<PendingAtlasUpload> = Vec.empty()
+        let scale_tag = ((scale * 100.0) as i64)
+        let inv_dim = 1.0f32 / (atlas_dim as f32)
+        let n = cmds.length
+        let mut i = 0
+        while i < n do
+            let cmd = ref cmds[i]
+            let size_tag = ((cmd.font_size * 10.0) as i64)
+            let cache_key = $"{scale_tag}:{size_tag}:{cmd.text}"
+            let existing = HashMap.get $"{cache_key}" (ref atlas.entries)
+            let resolved_entry =
+                match existing with
+                | Maybe.Some entry -> Maybe.Some entry
+                | Maybe.None ->
+                    match TextSystem.rasterize_line (ref cmd.text) cmd.font_size scale with
+                    | Maybe.None -> Maybe.None
+                    | Maybe.Some rast ->
+                        let pw = rast.pixel_width
+                        let ph = rast.pixel_height
+                        if pw + 2 >= atlas_dim || ph + 2 >= atlas_dim then
+                            Maybe.None
+                        else
+                            if atlas.cursor_x + pw + 1 >= atlas_dim then
+                                atlas = { atlas with cursor_x = 1, cursor_y = atlas.cursor_y + atlas.row_height + 2, row_height = 0 }
+                            else
+                                ()
+                            if atlas.cursor_y + ph + 1 >= atlas_dim then
+                                atlas = { atlas with entries = HashMap.empty(), cursor_x = 1, cursor_y = 1, row_height = 0 }
+                            else
+                                ()
+                            let alloc_x = atlas.cursor_x
+                            let alloc_y = atlas.cursor_y
+                            let next_row_h = if ph > atlas.row_height then ph else atlas.row_height
+                            let byte_len = (pw * ph * 4) as i64u
+                            match MTLDevice.new_buffer_with_length device byte_len 0i64u with
+                            | Maybe.None -> Maybe.None
+                            | Maybe.Some stage_buf ->
+                                let dst = MTLBuffer.contents (ref stage_buf)
+                                let _ = memcpy_from_u8 dst (ref rast.bgra) byte_len
+                                let up = PendingAtlasUpload {
+                                    x: alloc_x as i64u,
+                                    y: alloc_y as i64u,
+                                    w: pw as i64u,
+                                    h: ph as i64u,
+                                    buffer: stage_buf,
+                                }
+                                Vec.push up (ref mut uploads)
+                                let eff_s = (if scale < 1.0 then 1.0 else scale) as f32
+                                let entry = AtlasEntry {
+                                    uv_x: (alloc_x as f32) * inv_dim,
+                                    uv_y: (alloc_y as f32) * inv_dim,
+                                    uv_w: (pw as f32) * inv_dim,
+                                    uv_h: (ph as f32) * inv_dim,
+                                    logical_w: (pw as f32) / eff_s,
+                                    logical_h: (ph as f32) / eff_s,
+                                }
+                                let next_entries = atlas.entries |> HashMap.insert cache_key entry
+                                atlas = { atlas with entries = next_entries, cursor_x = alloc_x + pw + 2, row_height = next_row_h }
+                                Maybe.Some entry
+            match resolved_entry with
+            | Maybe.Some e ->
+                let sp = Primitive.SpriteInstance {
+                    x: cmd.origin.x as f32,
+                    y: cmd.origin.y as f32,
+                    width: e.logical_w,
+                    height: e.logical_h,
+                    uv_x: e.uv_x,
+                    uv_y: e.uv_y,
+                    uv_w: e.uv_w,
+                    uv_h: e.uv_h,
+                    r: cmd.color.r,
+                    g: cmd.color.g,
+                    b: cmd.color.b,
+                    a: cmd.color.a,
+                }
+                Vec.push sp (ref mut sprites)
+            | Maybe.None -> ()
+            i = i + 1
+        (atlas, Vec.to_array sprites, uploads)
+
+/// 指定されたコマンドバッファ上で、対象 MTLTexture へ SceneBatch の Quad およびテキスト Sprite を描画します。
+def encode_scene ::
+    f64 ->
+    ref MTLCommandBuffer ->
+    ref MTLTexture ->
+    ref Primitive.SceneBatch ->
+    own Renderer ->
+    (Renderer * bool) =
+    \scale cmd_buf target_tex scene renderer_in ->
+        let (next_atlas, sprites, uploads_in) =
+            prepare_text_sprites (ref renderer_in.device) scale (ref scene.texts) renderer_in.atlas
+        let mut uploads = uploads_in
+        let renderer = { renderer_in with atlas = next_atlas }
+
+        if not (Vec.is_empty (ref uploads)) then
+            match MTLCommandBuffer.blitCommandEncoder cmd_buf with
+            | Maybe.None -> ()
+            | Maybe.Some blit ->
+                while not (Vec.is_empty (ref uploads)) do
+                    match Vec.pop_mut (ref mut uploads) with
+                    | Maybe.Some up ->
+                        let row_bytes = up.w * 4i64u
+                        let img_bytes = row_bytes * up.h
+                        let sz = MTLSize { width: up.w, height: up.h, depth: 1i64u }
+                        let dst_orig = MTLOrigin { x: up.x, y: up.y, z: 0i64u }
+                        MTLBlitCommandEncoder.copy_buffer_to_texture (ref blit) (ref up.buffer) 0i64u row_bytes img_bytes sz (ref renderer.atlas.texture) 0i64u 0i64u dst_orig
+                    | Maybe.None -> ()
+                MTLBlitCommandEncoder.endEncoding (ref blit)
+        else
+            ()
+
+        let pass = MTLRenderPassDescriptor.renderPassDescriptor ()
+        let attachments = MTLRenderPassDescriptor.colorAttachments (ref pass)
+        let col0 = MTLRenderPassColorAttachmentDescriptorArray.at (ref attachments) 0i64u
+        MTLRenderPassColorAttachmentDescriptor.set_texture (ref col0) (Maybe.Some target_tex)
+        MTLRenderPassColorAttachmentDescriptor.set_load_action (ref col0) load_action_clear
+        MTLRenderPassColorAttachmentDescriptor.set_store_action (ref col0) store_action_store
+        let cc = MTLClearColor {
+            red: scene.clear_color.r as f64,
+            green: scene.clear_color.g as f64,
+            blue: scene.clear_color.b as f64,
+            alpha: scene.clear_color.a as f64,
+        }
+        MTLRenderPassColorAttachmentDescriptor.set_clear_color (ref col0) cc
+
+        match MTLCommandBuffer.render_encoder cmd_buf (ref pass) with
+        | Maybe.None -> (renderer, false)
+        | Maybe.Some enc ->
+            let vp_floats = [
+                scene.viewport.width as f32,
+                scene.viewport.height as f32,
+                scale as f32,
+                0.0f32,
+            ]
+            match upload_f32_buffer (ref renderer.device) (ref vp_floats) with
+            | Maybe.None -> ()
+            | Maybe.Some vbuf ->
+                let quad_count = scene.quads.length
+                if quad_count > 0 then
+                    let packed_q = pack_quads (ref scene.quads)
+                    match upload_f32_buffer (ref renderer.device) (ref packed_q) with
+                    | Maybe.Some qbuf ->
+                        MTLRenderCommandEncoder.set_pipeline (ref enc) (ref renderer.quad_pipeline)
+                        MTLRenderCommandEncoder.set_vertex_buffer (ref enc) (Maybe.Some (ref vbuf)) 0i64u 0i64u
+                        MTLRenderCommandEncoder.set_vertex_buffer (ref enc) (Maybe.Some (ref qbuf)) 0i64u 1i64u
+                        MTLRenderCommandEncoder.draw_instanced (ref enc) primitive_triangle 0i64u 6i64u (quad_count as i64u)
+                    | Maybe.None -> ()
+                else
+                    ()
+
+                let sprite_count = sprites.length
+                if sprite_count > 0 then
+                    let packed_sp = pack_sprites (ref sprites)
+                    match upload_f32_buffer (ref renderer.device) (ref packed_sp) with
+                    | Maybe.Some sbuf ->
+                        MTLRenderCommandEncoder.set_pipeline (ref enc) (ref renderer.sprite_pipeline)
+                        MTLRenderCommandEncoder.set_vertex_buffer (ref enc) (Maybe.Some (ref vbuf)) 0i64u 0i64u
+                        MTLRenderCommandEncoder.set_vertex_buffer (ref enc) (Maybe.Some (ref sbuf)) 0i64u 1i64u
+                        MTLRenderCommandEncoder.set_fragment_texture (ref enc) (Maybe.Some (ref renderer.atlas.texture)) 0i64u
+                        MTLRenderCommandEncoder.draw_instanced (ref enc) primitive_triangle 0i64u 6i64u (sprite_count as i64u)
+                    | Maybe.None -> ()
+                else
+                    ()
+            MTLRenderCommandEncoder.endEncoding (ref enc)
+            (renderer, true)
+
+/// オフスクリーン BGRA8 テクスチャへ SceneBatch を描画し、ピクセルバイト列を読み戻します。
+def render_offscreen_bgra ::
+    i64 ->
+    i64 ->
+    ref Primitive.SceneBatch ->
+    own Renderer ->
+    (Renderer * Maybe<[ubyte]>) =
+    \width height scene renderer_in ->
+        if width <= 0 || height <= 0 then
+            (renderer_in, Maybe.None)
+        else
+            let w_u = width as i64u
+            let h_u = height as i64u
+            let tdesc = MTLTextureDescriptor.texture2d_descriptor pixel_format_bgra8 w_u h_u false
+            MTLTextureDescriptor.set_usage (ref tdesc) 5i64u
+            MTLTextureDescriptor.set_storage_mode (ref tdesc) 0i64u
+            match MTLDevice.new_texture (ref renderer_in.device) (ref tdesc) with
+            | Maybe.None -> (renderer_in, Maybe.None)
+            | Maybe.Some tex ->
+                let bytes_per_row = w_u * 4i64u
+                let total_bytes = bytes_per_row * h_u
+                match MTLDevice.new_buffer_with_length (ref renderer_in.device) total_bytes 0i64u with
+                | Maybe.None -> (renderer_in, Maybe.None)
+                | Maybe.Some read_buf ->
+                    match MTLCommandQueue.commandBuffer (ref renderer_in.queue) with
+                    | Maybe.None -> (renderer_in, Maybe.None)
+                    | Maybe.Some cmd_buf ->
+                        let (renderer, ok) = encode_scene 1.0 (ref cmd_buf) (ref tex) scene renderer_in
+                        if not ok then
+                            (renderer, Maybe.None)
+                        else
+                            match MTLCommandBuffer.blitCommandEncoder (ref cmd_buf) with
+                            | Maybe.None -> (renderer, Maybe.None)
+                            | Maybe.Some blit ->
+                                let origin = MTLOrigin { x: 0i64u, y: 0i64u, z: 0i64u }
+                                let sz = MTLSize { width: w_u, height: h_u, depth: 1i64u }
+                                MTLBlitCommandEncoder.copy_texture_to_buffer (ref blit) (ref tex) 0i64u 0i64u origin sz (ref read_buf) 0i64u bytes_per_row total_bytes
+                                MTLBlitCommandEncoder.endEncoding (ref blit)
+                                MTLCommandBuffer.commit (ref cmd_buf)
+                                MTLCommandBuffer.waitUntilCompleted (ref cmd_buf)
+                                let mut out = Array.init (total_bytes as i64) (\_ -> 0uy)
+                                let src_addr = MTLBuffer.contents (ref read_buf)
+                                let _ = memcpy_to_u8 (ref mut out) src_addr total_bytes
+                                (renderer, Maybe.Some out)
+
+/// AppKit の NSWindow + CAMetalLayer 上へ 1 フレームを描画して破棄するスモーク関数です。
+def smoke_window_render :: ref Primitive.SceneBatch -> own Renderer -> (Renderer * bool) = \scene renderer_in ->
+    let app = Cocoa.NSApplication.sharedApplication ()
+    let _ = Cocoa.NSApplication.set_activation_policy (ref app) 2
+    let w = scene.viewport.width
+    let h = scene.viewport.height
+    let rect = Cocoa.ns_rect 100.0 100.0 w h
+    match Cocoa.NSWindow.init_with_content_rect (Cocoa.NSWindow.alloc ()) rect 15i64u 2i64u false with
+    | Maybe.None -> (renderer_in, false)
+    | Maybe.Some win ->
+        Cocoa.NSWindow.set_released_when_closed (ref win) false
+        let title_str = "akari Metal Window"
+        let title_ns = Cocoa.to_nsstring (ref title_str)
+        Cocoa.NSWindow.set_title (ref win) (ref title_ns)
+        match Cocoa.NSView.init_with_frame (Cocoa.NSView.alloc ()) (Cocoa.ns_rect 0.0 0.0 w h) with
+        | Maybe.None ->
+            Cocoa.NSWindow.close (ref win)
+            (renderer_in, false)
+        | Maybe.Some view ->
+            let metal_layer = CAMetalLayer.layer ()
+            CAMetalLayer.set_device (ref metal_layer) (Maybe.Some (ref renderer_in.device))
+            CAMetalLayer.set_pixel_format (ref metal_layer) pixel_format_bgra8
+            CAMetalLayer.set_framebuffer_only (ref metal_layer) false
+            let scale = Cocoa.NSWindow.backingScaleFactor (ref win)
+            let eff_scale = if scale <= 0.0 then 1.0 else scale
+            Cocoa.CALayer.set_contents_scale (ObjC.upcast (ref metal_layer)) eff_scale
+            CAMetalLayer.set_drawable_size (ref metal_layer) (Cocoa.ns_size (w * eff_scale) (h * eff_scale))
+            Cocoa.NSView.set_layer (ref view) (Maybe.Some (ObjC.upcast (ref metal_layer)))
+            Cocoa.NSView.set_wants_layer (ref view) true
+            Cocoa.NSWindow.set_content_view (ref win) (Maybe.Some (ref view))
+            let (renderer_out, drew) =
+                match CAMetalLayer.nextDrawable (ref metal_layer) with
+                | Maybe.None -> (renderer_in, false)
+                | Maybe.Some drawable ->
+                    let tex = CAMetalDrawable.texture (ref drawable)
+                    match MTLCommandQueue.commandBuffer (ref renderer_in.queue) with
+                    | Maybe.None -> (renderer_in, false)
+                    | Maybe.Some cmd_buf ->
+                        let (r2, encoded) = encode_scene eff_scale (ref cmd_buf) (ref tex) scene renderer_in
+                        if encoded then
+                            MTLCommandBuffer.present_drawable (ref cmd_buf) (ref drawable)
+                            MTLCommandBuffer.commit (ref cmd_buf)
+                            MTLCommandBuffer.waitUntilCompleted (ref cmd_buf)
+                            (r2, true)
+                        else
+                            (r2, false)
+            Cocoa.NSWindow.set_content_view (ref win) Maybe.None
+            Cocoa.NSWindow.close (ref win)
+            (renderer_out, drew)
+
+test "metal offscreen quad rendering and appkit window drawable smoke" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some renderer0 ->
+        let qbounds = Geom.bounds 16.0 16.0 64.0 64.0
+        let qbg = Color.rgba 1.0f32 0.0f32 0.0f32 1.0f32
+        let qbd = Color.rgba 0.0f32 1.0f32 0.0f32 1.0f32
+        let red_quad = Primitive.make_quad qbounds qbg qbd 8.0 4.0
+        let scene = Primitive.SceneBatch {
+            viewport: Geom.size 128.0 128.0,
+            clear_color: Color.rgba 0.0f32 0.0f32 1.0f32 1.0f32,
+            quads: [red_quad],
+            texts: [],
+        }
+        let (renderer1, px_opt) = render_offscreen_bgra 128 128 (ref scene) renderer0
+        match px_opt with
+        | Maybe.None -> assert false
+        | Maybe.Some pixels ->
+            let bg_idx = (4 * 128 + 4) * 4
+            let bg_b = pixels[bg_idx]
+            let bg_r = pixels[bg_idx + 2]
+            assert (bg_b > 200uy && bg_r < 30uy)
+
+            let center_idx = (48 * 128 + 48) * 4
+            let c_b = pixels[center_idx]
+            let c_g = pixels[center_idx + 1]
+            let c_r = pixels[center_idx + 2]
+            assert (c_r > 200uy && c_g < 30uy && c_b < 30uy)
+
+            let border_idx = (18 * 128 + 48) * 4
+            let bd_g = pixels[border_idx + 1]
+            assert (bd_g > 180uy)
+
+        let (_renderer2, ok) = smoke_window_render (ref scene) renderer1
+        assert ok
+
+test "metal sprite renders japanese text from coretext glyph atlas" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some renderer0 ->
+        let txt_cmd = Primitive.TextDrawCmd {
+            text: "灯り日本語",
+            origin: Geom.point 8.0 8.0,
+            font_size: 28.0,
+            color: Color.rgba 1.0f32 1.0f32 0.0f32 1.0f32,
+        }
+        let scene = Primitive.SceneBatch {
+            viewport: Geom.size 200.0 64.0,
+            clear_color: Color.rgba 0.0f32 0.0f32 0.0f32 1.0f32,
+            quads: [],
+            texts: [txt_cmd],
+        }
+        let (_renderer1, px_opt) = render_offscreen_bgra 200 64 (ref scene) renderer0
+        match px_opt with
+        | Maybe.None -> assert false
+        | Maybe.Some pixels ->
+            let mut yellow_lit = 0
+            let mut y = 8
+            while y < 48 do
+                let mut x = 8
+                while x < 180 do
+                    let idx = (y * 200 + x) * 4
+                    let b = pixels[idx]
+                    let g = pixels[idx + 1]
+                    let r = pixels[idx + 2]
+                    if r > 80uy && g > 80uy && b < 20uy then
+                        yellow_lit = yellow_lit + 1
+                    else
+                        ()
+                    x = x + 1
+                y = y + 1
+            assert (yellow_lit > 40)

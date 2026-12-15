@@ -1,0 +1,38 @@
+namespace Akari
+
+/// フレームワークのバージョン文字列を返します。
+pure def version :: unit -> string = \() -> "0.1.0"
+
+/// ウィンドウ構成オプションを保持します。
+record WindowOptions {
+    title: string,
+    size: Geom.Size,
+    background: Color,
+}
+
+pure def window_options :: own string -> f64 -> f64 -> WindowOptions = \title width height ->
+    WindowOptions {
+        title: title,
+        size: Geom.size width height,
+        background: Color.hex 0x0f172a,
+    }
+
+/// 関数型 MVU アプリケーションの定義を保持します。
+record Program<'state, 'msg, 'fx> {
+    initial: ('state * ['fx]),
+    update: Owned.Function<('msg * 'state), ('state * ['fx])>,
+    view: Owned.Function<'state, ('state * Node<'msg>)>,
+}
+
+/// 副作用を持たない MVU アプリケーションをデスクトップウィンドウで起動します。
+def run_pure :: WindowOptions -> own Program<'state, 'msg, unit> -> i32 = \opts prog ->
+    MacOS::WindowApp.run_desktop opts prog (Owned.function (\(_: unit) -> ()))
+
+/// 副作用ハンドラ付き MVU アプリケーションをデスクトップウィンドウで起動します。
+def run_with_effects ::
+    WindowOptions ->
+        own Program<'state, 'msg, 'fx> ->
+            own Owned.Function<'fx, unit> ->
+                i32 =
+                    \opts prog effect_fn ->
+                        MacOS::WindowApp.run_desktop opts prog effect_fn

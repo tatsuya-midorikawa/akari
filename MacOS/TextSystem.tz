@@ -1,0 +1,255 @@
+namespace Akari::MacOS
+
+using Akari
+
+extern type copy CTFontRef
+extern type copy CTLineRef
+extern type copy CGColorRef
+extern type copy CGColorSpaceRef
+extern type copy CGContextRef
+
+@trusted
+@link(framework = "CoreFoundation")
+extern "CFRelease" def cf_release_font :: CTFontRef -> unit
+
+@trusted
+@link(framework = "CoreFoundation")
+extern "CFRelease" def cf_release_line :: CTLineRef -> unit
+
+@trusted
+@link(framework = "CoreGraphics")
+extern "CGColorRelease" def cg_color_release :: CGColorRef -> unit
+
+@trusted
+@link(framework = "CoreGraphics")
+extern "CGColorSpaceRelease" def cg_colorspace_release :: CGColorSpaceRef -> unit
+
+@trusted
+@link(framework = "CoreGraphics")
+extern "CGContextRelease" def cg_context_release :: CGContextRef -> unit
+
+@trusted
+@link(framework = "CoreText")
+extern "CTFontCreateUIFontForLanguage" def ct_font_create_ui :: i32u -> f64 -> i64u -> Maybe<CTFontRef>
+
+@trusted
+@link(framework = "CoreText")
+extern "CTFontGetAscent" def ct_font_get_ascent :: CTFontRef -> f64
+
+@trusted
+@link(framework = "CoreText")
+extern "CTFontGetDescent" def ct_font_get_descent :: CTFontRef -> f64
+
+@trusted
+@link(framework = "CoreGraphics")
+extern "CGColorCreateGenericRGB" def cg_color_create_rgb :: f64 -> f64 -> f64 -> f64 -> Maybe<CGColorRef>
+
+@trusted
+@link(framework = "CoreFoundation")
+extern "CFDictionaryAddValue" def cf_dict_add_font :: ref Cocoa.NSMutableDictionary -> ref Cocoa.NSString -> CTFontRef -> unit
+
+@trusted
+@link(framework = "CoreFoundation")
+extern "CFDictionaryAddValue" def cf_dict_add_color :: ref Cocoa.NSMutableDictionary -> ref Cocoa.NSString -> CGColorRef -> unit
+
+@trusted
+@link(framework = "CoreText")
+extern "kCTFontAttributeName" view def ct_font_attr_name :: unit -> Cocoa.NSString
+
+@trusted
+@link(framework = "CoreText")
+extern "kCTForegroundColorAttributeName" view def ct_fg_color_attr_name :: unit -> Cocoa.NSString
+
+@trusted
+@link(framework = "CoreText")
+extern "CTLineCreateWithAttributedString" def ct_line_create :: ref Cocoa.NSAttributedString -> Maybe<CTLineRef>
+
+@trusted
+@link(framework = "CoreText")
+extern "CTLineGetTypographicBounds" def ct_line_get_bounds ::
+    CTLineRef -> ref mut f64 -> ref mut f64 -> ref mut f64 -> f64
+
+@trusted
+@link(framework = "CoreText")
+extern "CTLineGetOffsetForStringIndex" def ct_line_get_offset :: CTLineRef -> i64 -> i64u -> f64
+
+@trusted
+@link(framework = "CoreText")
+extern "CTLineGetStringIndexForPosition" def ct_line_get_index_for_pos :: CTLineRef -> Cocoa.NSPoint -> i64
+
+@trusted
+@link(framework = "CoreText")
+extern "CTLineDraw" def ct_line_draw :: CTLineRef -> CGContextRef -> unit
+
+@trusted
+@link(framework = "CoreGraphics")
+extern "CGColorSpaceCreateDeviceRGB" def cg_colorspace_device_rgb :: unit -> Maybe<CGColorSpaceRef>
+
+@trusted
+@link(framework = "CoreGraphics")
+@count(1, none)
+extern "CGBitmapContextCreate" def cg_bitmap_context_create ::
+    ref mut [ubyte] -> i64u -> i64u -> i64u -> i64u -> CGColorSpaceRef -> i32u -> Maybe<CGContextRef>
+
+@trusted
+@link(framework = "CoreGraphics")
+extern "CGContextSetTextPosition" def cg_context_set_text_pos :: CGContextRef -> f64 -> f64 -> unit
+
+@trusted
+@link(framework = "CoreGraphics")
+extern "CGContextSetShouldAntialias" def cg_context_set_antialias :: CGContextRef -> bool -> unit
+
+@trusted
+@link(framework = "CoreGraphics")
+extern "CGContextSetShouldSmoothFonts" def cg_context_set_smooth_fonts :: CGContextRef -> bool -> unit
+
+/// ラスタライズ済みテキスト行のビットマップと寸法を保持します。
+record RasterizedLine {
+    pixel_width: i64,
+    pixel_height: i64,
+    ascent: f64,
+    descent: f64,
+    bgra: [ubyte],
+}
+
+private def with_ct_line :: ref string -> f64 -> (CTFontRef -> CTLineRef -> 'a) -> Maybe<'a> =
+    \text font_size body ->
+        ObjC.pool (\() ->
+            let sz = if font_size < 1.0 then 1.0 else font_size
+            match ct_font_create_ui 2i32u sz 0i64u with
+            | Maybe.None -> Maybe.None
+            | Maybe.Some font ->
+                match cg_color_create_rgb 1.0 1.0 1.0 1.0 with
+                | Maybe.None ->
+                    cf_release_font font
+                    Maybe.None
+                | Maybe.Some white_col ->
+                    let dict = Cocoa.NSMutableDictionary.dictionary ()
+                    let font_key = ct_font_attr_name ()
+                    let color_key = ct_fg_color_attr_name ()
+                    cf_dict_add_font (ref dict) (ref font_key) font
+                    cf_dict_add_color (ref dict) (ref color_key) white_col
+                    let ns_str = Cocoa.to_nsstring text
+                    let res =
+                        match Cocoa.NSAttributedString.init_with_attributes (Cocoa.NSAttributedString.alloc ()) (ref ns_str) (ref dict) with
+                        | Maybe.None -> Maybe.None
+                        | Maybe.Some attr_str ->
+                            match ct_line_create (ref attr_str) with
+                            | Maybe.None -> Maybe.None
+                            | Maybe.Some line ->
+                                let out = body font line
+                                cf_release_line line
+                                Maybe.Some out
+                    cg_color_release white_col
+                    cf_release_font font
+                    res)
+
+/// CoreText を用いて文字列の論理ピクセル寸法を計測します。
+def measure_line :: ref string -> f64 -> Geom.Size = \text font_size ->
+    let sz = if font_size < 1.0 then 1.0 else font_size
+    if text.length == 0 then
+        match ct_font_create_ui 2i32u sz 0i64u with
+        | Maybe.None -> Geom.size 0.0 (sz * 1.3)
+        | Maybe.Some font ->
+            let asc = ct_font_get_ascent font
+            let desc = ct_font_get_descent font
+            cf_release_font font
+            Geom.size 0.0 (asc + desc + 2.0)
+    else
+        match with_ct_line text sz (\font line ->
+            let mut asc = 0.0
+            let mut desc = 0.0
+            let mut lead = 0.0
+            let w = ct_line_get_bounds line (ref mut asc) (ref mut desc) (ref mut lead)
+            let fallback_h = ct_font_get_ascent font + ct_font_get_descent font
+            let h = if asc + desc > fallback_h then asc + desc else fallback_h
+            Geom.size (if w < 0.0 then 0.0 else w) (h + 2.0)) with
+        | Maybe.Some out -> out
+        | Maybe.None -> Flex.fallback_measure text sz
+
+/// 指定された UTF-16 インデックス位置までの水平ピクセルオフセットを CoreText で計算します。
+def advance_to_index :: ref string -> f64 -> i64 -> f64 = \text font_size utf16_idx ->
+    if text.length == 0 || utf16_idx <= 0 then
+        0.0
+    else
+        let clamped = ImeState.clamp_index text.length utf16_idx
+        match with_ct_line text font_size (\_font line -> ct_line_get_offset line clamped 0i64u) with
+        | Maybe.Some x -> if x < 0.0 then 0.0 else x
+        | Maybe.None -> Flex.fallback_advance_to text font_size clamped
+
+/// 行内の相対座標から最も近い UTF-16 インデックスを返します。
+def index_for_x :: ref string -> f64 -> f64 -> i64 = \text font_size rel_x ->
+    if text.length == 0 || rel_x <= 0.0 then
+        0
+    else
+        match with_ct_line text font_size (\_font line ->
+            ct_line_get_index_for_pos line (Cocoa.ns_point rel_x 0.0)) with
+        | Maybe.Some idx -> ImeState.clamp_index text.length idx
+        | Maybe.None -> 0
+
+/// 文字列を CoreText + CoreGraphics でプリマルチプライド BGRA8 ビットマップへラスタライズします。
+def rasterize_line :: ref string -> f64 -> f64 -> Maybe<RasterizedLine> = \text font_size scale ->
+    if text.length == 0 then
+        Maybe.None
+    else
+        let eff_scale = if scale < 1.0 then 1.0 else scale
+        let scaled_font = (if font_size < 1.0 then 1.0 else font_size) * eff_scale
+        match with_ct_line text scaled_font (\font line ->
+            let mut asc = 0.0
+            let mut desc = 0.0
+            let mut lead = 0.0
+            let raw_w = ct_line_get_bounds line (ref mut asc) (ref mut desc) (ref mut lead)
+            let font_asc = ct_font_get_ascent font
+            let font_desc = ct_font_get_descent font
+            let eff_asc = if asc > font_asc then asc else font_asc
+            let eff_desc = if desc > font_desc then desc else font_desc
+            let px_w = ((Math.ceil raw_w) as i64) + 4
+            let px_h = ((Math.ceil (eff_asc + eff_desc)) as i64) + 4
+            if px_w <= 0 || px_h <= 0 then
+                Maybe.None
+            else
+                match cg_colorspace_device_rgb () with
+                | Maybe.None -> Maybe.None
+                | Maybe.Some cs ->
+                    let row_bytes = px_w * 4
+                    let mut buf = Array.init (row_bytes * px_h) (\_ -> 0uy)
+                    let bmp_info = 8194i32u
+                    let out =
+                        match cg_bitmap_context_create (ref mut buf) (px_w as i64u) (px_h as i64u) 8i64u (row_bytes as i64u) cs bmp_info with
+                        | Maybe.None -> Maybe.None
+                        | Maybe.Some ctx ->
+                            cg_context_set_antialias ctx true
+                            cg_context_set_smooth_fonts ctx false
+                            cg_context_set_text_pos ctx 1.0 (eff_desc + 2.0)
+                            ct_line_draw line ctx
+                            cg_context_release ctx
+                            Maybe.Some (RasterizedLine {
+                                pixel_width: px_w,
+                                pixel_height: px_h,
+                                ascent: eff_asc / eff_scale,
+                                descent: eff_desc / eff_scale,
+                                bgra: buf,
+                            })
+                    cg_colorspace_release cs
+                    out) with
+        | Maybe.Some inner -> inner
+        | Maybe.None -> Maybe.None
+
+test "coretext measures and rasterizes japanese kanji kana and emoji" =
+    let jp = "灯り あかり 😀"
+    let sz = measure_line (ref jp) 18.0
+    assert (sz.width > 40.0 && sz.height >= 18.0)
+
+    let off0 = advance_to_index (ref jp) 18.0 0
+    let off2 = advance_to_index (ref jp) 18.0 2
+    let off_end = advance_to_index (ref jp) 18.0 jp.length
+    assert (off0 == 0.0 && off2 > 10.0 && off_end > off2)
+
+    match rasterize_line (ref jp) 18.0 1.0 with
+    | Maybe.None -> assert false
+    | Maybe.Some rast ->
+        assert (rast.pixel_width > 40 && rast.pixel_height > 16)
+        let mut non_zero = 0
+        for b in rast.bgra do
+            if b > 0uy then non_zero = non_zero + 1 else ()
+        assert (non_zero > 50)

@@ -1,0 +1,7 @@
+[package]
+name = "akari"
+version = "0.1.0"
+namespace = "Akari"
+
+[capabilities]
+allow = ["ffi"]

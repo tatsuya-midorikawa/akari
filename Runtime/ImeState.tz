@@ -1,0 +1,182 @@
+namespace Akari
+
+/// Cocoa / AppKit の NSNotFound (NSIntegerMax) に対応する定数です。
+const ns_not_found: i64u = 9223372036854775807i64u
+
+/// 単行入力欄の UTF-16 テキスト・選択範囲・IME 未確定範囲を保持します。
+record ImeState {
+    focused_id: string,
+    buffer: string,
+    selected_loc: i64,
+    selected_len: i64,
+    marked: Maybe<(i64 * i64)>,
+} deriving (Eq, Display)
+
+pure def empty :: unit -> ImeState = \() ->
+    ImeState {
+        focused_id: "",
+        buffer: "",
+        selected_loc: 0,
+        selected_len: 0,
+        marked: Maybe.None,
+    }
+
+pure def clamp_index :: i64 -> i64 -> i64 = \len idx ->
+    if idx < 0 then 0 else if idx > len then len else idx
+
+pure def slice_safe :: i64 -> i64 -> ref string -> string = \start stop text ->
+    let len = text.length
+    let s = clamp_index len start
+    let e = clamp_index len stop
+    if e <= s then
+        ""
+    else
+        Maybe.or "" (String.slice s e text)
+
+pure def replace_range :: i64 -> i64 -> ref string -> ref string -> string = \loc len inserted src ->
+    let total = src.length
+    let start = clamp_index total loc
+    let stop = clamp_index total (start + (if len < 0 then 0 else len))
+    let prefix = slice_safe 0 start src
+    let suffix = slice_safe stop total src
+    $"{prefix}{inserted}{suffix}"
+
+/// 外部モデル値と同期します（未確定変換中でない場合のみバッファを更新します）。
+pure def sync_external_value :: own string -> own string -> own ImeState -> ImeState = \input_id external_val state ->
+    if state.focused_id != input_id then
+        state
+    else
+        match state.marked with
+        | Maybe.Some _ -> state
+        | Maybe.None ->
+            if state.buffer == external_val then
+                state
+            else
+                let n = external_val.length
+                { state with buffer = external_val, selected_loc = n, selected_len = 0 }
+
+/// 入力欄にフォーカスを設定し、末尾にキャレットを置きます。
+pure def focus :: own string -> own string -> own ImeState -> ImeState = \input_id current_val state ->
+    if state.focused_id == input_id then
+        sync_external_value input_id current_val state
+    else
+        let n = current_val.length
+        ImeState {
+            focused_id: input_id,
+            buffer: current_val,
+            selected_loc: n,
+            selected_len: 0,
+            marked: Maybe.None,
+        }
+
+pure def has_marked_text :: ref ImeState -> bool = \state ->
+    match state.marked with
+    | Maybe.Some (_, mlen) -> mlen > 0
+    | Maybe.None -> false
+
+/// NSTextInputClient の置換対象範囲を解決します。
+pure def resolve_target_range :: i64u -> i64u -> ref ImeState -> (i64 * i64) = \rep_loc rep_len state ->
+    if rep_loc != ns_not_found then
+        let max_len = state.buffer.length
+        let loc = if rep_loc > (max_len as i64u) then max_len else (rep_loc as i64)
+        let rem = max_len - loc
+        let len = if rep_len > (rem as i64u) then rem else (rep_len as i64)
+        (loc, len)
+    else
+        match state.marked with
+        | Maybe.Some (mloc, mlen) -> (mloc, mlen)
+        | Maybe.None -> (state.selected_loc, state.selected_len)
+
+/// 未確定文字列（Marked Text）を設定または更新します。空文字列の場合は未確定状態を解除します。
+pure def set_marked_text ::
+    own string -> i64 -> i64 -> i64u -> i64u -> own ImeState -> ImeState =
+    \marked_str sel_in_marked_loc sel_in_marked_len rep_loc rep_len state ->
+        let (target_loc, target_len) = resolve_target_range rep_loc rep_len (ref state)
+        let mlen = marked_str.length
+        let next_buf = replace_range target_loc target_len (ref marked_str) (ref state.buffer)
+        if mlen == 0 then
+            { state with buffer = next_buf, selected_loc = target_loc, selected_len = 0, marked = Maybe.None }
+        else
+            let rel_loc = clamp_index mlen sel_in_marked_loc
+            let rel_len = clamp_index (mlen - rel_loc) sel_in_marked_len
+            { state with buffer = next_buf, selected_loc = target_loc + rel_loc, selected_len = rel_len, marked = Maybe.Some (target_loc, mlen) }
+
+/// 文字列を確定挿入し、確定後の文字列と更新後状態を返します。
+pure def insert_text :: own string -> i64u -> i64u -> own ImeState -> (ImeState * string) =
+    \text rep_loc rep_len state ->
+        let (target_loc, target_len) = resolve_target_range rep_loc rep_len (ref state)
+        let text_len = text.length
+        let next_buf = replace_range target_loc target_len (ref text) (ref state.buffer)
+        let next_cursor = target_loc + text_len
+        let committed = $"{next_buf}"
+        let next_state = { state with buffer = next_buf, selected_loc = next_cursor, selected_len = 0, marked = Maybe.None }
+        (next_state, committed)
+
+/// 現在の未確定文字列をそのまま確定扱いにし、確定後の文字列を返します。
+pure def unmark_text :: own ImeState -> (ImeState * string) = \state ->
+    let committed = $"{state.buffer}"
+    let next_cursor =
+        match state.marked with
+        | Maybe.Some (mloc, mlen) -> mloc + mlen
+        | Maybe.None -> state.selected_loc + state.selected_len
+    let clamped_cursor = clamp_index state.buffer.length next_cursor
+    let next_state = { state with selected_loc = clamped_cursor, selected_len = 0, marked = Maybe.None }
+    (next_state, committed)
+
+pure def is_high_surrogate :: i16u -> bool = \u ->
+    u >= 0xd800i16u && u <= 0xdbffi16u
+
+pure def is_low_surrogate :: i16u -> bool = \u ->
+    u >= 0xdc00i16u && u <= 0xdfffi16u
+
+/// 直前の 1 文字（サロゲートペアの場合は 2 UTF-16 コード単位）または選択範囲を削除します。
+pure def delete_backward :: own ImeState -> (ImeState * Maybe<string>) = \state ->
+    let empty_s = ""
+    if has_marked_text (ref state) then
+        (state, Maybe.None)
+    else
+        if state.selected_len > 0 then
+            let next_buf = replace_range state.selected_loc state.selected_len (ref empty_s) (ref state.buffer)
+            let out = $"{next_buf}"
+            let next_state = { state with buffer = next_buf, selected_len = 0 }
+            (next_state, Maybe.Some out)
+        else
+            if state.selected_loc <= 0 then
+                (state, Maybe.None)
+            else
+                let pos = clamp_index state.buffer.length state.selected_loc
+                let step =
+                    if pos >= 2
+                        && is_low_surrogate state.buffer[pos - 1]
+                        && is_high_surrogate state.buffer[pos - 2]
+                    then
+                        2
+                    else
+                        1
+                let del_start = pos - step
+                let next_buf = replace_range del_start step (ref empty_s) (ref state.buffer)
+                let out = $"{next_buf}"
+                let next_state = { state with buffer = next_buf, selected_loc = del_start, selected_len = 0 }
+                (next_state, Maybe.Some out)
+
+test "japanese ime composition commit and emoji surrogate backspace" =
+    let s0 = empty () |> focus "name" "東京"
+    assert (s0.selected_loc == 2 && not (has_marked_text (ref s0)))
+
+    let s1 = set_marked_text "あか" 2 0 ns_not_found 0i64u s0
+    assert (s1.buffer == "東京あか")
+    assert (has_marked_text (ref s1))
+    assert (s1.marked == Maybe.Some (2, 2))
+
+    let s2 = set_marked_text "灯り" 2 0 ns_not_found 0i64u s1
+    assert (s2.buffer == "東京灯り")
+    assert (s2.marked == Maybe.Some (2, 2))
+
+    let (s3, committed) = insert_text "灯り😀" ns_not_found 0i64u s2
+    assert (committed == "東京灯り😀")
+    assert (not (has_marked_text (ref s3)))
+    assert (s3.selected_loc == 6)
+
+    let (s4, after_bs) = delete_backward s3
+    assert (after_bs == Maybe.Some "東京灯り")
+    assert (s4.selected_loc == 4)

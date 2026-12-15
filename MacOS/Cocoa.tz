@@ -1,0 +1,209 @@
+namespace Akari::MacOS
+
+using Akari
+
+@c_layout
+record NSPoint {
+    x: f64,
+    y: f64,
+} deriving (Eq, Display)
+
+@c_layout
+record NSSize {
+    width: f64,
+    height: f64,
+} deriving (Eq, Display)
+
+@c_layout
+record NSRect {
+    origin: NSPoint,
+    size: NSSize,
+} deriving (Eq, Display)
+
+@c_layout
+record NSRange {
+    location: i64u,
+    length: i64u,
+} deriving (Eq, Display)
+
+pure def ns_point :: f64 -> f64 -> NSPoint = \x y ->
+    NSPoint { x: x, y: y }
+
+pure def ns_size :: f64 -> f64 -> NSSize = \w h ->
+    NSSize { width: w, height: h }
+
+pure def ns_rect :: f64 -> f64 -> f64 -> f64 -> NSRect = \x y w h ->
+    NSRect { origin: ns_point x y, size: ns_size w h }
+
+@trusted
+extern view def write_nsrange :: ExternAddr -> ref NSRange -> unit
+
+@trusted
+@link(framework = "Foundation")
+extern class NSObject : ObjC.Object {
+    class alloc :: unit -> Self
+    class "new" new_ :: unit -> Self
+    init :: unit -> Maybe<Self>
+}
+
+@trusted
+@link(framework = "Foundation")
+extern class sync NSString : NSObject {
+    class "stringWithCharacters:length:" with_utf16 :: ref [i16u] -> Self
+    length :: unit -> i64u
+}
+
+@trusted
+@link(framework = "CoreFoundation")
+@count(3, none)
+extern "CFStringGetCharacters" def cf_string_get_characters :: ref NSString -> NSRange -> ref mut [i16u] -> unit
+
+def to_nsstring :: ref string -> NSString = \s ->
+    if s.length == 0 then
+        ObjC.literal ""
+    else
+        let units = String.to_u16 $"{s}"
+        NSString.with_utf16 (ref units)
+
+def from_nsstring :: ref NSString -> string = \ns ->
+    let len_u = NSString.length ns
+    if len_u == 0i64u then
+        ""
+    else
+        let n = len_u as i64
+        let mut buf = Array.init n (\_ -> 0i16u)
+        cf_string_get_characters ns (NSRange { location: 0i64u, length: len_u }) (ref mut buf)
+        String.of_u16 buf
+
+@trusted
+@link(framework = "Foundation")
+extern class NSError : NSObject {
+    code :: unit -> i64
+    localizedDescription :: unit -> NSString
+}
+
+@trusted
+@link(framework = "Foundation")
+extern class NSArray : NSObject {
+    class array :: unit -> Self
+}
+
+@trusted
+@link(framework = "Foundation")
+extern class NSMutableDictionary : NSObject {
+    class dictionary :: unit -> Self
+    "setObject:forKey:" set_object :: ref ObjC.Object -> ref ObjC.Object -> unit
+}
+
+@trusted
+@link(framework = "Foundation")
+extern class NSAttributedString : NSObject {
+    "initWithString:" init_with_string :: ref NSString -> Maybe<Self>
+    "initWithString:attributes:" init_with_attributes :: ref NSString -> ref NSMutableDictionary -> Maybe<Self>
+    string :: unit -> NSString
+}
+
+def extract_input_string :: ref ObjC.Object -> string = \obj ->
+    let as_str: Maybe<NSString> = ObjC.downcast obj
+    match as_str with
+    | Maybe.Some plain -> from_nsstring (ref plain)
+    | Maybe.None ->
+        let as_attr: Maybe<NSAttributedString> = ObjC.downcast obj
+        match as_attr with
+        | Maybe.Some attr ->
+            let inner = NSAttributedString.string (ref attr)
+            from_nsstring (ref inner)
+        | Maybe.None -> ""
+
+@trusted
+extern "sel_isEqual" def sel_is_equal :: ObjC.Sel -> ObjC.Sel -> bool
+
+@trusted
+@link(framework = "QuartzCore")
+extern class CALayer : NSObject {
+    "setContentsScale:" set_contents_scale :: f64 -> unit
+}
+
+@trusted
+@link(framework = "AppKit")
+extern class main NSResponder : NSObject {
+    acceptsFirstResponder :: unit -> bool
+    "mouseDown:" mouse_down :: ref NSEvent -> unit
+    "keyDown:" key_down :: ref NSEvent -> unit
+}
+
+@trusted
+@link(framework = "AppKit")
+extern class main NSEvent : NSObject {
+    locationInWindow :: unit -> NSPoint
+    keyCode :: unit -> i16u
+    modifierFlags :: unit -> i64u
+    characters :: unit -> Maybe<NSString>
+    class "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:" other_event ::
+        i64u -> NSPoint -> i64u -> f64 -> i64 -> Maybe<ref NSObject> -> i16 -> i64 -> i64 -> Maybe<NSEvent>
+}
+
+@trusted
+@link(framework = "AppKit")
+extern class main NSTextInputContext : NSObject {
+    "handleEvent:" handle_event :: ref NSEvent -> bool
+    discardMarkedText :: unit -> unit
+    invalidateCharacterCoordinates :: unit -> unit
+}
+
+@trusted
+@link(framework = "AppKit")
+extern class main NSView : NSResponder {
+    "initWithFrame:" init_with_frame :: NSRect -> Maybe<Self>
+    frame :: unit -> NSRect
+    bounds :: unit -> NSRect
+    "setFrameSize:" set_frame_size :: NSSize -> unit
+    layer :: unit -> Maybe<CALayer>
+    "setLayer:" set_layer :: Maybe<ref CALayer> -> unit
+    "setWantsLayer:" set_wants_layer :: bool -> unit
+    window :: unit -> Maybe<NSWindow>
+    inputContext :: unit -> Maybe<NSTextInputContext>
+    "convertRect:toView:" convert_rect_to_view :: NSRect -> Maybe<ref NSView> -> NSRect
+}
+
+@trusted
+@link(framework = "Foundation")
+extern class NSNotification : NSObject {
+    object :: unit -> Maybe<ObjC.Object>
+}
+
+@trusted
+@link(framework = "AppKit")
+extern class main NSWindow : NSResponder {
+    "initWithContentRect:styleMask:backing:defer:" init_with_content_rect ::
+        NSRect -> i64u -> i64u -> bool -> Maybe<Self>
+    "setTitle:" set_title :: ref NSString -> unit
+    contentView :: unit -> Maybe<NSView>
+    "setContentView:" set_content_view :: Maybe<ref NSView> -> unit
+    "setReleasedWhenClosed:" set_released_when_closed :: bool -> unit
+    "setDelegate:" set_delegate :: Maybe<ref ObjC.Object> -> unit
+    "makeKeyAndOrderFront:" make_key_and_order_front :: Maybe<ref ObjC.Object> -> unit
+    "makeFirstResponder:" make_first_responder :: Maybe<ref NSResponder> -> bool
+    backingScaleFactor :: unit -> f64
+    "convertRectToScreen:" convert_rect_to_screen :: NSRect -> NSRect
+    contentLayoutRect :: unit -> NSRect
+    close :: unit -> unit
+}
+
+@trusted
+@link(framework = "AppKit")
+extern class main NSApplication : NSResponder {
+    class sharedApplication :: unit -> Self
+    "setActivationPolicy:" set_activation_policy :: i64 -> bool
+    "setDelegate:" set_delegate :: Maybe<ref ObjC.Object> -> unit
+    "activateIgnoringOtherApps:" activate_ignoring_other_apps :: bool -> unit
+    run :: unit -> unit
+    "stop:" stop :: Maybe<ref ObjC.Object> -> unit
+    "postEvent:atStart:" post_event :: ref NSEvent -> bool -> unit
+}
+
+test "nsstring utf16 roundtrip with kanji and emoji" =
+    let src = "灯り akari 😀"
+    let ns = to_nsstring (ref src)
+    let round = from_nsstring (ref ns)
+    assert (round == src)

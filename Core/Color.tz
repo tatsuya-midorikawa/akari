@@ -1,0 +1,46 @@
+namespace Akari
+
+/// 0.0〜1.0 の線形 RGBA 色を表します。
+record Color {
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+} deriving (Eq, Display)
+
+pure def rgba :: f32 -> f32 -> f32 -> f32 -> Color = \r g b a ->
+    Color { r: r, g: g, b: b, a: a }
+
+pure def hex_alpha :: i64 -> f32 -> Color = \rgb alpha ->
+    let clamped = if rgb < 0 then 0 else rgb
+    let r_int = (clamped / 65536) % 256
+    let g_int = (clamped / 256) % 256
+    let b_int = clamped % 256
+    Color {
+        r: (r_int as f32) / 255.0f32,
+        g: (g_int as f32) / 255.0f32,
+        b: (b_int as f32) / 255.0f32,
+        a: alpha,
+    }
+
+pure def hex :: i64 -> Color = \rgb ->
+    hex_alpha rgb 1.0f32
+
+pure def transparent :: unit -> Color = \() ->
+    Color { r: 0.0f32, g: 0.0f32, b: 0.0f32, a: 0.0f32 }
+
+pure def white :: unit -> Color = \() ->
+    Color { r: 1.0f32, g: 1.0f32, b: 1.0f32, a: 1.0f32 }
+
+pure def black :: unit -> Color = \() ->
+    Color { r: 0.0f32, g: 0.0f32, b: 0.0f32, a: 1.0f32 }
+
+pure def is_visible :: Color -> bool = \c ->
+    c.a > 0.0001f32
+
+test "hex decoding" =
+    let c = hex 0xff8000
+    assert (c.r > 0.99f32)
+    assert (c.g > 0.49f32 && c.g < 0.51f32)
+    assert (c.b == 0.0f32)
+    assert (c.a == 1.0f32)

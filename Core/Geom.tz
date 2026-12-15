@@ -1,0 +1,66 @@
+namespace Akari
+
+/// 2D 論理ピクセル座標を表します。
+record Point {
+    x: f64,
+    y: f64,
+} deriving (Eq, Display)
+
+/// 2D 論理ピクセル寸法を表します。
+record Size {
+    width: f64,
+    height: f64,
+} deriving (Eq, Display)
+
+/// 左上原点と寸法からなる矩形領域を表します。
+record Bounds {
+    origin: Point,
+    size: Size,
+} deriving (Eq, Display)
+
+/// 上右下左の余白量を表します。
+record Edges {
+    top: f64,
+    right: f64,
+    bottom: f64,
+    left: f64,
+} deriving (Eq, Display)
+
+pure def point :: f64 -> f64 -> Point = \x y ->
+    Point { x: x, y: y }
+
+pure def size :: f64 -> f64 -> Size = \w h ->
+    Size { width: if w < 0.0 then 0.0 else w, height: if h < 0.0 then 0.0 else h }
+
+pure def bounds :: f64 -> f64 -> f64 -> f64 -> Bounds = \x y w h ->
+    Bounds { origin: point x y, size: size w h }
+
+pure def edges_zero :: unit -> Edges = \() ->
+    Edges { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 }
+
+pure def edges_all :: f64 -> Edges = \v ->
+    Edges { top: v, right: v, bottom: v, left: v }
+
+pure def edges_xy :: f64 -> f64 -> Edges = \px py ->
+    Edges { top: py, right: px, bottom: py, left: px }
+
+pure def contains :: Point -> Bounds -> bool = \pt b ->
+    pt.x >= b.origin.x
+    && pt.y >= b.origin.y
+    && pt.x <= b.origin.x + b.size.width
+    && pt.y <= b.origin.y + b.size.height
+
+pure def inset :: Edges -> Bounds -> Bounds = \e b ->
+    let nx = b.origin.x + e.left
+    let ny = b.origin.y + e.top
+    let nw = b.size.width - e.left - e.right
+    let nh = b.size.height - e.top - e.bottom
+    bounds nx ny nw nh
+
+test "bounds contains and inset" =
+    let outer = bounds 10.0 20.0 100.0 60.0
+    let inner = inset (edges_xy 8.0 6.0) outer
+    assert (contains (point 15.0 25.0) outer)
+    assert (not (contains (point 5.0 25.0) outer))
+    assert (inner.origin.x == 18.0 && inner.origin.y == 26.0)
+    assert (inner.size.width == 84.0 && inner.size.height == 48.0)

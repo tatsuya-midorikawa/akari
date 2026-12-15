@@ -1,0 +1,41 @@
+# akari 機能実装チケット一覧
+
+全チケット共通の記述ルール・E2E リグレッション確認ルール・完了条件テンプレートは [GUIDE.md](GUIDE.md) を参照してください。完了したチケット（`done`）は [_completed/](_completed/) に移動します。
+
+- **状態**: `todo`（未着手）/ `doing`（実装中）/ `done`（完了）/ `blocked`（依存待ち）/ `rejected`（見送り）
+- **優先度**: `P0`（Phase 1 最小縦断スライス）/ `P1`（Phase 2 基本対話・並行処理）/ `P2`（Phase 3 実用ウィジェット）/ `P3`（Phase 5 他 OS バックエンド）
+- **規模**: `S`（1〜2 日）/ `M`（3〜5 日）/ `L`（1〜2 週）
+
+## Phase 1: 最小縦断スライス（macOS カウンター＋日本語単行入力）
+
+| ID | チケット | 優先度 | 規模 | 依存 | 状態 |
+| --- | --- | --- | --- | --- | --- |
+| F01 | [Core・純粋 Flexbox レイアウト・ヘッドレス Sim の実装](_completed/F01-core-layout-and-sim.md) | P0 | M | なし | done |
+| F02 | [AppKit ウィンドウ管理と Metal Quad 描画の実装](_completed/F02-macos-window-and-metal-quad.md) | P0 | M | F01 | done |
+| F03 | [CoreText グリフアトラスと Metal Sprite 描画の実装](_completed/F03-coretext-glyph-atlas-and-sprite.md) | P0 | M | F02 | done |
+| F04 | [NSTextInputClient 日本語 IME と counter_ime サンプルの統合](_completed/F04-macos-ime-and-counter-app.md) | P0 | M | F03 | done |
+
+## Phase 2: フォーカス・キーバインド・スクロール・並行副作用
+
+| ID | チケット | 優先度 | 規模 | 依存 | 状態 |
+| --- | --- | --- | --- | --- | --- |
+| F05 | [FocusId フォーカス遷移・Capture/Bubble 伝播・キーバインド解決](F05-focus-and-key-dispatch.md) | P1 | M | F04 | todo |
+| F06 | [ContentMask 矩形クリップとマウスホイールスクロール](F06-clip-and-scroll.md) | P1 | M | F04 | todo |
+| F07 | [Effect.after タイマーと Effect.spawn バックグラウンド処理](F07-timers-and-worker-effects.md) | P1 | M | F04 | todo |
+
+## Phase 3: 実用ウィジェットと描画プリミティブの拡張
+
+| ID | チケット | 優先度 | 規模 | 依存 | 状態 |
+| --- | --- | --- | --- | --- | --- |
+| F08 | [複数行 TextInput・範囲選択・システムクリップボード連携](F08-multiline-text-input-and-clipboard.md) | P2 | M | F05, F06 | todo |
+| F09 | [固定行高 UniformList 仮想スクロールと Anchored ポップオーバー配置](F09-uniform-list-and-anchored-overlay.md) | P2 | M | F06 | todo |
+| F10 | [Shadow・Underline・Path・画像 Sprite とアニメーション補間](F10-extended-scene-primitives-and-animation.md) | P2 | L | F03, F07 | todo |
+
+## Phase 5: マルチプラットフォーム展開（Windows / Linux）
+
+> Phase 4 のキャッシュ最適化は [_performances/PX01](../_performances/PX01-frame-and-alloc-benchmarks.md) の計測結果に基づいて必要な施策のみ起票します。
+
+| ID | チケット | 優先度 | 規模 | 依存 | 状態 |
+| --- | --- | --- | --- | --- | --- |
+| F11 | [Windows バックエンド（Win32・Direct3D 11・DirectWrite・IMM32/TSF）](F11-windows-d3d11-directwrite-ime.md) | P3 | L | F05, F06, F07 | todo |
+| F12 | [Linux バックエンド（Wayland/X11・Vulkan・HarfBuzz/FreeType・text-input-v3）](F12-linux-wayland-vulkan-ime.md) | P3 | L | F05, F06, F07 | todo |

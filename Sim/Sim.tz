@@ -1,0 +1,206 @@
+namespace Akari
+
+/// ウィンドウを伴わない決定論的 UI シミュレータの状態です。
+record SimSession<'state, 'fx> {
+    state: 'state,
+    ime: ImeState,
+    viewport: Geom.Size,
+    pending_effects: Vec<'fx>,
+}
+
+def boot ::
+    Geom.Size ->
+    own ('state * ['fx]) ->
+    SimSession<'state, 'fx> =
+    \viewport initial ->
+        let (st, fxs) = initial
+        SimSession {
+            state: st,
+            ime: ImeState.empty (),
+            viewport: viewport,
+            pending_effects: Vec.of_array fxs,
+        }
+
+def render_scene ::
+    own (ref 'state -> Node<'msg>) ->
+    ref SimSession<'state, 'fx> ->
+    Primitive.SceneBatch =
+    \view_fn sim ->
+        let tree = view_fn (ref sim.state)
+        let layout = Flex.compute Flex.fallback_measure (ref sim.ime) sim.viewport tree
+        Primitive.compile (Color.hex 0x0f172a) Flex.fallback_advance_to (ref layout)
+
+/// 指定 ID の要素の中心座標を取得します。
+def center_of ::
+    own (ref 'state -> Node<'msg>) ->
+    own string ->
+    ref SimSession<'state, 'fx> ->
+    Maybe<Geom.Point> =
+    \view_fn target_id sim ->
+        let tree = view_fn (ref sim.state)
+        let layout = Flex.compute Flex.fallback_measure (ref sim.ime) sim.viewport tree
+        let mut result: Maybe<Geom.Point> = Maybe.None
+        let n = layout.boxes.length
+        let mut i = 0
+        while i < n do
+            let b = ref layout.boxes[i]
+            if b.id == target_id then
+                let cx = b.bounds.origin.x + b.bounds.size.width * 0.5
+                let cy = b.bounds.origin.y + b.bounds.size.height * 0.5
+                result = Maybe.Some (Geom.point cx cy)
+            else
+                ()
+            i = i + 1
+        result
+
+private def dispatch_input_for_id ::
+    ref string ->
+    own string ->
+    own Vec<Flex.InteractiveSlot<'msg>> ->
+    Maybe<'msg> =
+    \target_id committed slots ->
+        let mut src = slots
+        let mut found: Maybe<'msg> = Maybe.None
+        while not (Vec.is_empty (ref src)) do
+            match Vec.pop_mut (ref mut src) with
+            | Maybe.Some slot ->
+                if slot.id == deref target_id then
+                    match slot.event with
+                    | Maybe.Some (Node.Event.Input handler) ->
+                        found = Maybe.Some (handler $"{committed}")
+                    | _ -> ()
+                else
+                    ()
+            | Maybe.None -> ()
+        found
+
+/// 指定座標をクリックし、前面優先ヒットテストでフォーカス変更および Click イベントを発火します。
+def click_at ::
+    own (ref 'state -> Node<'msg>) ->
+    own ('msg -> 'state -> ('state * ['fx])) ->
+    Geom.Point ->
+    own SimSession<'state, 'fx> ->
+    SimSession<'state, 'fx> =
+    \view_fn update_fn pt sim ->
+        let tree = view_fn (ref sim.state)
+        let layout = Flex.compute Flex.fallback_measure (ref sim.ime) sim.viewport tree
+        let mut slots = layout.slots
+        let mut matched_click: Maybe<'msg> = Maybe.None
+        let mut focus_target: Maybe<(string * string)> = Maybe.None
+        let mut handled = false
+        while not (Vec.is_empty (ref slots)) do
+            match Vec.pop_mut (ref mut slots) with
+            | Maybe.Some slot ->
+                if not handled && Geom.contains pt slot.bounds then
+                    if slot.is_text_input && focus_target == Maybe.None then
+                        focus_target = Maybe.Some ($"{slot.id}", $"{slot.current_value}")
+                    else
+                        ()
+                    match slot.event with
+                    | Maybe.Some (Node.Event.Click msg) ->
+                        matched_click = Maybe.Some msg
+                        handled = true
+                    | _ ->
+                        if slot.is_text_input then handled = true else ()
+                else
+                    ()
+            | Maybe.None -> ()
+        let next_ime =
+            match focus_target with
+            | Maybe.Some (fid, cur_val) -> ImeState.focus fid cur_val sim.ime
+            | Maybe.None -> sim.ime
+        match matched_click with
+        | Maybe.Some msg ->
+            let (next_state, fxs) = update_fn msg sim.state
+            let mut next_pending = sim.pending_effects
+            for fx in fxs do
+                Vec.push fx (ref mut next_pending)
+            SimSession {
+                state: next_state,
+                ime: next_ime,
+                viewport: sim.viewport,
+                pending_effects: next_pending,
+            }
+        | Maybe.None ->
+            { sim with ime = next_ime }
+
+/// フォーカス中の入力欄へ IME 未確定文字列を設定します。
+def ime_set_marked ::
+    own string ->
+    own SimSession<'state, 'fx> ->
+    SimSession<'state, 'fx> =
+    \marked sim ->
+        let n = marked.length
+        let next_ime =
+            ImeState.set_marked_text marked n 0 ImeState.ns_not_found 0i64u sim.ime
+        { sim with ime = next_ime }
+
+/// フォーカス中の入力欄へ確定文字列を挿入し、Input ハンドラ経由で状態を更新します。
+def ime_commit ::
+    own (ref 'state -> Node<'msg>) ->
+    own ('msg -> 'state -> ('state * ['fx])) ->
+    own string ->
+    own SimSession<'state, 'fx> ->
+    SimSession<'state, 'fx> =
+    \view_fn update_fn text sim ->
+        let focused = $"{sim.ime.focused_id}"
+        let (next_ime, committed) =
+            ImeState.insert_text text ImeState.ns_not_found 0i64u sim.ime
+        let tree = view_fn (ref sim.state)
+        let layout = Flex.compute Flex.fallback_measure (ref next_ime) sim.viewport tree
+        match dispatch_input_for_id (ref focused) committed layout.slots with
+        | Maybe.Some msg ->
+            let (next_state, fxs) = update_fn msg sim.state
+            let mut next_pending = sim.pending_effects
+            for fx in fxs do
+                Vec.push fx (ref mut next_pending)
+            SimSession {
+                state: next_state,
+                ime: next_ime,
+                viewport: sim.viewport,
+                pending_effects: next_pending,
+            }
+        | Maybe.None ->
+            { sim with ime = next_ime }
+
+/// フォーカス中の入力欄で Backspace を実行します。
+def backspace ::
+    own (ref 'state -> Node<'msg>) ->
+    own ('msg -> 'state -> ('state * ['fx])) ->
+    own SimSession<'state, 'fx> ->
+    SimSession<'state, 'fx> =
+    \view_fn update_fn sim ->
+        let focused = $"{sim.ime.focused_id}"
+        let (next_ime, edited_opt) = ImeState.delete_backward sim.ime
+        match edited_opt with
+        | Maybe.Some committed ->
+            let tree = view_fn (ref sim.state)
+            let layout = Flex.compute Flex.fallback_measure (ref next_ime) sim.viewport tree
+            match dispatch_input_for_id (ref focused) committed layout.slots with
+            | Maybe.Some msg ->
+                let (next_state, fxs) = update_fn msg sim.state
+                let mut next_pending = sim.pending_effects
+                for fx in fxs do
+                    Vec.push fx (ref mut next_pending)
+                SimSession {
+                    state: next_state,
+                    ime: next_ime,
+                    viewport: sim.viewport,
+                    pending_effects: next_pending,
+                }
+            | Maybe.None ->
+                { sim with ime = next_ime }
+        | Maybe.None ->
+            { sim with ime = next_ime }
+
+/// フォーカス中の入力欄における指定 UTF-16 範囲の候補ウィンドウ基準矩形を取得します。
+def first_rect_for_range ::
+    own (ref 'state -> Node<'msg>) ->
+    i64 ->
+    i64 ->
+    ref SimSession<'state, 'fx> ->
+    Geom.Bounds =
+    \view_fn loc len sim ->
+        let tree = view_fn (ref sim.state)
+        let layout = Flex.compute Flex.fallback_measure (ref sim.ime) sim.viewport tree
+        Primitive.input_range_bounds Flex.fallback_advance_to (ref sim.ime.focused_id) loc len (ref layout)

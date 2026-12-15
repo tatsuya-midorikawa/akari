@@ -1,0 +1,109 @@
+namespace CounterIme
+
+using Akari
+using Akari::MacOS
+
+record State {
+    count: i64,
+    note: string,
+} deriving (Eq, Display)
+
+union Msg =
+    | Increment
+    | Decrement
+    | Reset
+    | NoteChanged of string
+
+pure def init :: unit -> (State * [unit]) = \() ->
+    (State { count: 0, note: "灯り" }, [])
+
+pure def update :: Msg -> State -> (State * [unit]) = \msg state ->
+    match msg with
+    | Increment -> (State { count: state.count + 1, note: $"{state.note}" }, [])
+    | Decrement -> (State { count: state.count - 1, note: $"{state.note}" }, [])
+    | Reset -> (State { count: 0, note: $"{state.note}" }, [])
+    | NoteChanged next_note -> (State { count: state.count, note: $"{next_note}" }, [])
+
+pure def view_owned :: own State -> Node<Msg> = \state ->
+    let count_val = state.count
+    let note_val = state.note
+    Node.col [
+        Node.text "akari Counter & Japanese IME"
+            |> Node.font_size 22.0
+            |> Node.text_color (Color.hex 0xf8fafc),
+        Node.row [
+            Node.button "btn-dec" "-1" Decrement,
+            Node.button "btn-inc" "+1" Increment,
+            Node.button "btn-reset" "Reset" Reset
+                |> Node.bg (Color.hex 0x475569)
+                |> Node.border 1.0 (Color.hex 0x64748b),
+            Node.text $"Count: {count_val}"
+                |> Node.font_size 20.0
+                |> Node.text_color (Color.hex 0x38bdf8),
+        ] |> Node.gap 12.0,
+        Node.text_input "note-input" "日本語を入力..." $"{note_val}"
+            |> Node.on_input (\text -> NoteChanged $"{text}"),
+        Node.text $"入力値: {note_val}"
+            |> Node.font_size 16.0
+            |> Node.text_color (Color.hex 0xcbd5e1),
+    ]
+    |> Node.padding 24.0
+    |> Node.gap 16.0
+
+pure def view :: ref State -> Node<Msg> = \state ->
+    view_owned (State { count: state.count, note: $"{state.note}" })
+
+def make_program :: unit -> Akari.Program<State, Msg, unit> = \() ->
+    Akari.Program {
+        initial: init (),
+        update: Owned.function (\(msg, st) -> update msg st),
+        view: Owned.function (\st ->
+            let copy_st = State { count: st.count, note: $"{st.note}" }
+            (st, view_owned copy_st)),
+    }
+
+def run_headless_e2e :: unit -> bool = \() ->
+    let mut sim = Sim.boot (Geom.size 640.0 400.0) (init ())
+    let inc_pt = Maybe.or (Geom.point 0.0 0.0) (Sim.center_of view "btn-inc" (ref sim))
+    sim = Sim.click_at view update inc_pt sim
+    sim = Sim.click_at view update inc_pt sim
+    let input_pt = Maybe.or (Geom.point 0.0 0.0) (Sim.center_of view "note-input" (ref sim))
+    sim = Sim.click_at view update input_pt sim
+    sim = Sim.ime_set_marked "にほんご" sim
+    let cand_rect = Sim.first_rect_for_range view 2 4 (ref sim)
+    let scene_during_ime = Sim.render_scene view (ref sim)
+    sim = Sim.ime_commit view update "日本語😀" sim
+    sim = Sim.backspace view update sim
+    let gpu_ok =
+        match MetalRenderer.create () with
+        | Maybe.None -> false
+        | Maybe.Some renderer0 ->
+            let (_r1, px_opt) = MetalRenderer.render_offscreen_bgra 640 400 (ref scene_during_ime) renderer0
+            match px_opt with
+            | Maybe.None -> false
+            | Maybe.Some px -> px.length == 640 * 400 * 4
+    let prog = make_program ()
+    let opts = Akari.window_options "akari — Counter & Japanese IME" 640.0 400.0
+    let noop_fx = Owned.function (\(_: unit) -> ())
+    let window_ime_ok =
+        WindowApp.run_window_ime_e2e opts prog noop_fx "btn-inc" "note-input" "あかり" "日本語😀" (\fin -> fin.count == 2 && fin.note == "灯り日本語")
+    sim.state.count == 2
+    && sim.state.note == "灯り日本語"
+    && cand_rect.size.width > 0.0
+    && scene_during_ime.quads.length >= 6
+    && gpu_ok
+    && window_ime_ok
+
+test "counter_ime headless mvu and macos metal ime e2e" =
+    assert (run_headless_e2e ())
+
+def main :: [string] -> i32 = \args ->
+    let mut is_smoke = false
+    for arg in args do
+        if arg == "--e2e-smoke" then is_smoke = true else ()
+    if is_smoke then
+        if run_headless_e2e () then 0 else 1
+    else
+        let prog = make_program ()
+        let opts = Akari.window_options "akari — Counter & Japanese IME" 640.0 400.0
+        Akari.run_pure opts prog

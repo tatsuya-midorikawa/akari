@@ -1,1 +1,31 @@
-# akari
+# akari (灯り)
+
+**akari (灯り)** は、Tsuzuri 言語向けの関数型デスクトップ UI フレームワークです。[GPUI](https://github.com/zed-industries/gpui) の GPU プリミティブ描画アーキテクチャを参考に、Tsuzuri の静的純粋性検査（`pure def`）・所有権・パイプライン演算子 `|>` に合わせた API を提供します。
+
+## 特徴
+
+- **純粋関数による状態遷移とビュー構築**: アプリケーションの `init`・`update`・`view` を `pure def` として記述できます。
+- **C ラッパー不要のネイティブ GPU / OS 連携**: Tsuzuri の `extern class`・`extern class export`・`@c_layout` を用いて、AppKit・Metal・CoreText・`NSTextInputClient` を Tsuzuri コードのみで接続しています。
+- **日本語 IME 対応**: UTF-16 ベースの `string` と `NSTextInputClient` の同期プロトコルにより、かな漢字変換の未確定下線・変換候補ウィンドウ位置決め・絵文字サロゲートペア編集を処理します。
+- **ヘッドレス検証と実 GPU E2E テスト**: OS ウィンドウを開かない決定論的シミュレータ `Sim` と、実 Metal テクスチャ読み戻しおよび実 `NSWindow` 上での E2E スモーク検証を備えています。
+
+## ディレクトリ構成
+
+- `Akari.tz` / `Core/`: 幾何型・色・`Style`・宣言的 UI ツリー `Node<'msg>`（`Node.map` 対応）
+- `Layout/`: 純粋 Flexbox レイアウト計算
+- `Scene/`: GPU 転送用 `@c_layout` インスタンス（`QuadInstance` / `SpriteInstance`）生成
+- `Runtime/`: UTF-16 `ImeState` と MVU セッション管理
+- `MacOS/`: AppKit ウィンドウ・Metal シェーダ / グリフアトラス・CoreText・`NSTextInputClient` 実装
+- `Sim/`: ヘッドレス UI シミュレータ
+- `examples/counter_ime/`: カウンターと日本語単行入力のサンプルアプリケーション
+- `_features/` / `_performances/`: 機能実装チケットと性能改善チケット（運用ルールは [_features/GUIDE.md](_features/GUIDE.md)・[_performances/GUIDE.md](_performances/GUIDE.md) を参照）
+
+## ビルド・起動・E2E テスト
+
+```sh
+# フォーマット・静的検査・単体テスト(-O0/-O3)・E2E スモーク検証の一括実行
+sh scripts/run-e2e.sh
+
+# サンプルアプリの対話ウィンドウ起動 (macOS Apple Silicon)
+tsuzuri run examples/counter_ime
+```

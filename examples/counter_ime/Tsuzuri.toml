@@ -1,0 +1,10 @@
+[package]
+name = "counter-ime"
+version = "0.1.0"
+namespace = "CounterIme"
+
+[dependencies]
+akari = { path = "../..", capabilities = ["ffi"] }
+
+[capabilities]
+allow = ["env", "ffi"]

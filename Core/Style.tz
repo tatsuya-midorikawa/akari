@@ -1,0 +1,90 @@
+namespace Akari
+
+/// Flexbox の主軸方向を表します。
+union Direction =
+    | Row
+    | Column
+    deriving (Eq, Display)
+
+/// 要素のレイアウト・装飾・テキスト属性を保持します。
+record Style {
+    direction: Direction,
+    width: Maybe<f64>,
+    height: Maybe<f64>,
+    flex_grow: f64,
+    padding: Geom.Edges,
+    gap: f64,
+    background: Color,
+    border_color: Color,
+    border_width: f64,
+    corner_radius: f64,
+    text_color: Color,
+    font_size: f64,
+} deriving (Eq, Display)
+
+pure def default_style :: unit -> Style = \() ->
+    Style {
+        direction: Direction.Column,
+        width: Maybe.None,
+        height: Maybe.None,
+        flex_grow: 0.0,
+        padding: Geom.edges_zero (),
+        gap: 0.0,
+        background: Color.transparent (),
+        border_color: Color.transparent (),
+        border_width: 0.0,
+        corner_radius: 0.0,
+        text_color: Color.hex 0xf8fafc,
+        font_size: 16.0,
+    }
+
+pure def row :: Style -> Style = \s ->
+    { s with direction = Direction.Row }
+
+pure def col :: Style -> Style = \s ->
+    { s with direction = Direction.Column }
+
+pure def width :: f64 -> Style -> Style = \w s ->
+    { s with width = Maybe.Some w }
+
+pure def height :: f64 -> Style -> Style = \h s ->
+    { s with height = Maybe.Some h }
+
+pure def grow :: f64 -> Style -> Style = \g s ->
+    { s with flex_grow = if g < 0.0 then 0.0 else g }
+
+pure def padding :: f64 -> Style -> Style = \p s ->
+    { s with padding = Geom.edges_all p }
+
+pure def padding_xy :: f64 -> f64 -> Style -> Style = \px py s ->
+    { s with padding = Geom.edges_xy px py }
+
+pure def gap :: f64 -> Style -> Style = \g s ->
+    { s with gap = if g < 0.0 then 0.0 else g }
+
+pure def bg :: Color -> Style -> Style = \c s ->
+    { s with background = c }
+
+pure def border :: f64 -> Color -> Style -> Style = \w c s ->
+    { s with border_width = if w < 0.0 then 0.0 else w, border_color = c }
+
+pure def rounded :: f64 -> Style -> Style = \r s ->
+    { s with corner_radius = if r < 0.0 then 0.0 else r }
+
+pure def text_color :: Color -> Style -> Style = \c s ->
+    { s with text_color = c }
+
+pure def font_size :: f64 -> Style -> Style = \sz s ->
+    { s with font_size = if sz < 1.0 then 1.0 else sz }
+
+test "style pipeline updates" =
+    let st =
+        default_style ()
+        |> row
+        |> gap 10.0
+        |> padding_xy 12.0 8.0
+        |> rounded 6.0
+    assert (st.direction == Direction.Row)
+    assert (st.gap == 10.0)
+    assert (st.padding.left == 12.0 && st.padding.top == 8.0)
+    assert (st.corner_radius == 6.0)

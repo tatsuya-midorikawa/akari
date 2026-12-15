@@ -1,0 +1,203 @@
+namespace Akari
+
+/// ウィンドウホストから MVU ドライバへ送る要求メッセージです。
+union HostCommand =
+    | BuildScene of (Color * Geom.Size * ImeState)
+    | CenterOfId of (string * Geom.Size * ImeState)
+    | PointerDown of (Geom.Point * Geom.Size * ImeState)
+    | CommitInput of (string * Geom.Size * ImeState)
+    | CandidateRect of (i64 * i64 * Geom.Size * ImeState)
+    | CharacterIndex of (Geom.Point * Geom.Size * ImeState)
+
+/// MVU ドライバからウィンドウホストへ返す応答メッセージです。
+union HostResponse =
+    | SceneBuilt of Primitive.SceneBatch
+    | CenterFound of Maybe<Geom.Point>
+    | PointerResult of (ImeState * bool)
+    | CommitResult of bool
+    | CandidateBounds of Geom.Bounds
+    | CharIndex of i64
+
+private def eval_layout ::
+    i64 ->
+    ref Owned.Function<'state, ('state * Node<'msg>)> ->
+    own (ref string -> f64 -> Geom.Size) ->
+    Geom.Size ->
+    ref ImeState ->
+    Flex.LayoutResult<'msg> =
+    \state_tok view_ref measure_fn viewport ime ->
+        let mut tree: Node<'msg> = Node.empty ()
+        let tree_out = ref mut tree
+        let _ =
+            state_tok |> Anchor.update (\(st: 'state) ->
+                let (st_back, t) = Owned.call view_ref st
+                deref tree_out = t
+                st_back)
+        Flex.compute measure_fn ime viewport tree
+
+private def clone_ime :: ref ImeState -> ImeState = \ime ->
+    ImeState {
+        focused_id: $"{ime.focused_id}",
+        buffer: $"{ime.buffer}",
+        selected_loc: ime.selected_loc,
+        selected_len: ime.selected_len,
+        marked: ime.marked,
+    }
+
+private def apply_msg ::
+    i64 ->
+    ref Owned.Function<('msg * 'state), ('state * ['fx])> ->
+    ref Owned.Function<'fx, unit> ->
+    own 'msg ->
+    unit =
+    \state_tok update_ref effect_ref msg ->
+        let mut msg_vec: Vec<'msg> = Vec.with_cap 1
+        Vec.push msg (ref mut msg_vec)
+        let msg_ref = ref mut msg_vec
+        let mut fxs_out: Vec<'fx> = Vec.empty()
+        let fxs_ref = ref mut fxs_out
+        let _ =
+            state_tok |> Anchor.update (\(st: 'state) ->
+                match Vec.pop_mut msg_ref with
+                | Maybe.Some m ->
+                    let (next_st, fxs) = Owned.call update_ref (m, st)
+                    deref fxs_ref = Vec.of_array fxs
+                    next_st
+                | Maybe.None -> st)
+        while not (Vec.is_empty (ref fxs_out)) do
+            match Vec.pop_mut (ref mut fxs_out) with
+            | Maybe.Some fx -> Owned.call effect_ref fx
+            | Maybe.None -> ()
+
+/// ImeState の複製を返します。
+def snapshot_ime :: ref ImeState -> ImeState = \ime ->
+    clone_ime ime
+
+/// MVU プログラムから状態アンカーと型消去済み HostCommand ドライバを生成します。
+def make_driver ::
+    own Program<'state, 'msg, 'fx> ->
+    own Owned.Function<'fx, unit> ->
+    own Owned.Function<(string * f64), Geom.Size> ->
+    own Owned.Function<(string * f64 * i64), f64> ->
+    own Owned.Function<(string * f64 * f64), i64> ->
+    (Anchor<'state> * Owned.Function<HostCommand, HostResponse>) =
+    \prog effect_fn measure_fn advance_fn index_fn ->
+        let (st0, init_fxs) = prog.initial
+        let mut init_vec = Vec.of_array init_fxs
+        while not (Vec.is_empty (ref init_vec)) do
+            match Vec.pop_mut (ref mut init_vec) with
+            | Maybe.Some fx -> Owned.call (ref effect_fn) fx
+            | Maybe.None -> ()
+        let state_anchor = Anchor.create st0
+        let state_tok = Anchor.token (ref state_anchor)
+        let upd_fn = prog.update
+        let vw_fn = prog.view
+        let driver =
+            Owned.function (\cmd ->
+                let u_ref = ref upd_fn
+                let v_ref = ref vw_fn
+                let e_ref = ref effect_fn
+                let m_ref = ref measure_fn
+                let a_ref = ref advance_fn
+                let i_ref = ref index_fn
+                match cmd with
+                | BuildScene (clear_col, vp, ime) ->
+                    let layout = eval_layout state_tok v_ref (\s sz -> Owned.call m_ref ($"{s}", sz)) vp (ref ime)
+                    let batch = Primitive.compile clear_col (\s sz idx -> Owned.call a_ref ($"{s}", sz, idx)) (ref layout)
+                    SceneBuilt batch
+                | CenterOfId (target_id, vp, ime) ->
+                    let layout = eval_layout state_tok v_ref (\s sz -> Owned.call m_ref ($"{s}", sz)) vp (ref ime)
+                    let mut found: Maybe<Geom.Point> = Maybe.None
+                    let n = layout.boxes.length
+                    let mut i = 0
+                    while i < n do
+                        let b = ref layout.boxes[i]
+                        if b.id == target_id then
+                            let cx = b.bounds.origin.x + b.bounds.size.width * 0.5
+                            let cy = b.bounds.origin.y + b.bounds.size.height * 0.5
+                            found = Maybe.Some (Geom.point cx cy)
+                        else
+                            ()
+                        i = i + 1
+                    CenterFound found
+                | PointerDown (pt, vp, ime_in) ->
+                    let layout = eval_layout state_tok v_ref (\s sz -> Owned.call m_ref ($"{s}", sz)) vp (ref ime_in)
+                    let mut slots = layout.slots
+                    let mut matched_click: Maybe<'msg> = Maybe.None
+                    let mut focus_target: Maybe<(string * string)> = Maybe.None
+                    let mut hit_any_input = false
+                    let mut handled = false
+                    while not (Vec.is_empty (ref slots)) do
+                        match Vec.pop_mut (ref mut slots) with
+                        | Maybe.Some slot ->
+                            if not handled && Geom.contains pt slot.bounds then
+                                if slot.is_text_input then
+                                    hit_any_input = true
+                                    focus_target = Maybe.Some ($"{slot.id}", $"{slot.current_value}")
+                                else
+                                    ()
+                                match slot.event with
+                                | Maybe.Some (Node.Event.Click msg) ->
+                                    matched_click = Maybe.Some msg
+                                    handled = true
+                                | _ ->
+                                    if slot.is_text_input then handled = true else ()
+                            else
+                                ()
+                        | Maybe.None -> ()
+                    let prev_focus = $"{ime_in.focused_id}"
+                    let next_ime =
+                        match focus_target with
+                        | Maybe.Some (fid, cur_val) -> ImeState.focus fid cur_val ime_in
+                        | Maybe.None ->
+                            if not hit_any_input && handled then
+                                ime_in
+                            else
+                                if not hit_any_input then ImeState.empty () else ime_in
+                    let focus_changed = next_ime.focused_id != prev_focus
+                    match matched_click with
+                    | Maybe.Some msg ->
+                        apply_msg state_tok u_ref e_ref msg
+                        PointerResult (next_ime, true)
+                    | Maybe.None ->
+                        PointerResult (next_ime, focus_changed)
+                | CommitInput (committed, vp, ime) ->
+                    let layout = eval_layout state_tok v_ref (\s sz -> Owned.call m_ref ($"{s}", sz)) vp (ref ime)
+                    let mut slots = layout.slots
+                    let mut matched_msg: Maybe<'msg> = Maybe.None
+                    while not (Vec.is_empty (ref slots)) do
+                        match Vec.pop_mut (ref mut slots) with
+                        | Maybe.Some slot ->
+                            if slot.id == ime.focused_id then
+                                match slot.event with
+                                | Maybe.Some (Node.Event.Input handler) ->
+                                    matched_msg = Maybe.Some (handler $"{committed}")
+                                | _ -> ()
+                            else
+                                ()
+                        | Maybe.None -> ()
+                    match matched_msg with
+                    | Maybe.Some msg ->
+                        apply_msg state_tok u_ref e_ref msg
+                        CommitResult true
+                    | Maybe.None ->
+                        CommitResult false
+                | CandidateRect (loc, len, vp, ime) ->
+                    let layout = eval_layout state_tok v_ref (\s sz -> Owned.call m_ref ($"{s}", sz)) vp (ref ime)
+                    let rect = Primitive.input_range_bounds (\s sz idx -> Owned.call a_ref ($"{s}", sz, idx)) (ref ime.focused_id) loc len (ref layout)
+                    CandidateBounds rect
+                | CharacterIndex (pt, vp, ime) ->
+                    let layout = eval_layout state_tok v_ref (\s sz -> Owned.call m_ref ($"{s}", sz)) vp (ref ime)
+                    let mut idx = 0
+                    let n = layout.texts.length
+                    let mut i = 0
+                    while i < n do
+                        let t = ref layout.texts[i]
+                        if t.input_id != "" && t.input_id == ime.focused_id then
+                            let rel_x = pt.x - t.bounds.origin.x
+                            idx = Owned.call i_ref ($"{t.text}", t.font_size, rel_x)
+                        else
+                            ()
+                        i = i + 1
+                    CharIndex idx)
+        (state_anchor, driver)

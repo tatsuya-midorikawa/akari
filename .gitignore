@@ -1,0 +1,8 @@
+/target/
+/examples/*/target/
+*.o
+*.dylib
+*.so
+*.dll
+*.app/
+.DS_Store
