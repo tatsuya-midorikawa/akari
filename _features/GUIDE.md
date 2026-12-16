@@ -26,7 +26,7 @@
 1. **C 標準ライブラリ風の簡潔命名とモジュール名重複の禁止（Tsuzuri D-70）**: 公開関数・公開型には短く非説明的な名前を付け、`Module.fn` / `Module.Type` でモジュール名と同じ概念を繰り返しません。
 2. **対象（subject）は最後の引数（Tsuzuri D-59）**: 読み取り・変換・更新の対象となる値およびテキスト（`ref string`）は最後の引数に置き、`|>` と `>>` の合成を維持します。
 3. **定数・可視性・ネスト深さ**: `const` は `UPPER_SNAKE_CASE` とし、内部ヘルパー・内部定数・C FFI 宣言・テスト補助は `private` にします。関数定義は 1 行ヘッダの `def name :: Type = \args ->` ＋ 4 スペースインデントブロックとし、制御ネストは原則 3 段以内、`else`＋`if` ではなく `elif` を使います。
-4. **機械検査の通過**: チケット完了前に `sh scripts/check-api-style.sh`（全 `.tz` ファイルの `tsuzuri fmt --check` と D-59 / D-70 規約検査）を通過させます。
+4. **ディレクトリ命名と機械検査の通過**: ライブラリ実装ディレクトリは `PascalCase`、非ライブラリディレクトリは `_` プリフィックス（`_examples/`・`_scripts/`・`_features/`・`_performances/`・`_bench/`）とし、チケット完了前に `sh _scripts/check-api-style.sh`（全 `.tz` ファイルの `tsuzuri fmt --check` と D-59 / D-70 規約検査）を通過させます。
 
 ## 3. 実装手順と E2E リグレッション確認ルール
 
@@ -37,8 +37,8 @@
    - チケット内の「実装手順」を上から 1 段ずつ進め、各段の検証コマンドを通過させてから次の段へ進みます。
    - 実装中に発見した既存不具合は、当該チケットの検証通過に必須で変更箇所と密結合する小規模修正（目安 50 行以内）のみ同一チケットに含め、それ以外は別チケットとして [_features/](./) または [_performances/](../_performances/) に起票します。
 3. **E2E テストとリグレッション確認の必須化**
-   - **実装完了時には、単体テストだけでなく必ず E2E テスト（macOS / Linux では `sh scripts/run-e2e.sh`、Windows では `pwsh -File scripts/run-e2e.ps1`）を実行します。**
-   - E2E テストでは、ルートパッケージ `akari` の全テスト（`-O0` / `-O3`）に加えて、独立パッケージ `examples/counter_ime` のビルド・テスト・実プロセス E2E スモーク実行（レイアウト計算、イベントディスパッチ、GPU オフスクリーン描画ピクセル検証、日本語 IME シーケンス検証）を通して検証します。
+   - **実装完了時には、単体テストだけでなく必ず E2E テスト（macOS / Linux では `sh _scripts/run-e2e.sh`、Windows では `pwsh -File _scripts/run-e2e.ps1`）を実行します。**
+   - E2E テストでは、ルートパッケージ `akari` の全テスト（`-O0` / `-O3`）に加えて、独立パッケージ `_examples/counter_ime` のビルド・テスト・実プロセス E2E スモーク実行（レイアウト計算、イベントディスパッチ、GPU オフスクリーン描画ピクセル検証、日本語 IME シーケンス検証）を通して検証します。
    - `F11` 以降のチケットでは、開発機と異なる OS 向けの型整合性を崩していないことを確認するため、`tsuzuri check --target x86_64-pc-windows-msvc --deny-warnings` および `tsuzuri check --target aarch64-apple-darwin --deny-warnings` もあわせて実行します。
    - **当該チケットで意図した仕様変更を除き、既存の機能・描画結果・レイアウト座標・入力挙動にリグレッションが発生していないことを確認できるまでチケットを完了にしてはなりません。**
    - 新機能を追加した場合は、その機能を通る検証ケースを E2E テストにも追加し、以降のチケットで常時リグレッション検査が掛かる状態を維持します。
@@ -80,7 +80,7 @@
 ## テスト計画
 
 - **単体テスト**: <追加する `test "..."` の検証内容>
-- **E2E・リグレッション確認**: <`sh scripts/run-e2e.sh` に追加・実行する E2E シナリオと既存ケースの非破壊確認内容>
+- **E2E・リグレッション確認**: <`sh _scripts/run-e2e.sh` に追加・実行する E2E シナリオと既存ケースの非破壊確認内容>
 
 ## 対象外
 
@@ -88,9 +88,9 @@
 
 ## 完了条件
 
-- [ ] `sh scripts/check-api-style.sh`（全 `.tz` ファイルのフォーマット検査および [AGENTS.md](../AGENTS.md) の API・スタイル規約検査）が終了コード `0` を返す。
-- [ ] `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
+- [ ] `sh _scripts/check-api-style.sh`（全 `.tz` ファイルのフォーマット検査および [AGENTS.md](../AGENTS.md) の API・スタイル規約検査）が終了コード `0` を返す。
+- [ ] `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
 - [ ] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
-- [ ] `sh scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。
+- [ ] `sh _scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。
 - [ ] [README.md](../README.md) およびチケット一覧の記載が実装状態と一致している。
 ```

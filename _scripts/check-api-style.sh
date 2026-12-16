@@ -44,6 +44,17 @@ for dirpath, dirnames, filenames in os.walk(root):
 
 errors = []
 
+# Enforce top-level directory naming: library dirs are PascalCase, non-library dirs start with '_'.
+ALLOWED_SPECIAL_DIRS = {"target"}
+for entry in sorted(os.listdir(root)):
+    full = os.path.join(root, entry)
+    if not os.path.isdir(full) or entry.startswith(".") or entry in ALLOWED_SPECIAL_DIRS:
+        continue
+    if not entry.startswith("_") and not re.match(r"^[A-Z][A-Za-z0-9]*$", entry):
+        errors.append(
+            f"{entry}/: non-library top-level directory must start with '_' (or PascalCase for library modules)"
+        )
+
 const_re = re.compile(r"^(?:private\s+)?const\s+([A-Za-z_][A-Za-z0-9_]*)\s*:")
 pub_def_re = re.compile(r"^(?:pure\s+)?def\s+(?:rec\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*::")
 pub_type_re = re.compile(r"^(?:record|union)\s+([A-Z][A-Za-z0-9_]*)")
@@ -159,8 +170,8 @@ for path in tz_files:
         if idx < len(lines) and raw.strip() == "else" and lines[idx].lstrip().startswith("if "):
             errors.append(f"{rel}:{idx}: use 'elif' instead of nested 'else' + 'if'")
 
-        # Public API checks apply to library modules (outside examples/).
-        if rel.startswith("examples" + os.sep):
+        # Public API checks apply to library modules (outside _-prefixed non-library folders).
+        if rel.startswith("_"):
             continue
 
         m_def = pub_def_re.match(raw)

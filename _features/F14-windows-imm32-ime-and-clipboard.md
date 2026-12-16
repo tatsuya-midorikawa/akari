@@ -6,11 +6,11 @@
 - **フェーズ**: Phase 5
 - **依存**: F05, F08, F13
 - **状態**: todo
-- **影響範囲**: `Windows/*.tz`, `Runtime/*.tz`, `examples/counter_ime/Main.tz`, `README.md`, `scripts/run-e2e.ps1`
+- **影響範囲**: `Windows/*.tz`, `Runtime/*.tz`, `_examples/counter_ime/Main.tz`, `README.md`, `_scripts/run-e2e.ps1`
 
 ## 目的
 
-Win32 の IMM32 API を用いた日本語かな漢字変換（未確定下線・単行および複数行での候補ウィンドウ位置決め・確定入力）と、Win32 システムクリップボード（`CF_UNICODETEXT`）および Windows 標準ショートカットキー（`Ctrl+C/X/V/A`）を統合し、`examples/counter_ime` をコード変更なしで Windows 上で完全動作させます。
+Win32 の IMM32 API を用いた日本語かな漢字変換（未確定下線・単行および複数行での候補ウィンドウ位置決め・確定入力）と、Win32 システムクリップボード（`CF_UNICODETEXT`）および Windows 標準ショートカットキー（`Ctrl+C/X/V/A`）を統合し、`_examples/counter_ime` をコード変更なしで Windows 上で完全動作させます。
 
 ## 仕様
 
@@ -27,14 +27,14 @@ Win32 の IMM32 API を用いた日本語かな漢字変換（未確定下線・
 1. **Win32 仮想キー変換・クリップボード・IMM32 状態遷移の実装**
    - 仮想キーマッピング、`CF_UNICODETEXT` クリップボード読み書き、および IMM32 コンポジション更新・空コンポジション解除・候補ウィンドウ座標計算を実装する。
    - 確認: Windows 環境での `tsuzuri test . --filter "WindowsIme"` および `--filter "Clipboard"` が通過する。
-2. **`examples/counter_ime` の Windows 統合と `--e2e-smoke` 完全検証**
-   - Windows 上で `examples/counter_ime` の対話起動と `--e2e-smoke`（実 `HWND` 生成・ボタンクリック・日本語未確定 / 確定入力・Backspace・Direct3D 11 描画・クリーン終了）を通す。
-   - 確認: Windows 環境で `pwsh -File scripts/run-e2e.ps1`、macOS 環境で `sh scripts/run-e2e.sh` がそれぞれ終了コード `0` を返す。
+2. **`_examples/counter_ime` の Windows 統合と `--e2e-smoke` 完全検証**
+   - Windows 上で `_examples/counter_ime` の対話起動と `--e2e-smoke`（実 `HWND` 生成・ボタンクリック・日本語未確定 / 確定入力・Backspace・Direct3D 11 描画・クリーン終了）を通す。
+   - 確認: Windows 環境で `pwsh -File _scripts/run-e2e.ps1`、macOS 環境で `sh _scripts/run-e2e.sh` がそれぞれ終了コード `0` を返す。
 
 ## テスト計画
 
 - **単体テスト**: Win32 仮想キーコードと修飾キーの変換、空コンポジション通知時の未確定状態解除、サロゲートペア絵文字を含む UTF-16 クリップボード往復変換、候補ウィンドウのクライアント座標算出を検証する。
-- **E2E・リグレッション確認**: `pwsh -File scripts/run-e2e.ps1` で `examples/counter_ime --e2e-smoke` と複数行 Copy / Paste / IME シナリオを実行し、macOS 側の `sh scripts/run-e2e.sh` にもリグレッションがないことを確認する。
+- **E2E・リグレッション確認**: `pwsh -File _scripts/run-e2e.ps1` で `_examples/counter_ime --e2e-smoke` と複数行 Copy / Paste / IME シナリオを実行し、macOS 側の `sh _scripts/run-e2e.sh` にもリグレッションがないことを確認する。
 
 ## 対象外
 
@@ -42,8 +42,8 @@ Win32 の IMM32 API を用いた日本語かな漢字変換（未確定下線・
 
 ## 完了条件
 
-- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check examples/counter_ime` が差分なしで終了コード `0` を返す。
-- [ ] Windows および macOS ターゲットで `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
+- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
+- [ ] Windows および macOS ターゲットで `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
 - [ ] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
-- [ ] Windows の `pwsh -File scripts/run-e2e.ps1` および macOS の `sh scripts/run-e2e.sh` がすべて通過し、既存機能にリグレッションが発生していないことを確認した。
+- [ ] Windows の `pwsh -File _scripts/run-e2e.ps1` および macOS の `sh _scripts/run-e2e.sh` がすべて通過し、既存機能にリグレッションが発生していないことを確認した。
 - [ ] [README.md](../README.md) およびチケット一覧の記載が実装状態と一致している。

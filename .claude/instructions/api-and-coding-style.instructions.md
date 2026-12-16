@@ -27,6 +27,7 @@ applyTo: "**/*.tz"
    - 数値リテラルは期待型が確定している箇所ではサフィックスを省略し、必要な箇所だけ全小文字短縮サフィックス（`1.0f`, `0ul`, `0us`, `0uy`, `0s`）を使う。
    - 公開 API には `///` で WHAT / WHY のドキュメントコメントを記述する。
 
-## 変更後の検証
+## ディレクトリ構成と検証
 
-- 編集した `.tz` ファイルへ `tsuzuri fmt` を実行した後、`sh scripts/check-api-style.sh` と `sh scripts/run-e2e.sh` の両方が終了コード `0` で通過することを確認する。
+- ライブラリ実装ディレクトリは `PascalCase`、非ライブラリディレクトリ（サンプル・スクリプト・チケット・ベンチマーク等）は `_` プリフィックス（`_examples/`・`_scripts/`・`_features/`・`_performances/`・`_bench/`）にする。
+- 編集した `.tz` ファイルへ `tsuzuri fmt` を実行した後、`sh _scripts/check-api-style.sh` と `sh _scripts/run-e2e.sh` の両方が終了コード `0` で通過することを確認する。

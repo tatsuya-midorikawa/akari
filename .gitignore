@@ -1,5 +1,5 @@
 /target/
-/examples/*/target/
+/_examples/*/target/
 *.o
 *.dylib
 *.so

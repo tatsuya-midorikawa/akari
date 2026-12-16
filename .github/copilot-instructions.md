@@ -17,6 +17,7 @@ When modifying or reviewing code, documentation, or tickets in `akari`, follow [
    - Use 4-space indentation (no tabs), single-line `def name :: Type = \args ->` headers with indented blocks, `elif` instead of nested `else` + `if`, aligned `match`/`|`, 1 statement per line, and shallow control nesting (`<= 3` levels; extract `private` helpers rather than nesting deeper).
    - Keep functions single-responsibility (~48 lines, 5–10 locals), write `///` WHAT/WHY doc comments on public declarations, avoid body HOW comments, wrapper `type` aliases, and unjustified `@inline`.
    - Omit numeric literal suffixes when the expected type is fixed; otherwise use canonical lowercase short suffixes (`1.0f`, `0ul`, `0us`, `0uy`, `0s`).
-5. **Japanese Writing & Required Verification**
+5. **Directory Naming, Japanese Writing & Required Verification**
+   - Prefix non-library top-level directories with `_` (`_examples/`, `_scripts/`, `_features/`, `_performances/`, `_bench/`). Keep library module directories in `PascalCase` (`Core/`, `Layout/`, `Scene/`, `Runtime/`, `Sim/`, `MacOS/`).
    - Follow [.claude/instructions/natural-japanese.instructions.md](../.claude/instructions/natural-japanese.instructions.md) for all Japanese text and comments.
-   - Run `sh scripts/check-api-style.sh` and `sh scripts/run-e2e.sh` before finishing any change.
+   - Run `sh _scripts/check-api-style.sh` and `sh _scripts/run-e2e.sh` before finishing any change.

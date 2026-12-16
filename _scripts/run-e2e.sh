@@ -14,11 +14,11 @@ else
 fi
 
 echo "[1/6] Formatting & API style check (all .tz files)"
-sh "$ROOT_DIR/scripts/check-api-style.sh"
+sh "$ROOT_DIR/_scripts/check-api-style.sh"
 
 echo "[2/6] Static analysis & capability check (--deny-warnings)"
 "$TSUZURI_BIN" check "$ROOT_DIR/Akari.tz" --deny-warnings
-"$TSUZURI_BIN" check "$ROOT_DIR/examples/counter_ime" --deny-warnings
+"$TSUZURI_BIN" check "$ROOT_DIR/_examples/counter_ime" --deny-warnings
 
 echo "[3/6] Unit & integration tests (-O0)"
 "$TSUZURI_BIN" test "$ROOT_DIR" -O0
@@ -26,12 +26,12 @@ echo "[3/6] Unit & integration tests (-O0)"
 echo "[4/6] Unit & integration tests (-O3)"
 "$TSUZURI_BIN" test "$ROOT_DIR" -O3
 
-echo "[5/6] Consumer package tests (examples/counter_ime -O3)"
-"$TSUZURI_BIN" test "$ROOT_DIR/examples/counter_ime" -O3
+echo "[5/6] Consumer package tests (_examples/counter_ime -O3)"
+"$TSUZURI_BIN" test "$ROOT_DIR/_examples/counter_ime" -O3
 
-echo "[6/6] End-to-end executable smoke run (examples/counter_ime --e2e-smoke)"
+echo "[6/6] End-to-end executable smoke run (_examples/counter_ime --e2e-smoke)"
 mkdir -p "$ROOT_DIR/target"
-"$TSUZURI_BIN" build "$ROOT_DIR/examples/counter_ime" -O3 -o "$ROOT_DIR/target/counter_ime_e2e"
+"$TSUZURI_BIN" build "$ROOT_DIR/_examples/counter_ime" -O3 -o "$ROOT_DIR/target/counter_ime_e2e"
 "$ROOT_DIR/target/counter_ime_e2e" --e2e-smoke
 rm -f "$ROOT_DIR/target/counter_ime_e2e"
 

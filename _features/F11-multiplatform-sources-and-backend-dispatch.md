@@ -6,7 +6,7 @@
 - **フェーズ**: Phase 5
 - **依存**: F04（および Tsuzuri 本体の E31・E32）
 - **状態**: todo
-- **影響範囲**: `Tsuzuri.toml`, `Akari.tz`, `Windows/.gitkeep`（またはスタブ）, `Linux/.gitkeep`（またはスタブ）, `examples/counter_ime/Tsuzuri.toml`, `examples/counter_ime/Main.tz`, `scripts/run-e2e.sh`, `scripts/run-e2e.ps1`
+- **影響範囲**: `Tsuzuri.toml`, `Akari.tz`, `Windows/.gitkeep`（またはスタブ）, `Linux/.gitkeep`（またはスタブ）, `_examples/counter_ime/Tsuzuri.toml`, `_examples/counter_ime/Main.tz`, `_scripts/run-e2e.sh`, `_scripts/run-e2e.ps1`
 
 ## 目的
 
@@ -22,23 +22,23 @@ Tsuzuri の `[sources]`（`E31`）とトップレベル宣言属性 `@cfg(...)`�
   windows = ["Windows"]
   linux = ["Linux"]
   ```
-- `Akari.tz` の `run` / `run_fx` および `examples/counter_ime/Main.tz` のスモーク検証から無条件の `using Akari::MacOS` を除去し、`@cfg(os = "macos")`・`@cfg(os = "windows")`・`@cfg(os = "linux")` を付与したトップレベル関数で各 OS バックエンドへディスパッチする。
-- `examples/counter_ime/Tsuzuri.toml` に `[windows] subsystem = "windows"` を追加し、Windows 実行時に余分なコンソールウィンドウが開かない設定にする。
-- `scripts/run-e2e.ps1`（フォーマット検査、`--deny-warnings` 静的検査、`-O0` / `-O3` テスト、`target/counter_ime_e2e.exe --e2e-smoke` 実行）を新規作成し、`scripts/run-e2e.sh` にも `--target x86_64-pc-windows-msvc` のクロス型検査ステップを追加する。
+- `Akari.tz` の `run` / `run_fx` および `_examples/counter_ime/Main.tz` のスモーク検証から無条件の `using Akari::MacOS` を除去し、`@cfg(os = "macos")`・`@cfg(os = "windows")`・`@cfg(os = "linux")` を付与したトップレベル関数で各 OS バックエンドへディスパッチする。
+- `_examples/counter_ime/Tsuzuri.toml` に `[windows] subsystem = "windows"` を追加し、Windows 実行時に余分なコンソールウィンドウが開かない設定にする。
+- `_scripts/run-e2e.ps1`（フォーマット検査、`--deny-warnings` 静的検査、`-O0` / `-O3` テスト、`target/counter_ime_e2e.exe --e2e-smoke` 実行）を新規作成し、`_scripts/run-e2e.sh` にも `--target x86_64-pc-windows-msvc` のクロス型検査ステップを追加する。
 
 ## 実装手順
 
 1. **`[sources]` 設定と `@cfg` エントリ分離の実装**
-   - `Tsuzuri.toml` の `[sources]`、`Windows/`・`Linux/` の最小エントリモジュール、および `Akari.tz`・`examples/counter_ime/Main.tz` の `@cfg` 切替を実装する。
-   - 確認: macOS 上で `tsuzuri check Akari.tz --target x86_64-pc-windows-msvc --deny-warnings` および `tsuzuri check examples/counter_ime --target x86_64-pc-windows-msvc --deny-warnings` が終了コード `0` を返す。
-2. **Windows 向けマニフェスト設定と `scripts/run-e2e.ps1` の整備**
-   - `examples/counter_ime/Tsuzuri.toml` に `[windows]` 設定を追加し、`scripts/run-e2e.ps1` と `scripts/run-e2e.sh` のクロスターゲット検査を整備する。
-   - 確認: `sh scripts/run-e2e.sh` が終了コード `0` を返す。
+   - `Tsuzuri.toml` の `[sources]`、`Windows/`・`Linux/` の最小エントリモジュール、および `Akari.tz`・`_examples/counter_ime/Main.tz` の `@cfg` 切替を実装する。
+   - 確認: macOS 上で `tsuzuri check Akari.tz --target x86_64-pc-windows-msvc --deny-warnings` および `tsuzuri check _examples/counter_ime --target x86_64-pc-windows-msvc --deny-warnings` が終了コード `0` を返す。
+2. **Windows 向けマニフェスト設定と `_scripts/run-e2e.ps1` の整備**
+   - `_examples/counter_ime/Tsuzuri.toml` に `[windows]` 設定を追加し、`_scripts/run-e2e.ps1` と `_scripts/run-e2e.sh` のクロスターゲット検査を整備する。
+   - 確認: `sh _scripts/run-e2e.sh` が終了コード `0` を返す。
 
 ## テスト計画
 
 - **単体テスト**: `Core`・`Layout`・`Scene`・`Runtime`・`Sim` の全共通テストが Windows ターゲット指定の型検査でエラーなく通過することを検証する。
-- **E2E・リグレッション確認**: `sh scripts/run-e2e.sh` で macOS の実ウィンドウ・Metal・IME スモークテストと Windows ターゲットのクロス静的検査を実行し、既存の macOS 動作にリグレッションがないことを確認する。
+- **E2E・リグレッション確認**: `sh _scripts/run-e2e.sh` で macOS の実ウィンドウ・Metal・IME スモークテストと Windows ターゲットのクロス静的検査を実行し、既存の macOS 動作にリグレッションがないことを確認する。
 
 ## 対象外
 
@@ -47,8 +47,8 @@ Tsuzuri の `[sources]`（`E31`）とトップレベル宣言属性 `@cfg(...)`�
 
 ## 完了条件
 
-- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check examples/counter_ime` が差分なしで終了コード `0` を返す。
-- [ ] `aarch64-apple-darwin` と `x86_64-pc-windows-msvc` の両ターゲットで `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
+- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
+- [ ] `aarch64-apple-darwin` と `x86_64-pc-windows-msvc` の両ターゲットで `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
 - [ ] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
-- [ ] `sh scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。
+- [ ] `sh _scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。
 - [ ] [README.md](../README.md) およびチケット一覧の記載が実装状態と一致している。

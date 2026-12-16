@@ -7,7 +7,7 @@
 1. **記述ルールとコーディングスタイル**
    - すべてのチケット・計測記録・コメントは [.claude/instructions/natural-japanese.instructions.md](../.claude/instructions/natural-japanese.instructions.md) と [_features/GUIDE.md](../_features/GUIDE.md) §1 に従って記述します。
    - 「退行」ではなく「リグレッション」または「デグレ」を使い、抽象語（「高速に」「軽量に」「適切に」など）ではなく実測値（ミリ秒、バイト数、アロケーション回数）で記述します。
-   - コード変更は [AGENTS.md](../AGENTS.md) の API 命名・引数順序・コーディングスタイル規約に従い、`sh scripts/check-api-style.sh` を通過させます。
+   - コード変更は [AGENTS.md](../AGENTS.md) の API 命名・引数順序・コーディングスタイル規約に従い、`sh _scripts/check-api-style.sh` を通過させます。
 2. **意味論と安全性の保持**
    - 性能改善によって既存の公開 API の意味論、座標丸め規則、イベント順序、所有権・借用の安全性、および `pure def` の純粋性を変えてはなりません。
    - 実測でボトルネックが確認されていない箇所への投機的なキャッシュや複雑なデータ構造の導入は行いません。
@@ -15,7 +15,7 @@
    - 変更前後で同一マシン・同一コンパイラバージョン・同一コマンド（`tsuzuri bench --samples 21 --allocs` 等）で計測し、処理時間の中央値・最小値・最大値、1 反復あたりの `alloc_calls` / `alloc_bytes`、バイナリサイズ、ビルド時間をチケットに記録します。
    - 共有 CI 環境では実行時間の揺らぎによる誤検知を防ぐため、速度閾値による合否判定は入れず、`alloc_calls` や機能テストのみを自動検査対象とします。
 4. **E2E テストとリグレッション確認の必須化**
-   - **性能改善の実装完了時にも、必ず E2E テスト（`sh scripts/run-e2e.sh`）を実行します。**
+   - **性能改善の実装完了時にも、必ず E2E テスト（`sh _scripts/run-e2e.sh`）を実行します。**
    - キャッシュ導入やバッファ再利用によって、描画欠け・レイアウトずれ・日本語 IME の範囲不整合などの機能リグレッションが発生していないことを確認してから完了にします。
 
 ## 2. ID 区分と状態管理
@@ -70,9 +70,9 @@
 
 ## 完了条件
 
-- [ ] `sh scripts/check-api-style.sh`（全 `.tz` ファイルのフォーマット検査および API・スタイル規約検査）が終了コード `0` を返す。
-- [ ] `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check examples/counter_ime --deny-warnings` が終了コード `0` を返す。
+- [ ] `sh _scripts/check-api-style.sh`（全 `.tz` ファイルのフォーマット検査および API・スタイル規約検査）が終了コード `0` を返す。
+- [ ] `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が終了コード `0` を返す。
 - [ ] 変更前後の同一条件ベンチマーク結果（時間・`alloc_calls`・`alloc_bytes`）がチケット内に記録され、改善が確認されている。
 - [ ] 単体テスト（`-O0` および `-O3`）がすべて通過する。
-- [ ] `sh scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。
+- [ ] `sh _scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。
 ```

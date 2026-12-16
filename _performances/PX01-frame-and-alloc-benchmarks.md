@@ -5,7 +5,7 @@
 - **規模**: S
 - **依存**: F04
 - **状態**: todo
-- **影響範囲**: `Bench/*.tz`, `scripts/run-e2e.sh`
+- **影響範囲**: `_bench/*.tz`, `_scripts/run-e2e.sh`
 
 ## 現状と計測値
 
@@ -22,11 +22,11 @@
 ## 実装手順
 
 1. **ベンチマークモジュールの追加**
-   - `Bench/FrameBench.tz` を作成し、100 ノード・1,000 ノードの `view` 構築、`Flex.compute`、`Primitive.compile` の `bench` 宣言を追加する。
+   - `_bench/FrameBench.tz` を作成し、100 ノード・1,000 ノードの `view` 構築、`Flex.compute`、`Primitive.compile` の `bench` 宣言を追加する。
    - 確認: `tsuzuri bench . --samples 11 --allocs` が終了コード `0` で実測値を出力する。
 2. **ベースライン数値の記録**
    - 本チケットおよび [_performances/README.md](README.md) に初期ベースライン数値を記録し、2.0ms を超える処理があるか判定する。
-   - 確認: `sh scripts/run-e2e.sh` が終了コード `0` を返す。
+   - 確認: `sh _scripts/run-e2e.sh` が終了コード `0` を返す。
 
 ## 計測結果（実装後に記入）
 
@@ -39,8 +39,8 @@
 
 ## 完了条件
 
-- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check examples/counter_ime` が終了コード `0` を返す。
-- [ ] `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check examples/counter_ime --deny-warnings` が終了コード `0` を返す。
+- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が終了コード `0` を返す。
+- [ ] `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が終了コード `0` を返す。
 - [ ] `tsuzuri bench . --samples 21 --allocs` のベースライン結果がチケット内に記録されている。
 - [ ] 単体テスト（`-O0` および `-O3`）がすべて通過する。
-- [ ] `sh scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。
+- [ ] `sh _scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。

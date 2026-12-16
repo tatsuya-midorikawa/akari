@@ -6,7 +6,7 @@
 - **フェーズ**: Phase 5
 - **依存**: F12
 - **状態**: todo
-- **影響範囲**: `Windows/*.tz`, `scripts/run-e2e.ps1`
+- **影響範囲**: `Windows/*.tz`, `_scripts/run-e2e.ps1`
 
 ## 目的
 
@@ -28,12 +28,12 @@ Windows の DirectWrite を用いて ASCII・日本語（ひらがな・カタ�
    - 確認: Windows 環境での `tsuzuri test . --filter "DirectWrite"` が通過する。
 2. **テクスチャアトラス更新と Direct3D 11 `Sprite` HLSL シェーダの統合**
    - `UpdateSubresource` によるアトラステクスチャ転送と `SpriteInstance` 描画パイプラインを接続し、オフスクリーンテクスチャへの日本語文字列描画ピクセルを検証する。
-   - 確認: Windows 環境で `pwsh -File scripts/run-e2e.ps1`、macOS 環境で `sh scripts/run-e2e.sh` がそれぞれ終了コード `0` を返す。
+   - 確認: Windows 環境で `pwsh -File _scripts/run-e2e.ps1`、macOS 環境で `sh _scripts/run-e2e.sh` がそれぞれ終了コード `0` を返す。
 
 ## テスト計画
 
 - **単体テスト**: アトラスのシェルフ割り当て座標計算、日本語文字列とサロゲートペア絵文字の計測幅・UTF-16 キャレット座標・`HitTestPoint` 往復一致を検証する。
-- **E2E・リグレッション確認**: `pwsh -File scripts/run-e2e.ps1` で日本語文字列 `"灯り"` を含む `Scene` を Direct3D 11 でオフスクリーン描画して文字色の非背景ピクセル出力を確認し、既存の `Quad` 描画および macOS E2E にリグレッションがないことを確認する。
+- **E2E・リグレッション確認**: `pwsh -File _scripts/run-e2e.ps1` で日本語文字列 `"灯り"` を含む `Scene` を Direct3D 11 でオフスクリーン描画して文字色の非背景ピクセル出力を確認し、既存の `Quad` 描画および macOS E2E にリグレッションがないことを確認する。
 
 ## 対象外
 
@@ -41,8 +41,8 @@ Windows の DirectWrite を用いて ASCII・日本語（ひらがな・カタ�
 
 ## 完了条件
 
-- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check examples/counter_ime` が差分なしで終了コード `0` を返す。
-- [ ] Windows および macOS ターゲットで `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
+- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
+- [ ] Windows および macOS ターゲットで `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
 - [ ] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
-- [ ] Windows の `pwsh -File scripts/run-e2e.ps1` および macOS の `sh scripts/run-e2e.sh` がすべて通過し、既存機能にリグレッションが発生していないことを確認した。
+- [ ] Windows の `pwsh -File _scripts/run-e2e.ps1` および macOS の `sh _scripts/run-e2e.sh` がすべて通過し、既存機能にリグレッションが発生していないことを確認した。
 - [ ] [README.md](../README.md) およびチケット一覧の記載が実装状態と一致している。

@@ -26,12 +26,12 @@
    - 確認: オフスクリーン描画で各プリミティブのピクセル出力を検証するテストが通過する。
 2. **VSync フレームスケジューリングとアニメーション補間の実装**
    - OS の視差効果・アニメーション減衰設定を確認し、有効時は最終状態へ即時遷移させる。
-   - 確認: `sh scripts/run-e2e.sh` が終了コード `0` を返す。
+   - 確認: `sh _scripts/run-e2e.sh` が終了コード `0` を返す。
 
 ## テスト計画
 
 - **単体テスト**: イージング関数の境界値（`t = 0.0`, `0.5`, `1.0`）、Reduced Motion 有効時の即時完了、各プリミティブのバッチ生成順を検証する。
-- **E2E・リグレッション確認**: `sh scripts/run-e2e.sh` で新規プリミティブのオフスクリーン GPU 描画ピクセル検証を実行し、既存の `Quad`・グリフ `Sprite` 描画にリグレッションがないことを確認する。
+- **E2E・リグレッション確認**: `sh _scripts/run-e2e.sh` で新規プリミティブのオフスクリーン GPU 描画ピクセル検証を実行し、既存の `Quad`・グリフ `Sprite` 描画にリグレッションがないことを確認する。
 
 ## 対象外
 
@@ -39,8 +39,8 @@
 
 ## 完了条件
 
-- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check examples/counter_ime` が差分なしで終了コード `0` を返す。
-- [ ] `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
+- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
+- [ ] `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
 - [ ] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
-- [ ] `sh scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。
+- [ ] `sh _scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。
 - [ ] [README.md](../README.md) およびチケット一覧の記載が実装状態と一致している。
