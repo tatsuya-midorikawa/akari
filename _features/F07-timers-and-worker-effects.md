@@ -14,17 +14,18 @@
 
 ## 仕様
 
-- `Effect.after :: Send<'msg> => i64 -> own 'msg -> RuntimeSink<'msg> -> unit`: 指定ミリ秒後に `MainThread.after`（`Sim` では仮想クロック進行）でメッセージを配送する。
-- `Effect.spawn :: Send<'msg> => own Owned.Function<Context, 'msg> -> RuntimeSink<'msg> -> Context.Cancel`: `tzroutine` で処理を実行し、完了時に `MainThread.post` でメッセージを配送する。
+- OS バックエンドから注入するメインスレッドスケジューラ `PlatformScheduler`（`post :: Owned.Function<unit, unit> -> unit` および `after :: i64 -> Owned.Function<unit, unit> -> unit`）を `Runtime` に定義し、`Runtime` モジュール自体は macOS 専用の `MainThread` へ直接依存させない。
+- `Effect.after :: Send<'msg> => i64 -> own 'msg -> RuntimeSink<'msg> -> unit`: 指定ミリ秒後に `PlatformScheduler.after`（macOS では `MainThread.after`、Windows では `SetTimer`、`Sim` では仮想クロック進行）でメッセージを配送する。
+- `Effect.spawn :: Send<'msg> => own Owned.Function<Context, 'msg> -> RuntimeSink<'msg> -> Context.Cancel`: `tzroutine` で処理を実行し、完了時に `PlatformScheduler.post`（macOS では `MainThread.post`、Windows では `PostMessageW`）でメッセージを配送する。
 - ウィンドウ閉鎖または世代更新後に到着した遅延メッセージは `RuntimeSink` の世代番号照合で破棄し、実行中ジョブの `Context` はウィンドウ閉鎖時に一括キャンセルする。
 
 ## 実装手順
 
-1. **世代番号付き `RuntimeSink` と `Sim` 仮想クロックの実装**
+1. **世代番号付き `RuntimeSink`・`PlatformScheduler`・`Sim` 仮想クロックの実装**
    - `Sim.advance_ms` でタイマー発火順序と世代破棄を決定論的に検証できるようにする。
    - 確認: `tsuzuri test . --filter "Effect"` が通過する。
-2. **`MainThread.after` / `tzroutine` + `MainThread.post` の接続**
-   - 実ランタイムの副作用ディスパッチャへ接続し、ウィンドウ閉鎖時の `Context` キャンセルを組み込む。
+2. **macOS バックエンド（`MainThread.after` / `MainThread.post`）と `tzroutine` の接続**
+   - `MacOS` 側のスケジューラ実装を副作用ディスパッチャへ接続し、ウィンドウ閉鎖時の `Context` キャンセルを組み込む。
    - 確認: `sh scripts/run-e2e.sh` が終了コード `0` を返す。
 
 ## テスト計画

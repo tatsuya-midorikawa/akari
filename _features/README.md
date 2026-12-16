@@ -33,9 +33,13 @@
 
 ## Phase 5: マルチプラットフォーム展開（Windows / Linux）
 
-> Phase 4 のキャッシュ最適化は [_performances/PX01](../_performances/PX01-frame-and-alloc-benchmarks.md) の計測結果に基づいて必要な施策のみ起票します。
+> Phase 4 のキャッシュ最適化は [_performances/PX01](../_performances/PX01-frame-and-alloc-benchmarks.md) の計測結果に基づいて必要な施策のみ起票します。`F11` は Tsuzuri 本体のターゲット別ソース選択・条件付きコンパイル機能（`E31`・`E32`）の完了後に着手します。
 
 | ID | チケット | 優先度 | 規模 | 依存 | 状態 |
 | --- | --- | --- | --- | --- | --- |
-| F11 | [Windows バックエンド（Win32・Direct3D 11・DirectWrite・IMM32/TSF）](F11-windows-d3d11-directwrite-ime.md) | P3 | L | F05, F06, F07 | todo |
-| F12 | [Linux バックエンド（Wayland/X11・Vulkan・HarfBuzz/FreeType・text-input-v3）](F12-linux-wayland-vulkan-ime.md) | P3 | L | F05, F06, F07 | todo |
+| F11 | [マルチプラットフォーム `[sources]` 分離・`@cfg` バックエンド接続・Windows E2E 基盤](F11-multiplatform-sources-and-backend-dispatch.md) | P2 | S | F04（＋Tsuzuri E31, E32） | todo |
+| F12 | [Win32 ウィンドウ管理・Direct3D 11 Quad / クリップ描画・メインスレッド通知の実装](F12-windows-win32-window-and-d3d11-quad.md) | P3 | M | F06, F07, F11 | todo |
+| F13 | [DirectWrite テキスト計測・グリフアトラスと Direct3D 11 Sprite 描画の実装](F13-windows-directwrite-glyph-atlas-and-sprite.md) | P3 | M | F12 | todo |
+| F14 | [Windows IMM32 日本語 IME・システムクリップボード・counter_ime 統合](F14-windows-imm32-ime-and-clipboard.md) | P3 | M | F05, F08, F13 | todo |
+| F15 | [Windows 拡張 Scene プリミティブ HLSL シェーダと VSync アニメーション対応](F15-windows-extended-primitives-and-animation.md) | P3 | M | F10, F13 | todo |
+| F16 | [Linux バックエンド（Wayland/X11・Vulkan・HarfBuzz/FreeType・text-input-v3）](F16-linux-wayland-vulkan-ime.md) | P3 | L | F05, F06, F07, F08, F10, F11 | todo |
