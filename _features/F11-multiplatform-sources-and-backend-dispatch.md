@@ -22,7 +22,7 @@ Tsuzuri の `[sources]`（`E31`）とトップレベル宣言属性 `@cfg(...)`�
   windows = ["Windows"]
   linux = ["Linux"]
   ```
-- `Akari.tz` の `run_pure` / `run_with_effects` および `examples/counter_ime/Main.tz` のスモーク検証から無条件の `using Akari::MacOS` を除去し、`@cfg(os = "macos")`・`@cfg(os = "windows")`・`@cfg(os = "linux")` を付与したトップレベル関数で各 OS バックエンドへディスパッチする。
+- `Akari.tz` の `run` / `run_fx` および `examples/counter_ime/Main.tz` のスモーク検証から無条件の `using Akari::MacOS` を除去し、`@cfg(os = "macos")`・`@cfg(os = "windows")`・`@cfg(os = "linux")` を付与したトップレベル関数で各 OS バックエンドへディスパッチする。
 - `examples/counter_ime/Tsuzuri.toml` に `[windows] subsystem = "windows"` を追加し、Windows 実行時に余分なコンソールウィンドウが開かない設定にする。
 - `scripts/run-e2e.ps1`（フォーマット検査、`--deny-warnings` 静的検査、`-O0` / `-O3` テスト、`target/counter_ime_e2e.exe --e2e-smoke` 実行）を新規作成し、`scripts/run-e2e.sh` にも `--target x86_64-pc-windows-msvc` のクロス型検査ステップを追加する。
 

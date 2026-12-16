@@ -35,35 +35,40 @@ union Node<'msg> =
     | Box of BoxData<'msg>
     | TextInput of InputData<'msg>
 
-def empty :: unit -> Node<'msg> = \() ->
+/// 空ノードを返します。
+pure def empty :: Node<'msg> =
     Empty
 
-def text :: own string -> Node<'msg> = \content ->
-    Text (TextData { content: content, style: Style.default_style () })
+/// テキストノードを構築します。
+pure def text :: own string -> Node<'msg> = \content ->
+    Text (TextData { content: content, style: Style.base() })
 
-def box_with :: Style.Direction -> own [Node<'msg>] -> Node<'msg> = \dir kids ->
-    let base = Style.default_style ()
-    let st = { base with direction = dir }
+private def make_box :: Style.Direction -> own [Node<'msg>] -> Node<'msg> = \dir kids ->
+    let base = Style.base()
     Box (BoxData {
         id: "",
-        style: st,
+        style: { base with direction = dir },
         events: Vec.empty(),
         children: Vec.of_array kids,
     })
 
+/// 横並びコンテナを構築します。
 def row :: own [Node<'msg>] -> Node<'msg> = \kids ->
-    box_with Style.Direction.Row kids
+    make_box Style.Direction.Row kids
 
+/// 縦並びコンテナを構築します。
 def col :: own [Node<'msg>] -> Node<'msg> = \kids ->
-    box_with Style.Direction.Column kids
+    make_box Style.Direction.Column kids
 
-def with_style :: own (pure (Style -> Style)) -> own Node<'msg> -> Node<'msg> = \f node ->
+/// ノードの Style を変換関数で更新します。
+def style :: own (pure (Style -> Style)) -> own Node<'msg> -> Node<'msg> = \f node ->
     match node with
     | Empty -> Empty
     | Text d -> Text ({ d with style = f d.style })
     | Box d -> Box ({ d with style = f d.style })
     | TextInput d -> TextInput ({ d with style = f d.style })
 
+/// コンテナまたは入力ノードへ識別子を設定します。
 def id :: own string -> own Node<'msg> -> Node<'msg> = \new_id node ->
     match node with
     | Empty -> Empty
@@ -71,103 +76,115 @@ def id :: own string -> own Node<'msg> -> Node<'msg> = \new_id node ->
     | Box d -> Box ({ d with id = new_id })
     | TextInput d -> TextInput ({ d with id = new_id })
 
+/// 固定幅を設定します。
 def width :: f64 -> own Node<'msg> -> Node<'msg> = \w node ->
-    with_style (Style.width w) node
+    style (Style.width w) node
 
+/// 固定高さを設定します。
 def height :: f64 -> own Node<'msg> -> Node<'msg> = \h node ->
-    with_style (Style.height h) node
+    style (Style.height h) node
 
+/// 伸長係数（flex_grow）を設定します。
 def grow :: f64 -> own Node<'msg> -> Node<'msg> = \g node ->
-    with_style (Style.grow g) node
+    style (Style.grow g) node
 
-def padding :: f64 -> own Node<'msg> -> Node<'msg> = \p node ->
-    with_style (Style.padding p) node
+/// 全辺に均一なパディングを設定します。
+def pad :: f64 -> own Node<'msg> -> Node<'msg> = \p node ->
+    style (Style.pad p) node
 
-def padding_xy :: f64 -> f64 -> own Node<'msg> -> Node<'msg> = \px py node ->
-    with_style (Style.padding_xy px py) node
+/// 水平・垂直方向のパディングを設定します。
+def pad_xy :: f64 -> f64 -> own Node<'msg> -> Node<'msg> = \px py node ->
+    style (Style.pad_xy px py) node
 
+/// 子要素間の間隔を設定します。
 def gap :: f64 -> own Node<'msg> -> Node<'msg> = \g node ->
-    with_style (Style.gap g) node
+    style (Style.gap g) node
 
+/// 背景色を設定します。
 def bg :: Color -> own Node<'msg> -> Node<'msg> = \c node ->
-    with_style (Style.bg c) node
+    style (Style.bg c) node
 
+/// 前景色（テキスト色）を設定します。
+def fg :: Color -> own Node<'msg> -> Node<'msg> = \c node ->
+    style (Style.fg c) node
+
+/// 枠線の太さと色を設定します。
 def border :: f64 -> Color -> own Node<'msg> -> Node<'msg> = \w c node ->
-    with_style (Style.border w c) node
+    style (Style.border w c) node
 
-def rounded :: f64 -> own Node<'msg> -> Node<'msg> = \r node ->
-    with_style (Style.rounded r) node
+/// 角丸半径を設定します。
+def radius :: f64 -> own Node<'msg> -> Node<'msg> = \r node ->
+    style (Style.radius r) node
 
-def text_color :: Color -> own Node<'msg> -> Node<'msg> = \c node ->
-    with_style (Style.text_color c) node
-
+/// フォントサイズ（論理ピクセル）を設定します。
 def font_size :: f64 -> own Node<'msg> -> Node<'msg> = \sz node ->
-    with_style (Style.font_size sz) node
+    style (Style.font_size sz) node
 
+/// クリックイベントハンドラを追加します。
 def on_click :: own 'msg -> own Node<'msg> -> Node<'msg> = \msg node ->
     match node with
     | Empty -> Empty
     | Text d -> Text d
-    | Box d ->
-        let evs = d.events |> Vec.add (Click msg)
-        Box ({ d with events = evs })
-    | TextInput d ->
-        let evs = d.events |> Vec.add (Click msg)
-        TextInput ({ d with events = evs })
+    | Box d -> Box ({ d with events = d.events |> Vec.add (Click msg) })
+    | TextInput d -> TextInput ({ d with events = d.events |> Vec.add (Click msg) })
 
+/// テキスト入力イベントハンドラを追加します。
 def on_input :: own (pure (string -> 'msg)) -> own Node<'msg> -> Node<'msg> = \cb node ->
     match node with
     | Empty -> Empty
     | Text d -> Text d
-    | Box d ->
-        let evs = d.events |> Vec.add (Input cb)
-        Box ({ d with events = evs })
-    | TextInput d ->
-        let evs = d.events |> Vec.add (Input cb)
-        TextInput ({ d with events = evs })
+    | Box d -> Box ({ d with events = d.events |> Vec.add (Input cb) })
+    | TextInput d -> TextInput ({ d with events = d.events |> Vec.add (Input cb) })
 
+/// 既定スタイルのボタンノードを構築します。
 def button :: own string -> own string -> own 'msg -> Node<'msg> = \btn_id label msg ->
-    let label_node =
+    let lbl =
         text label
         |> font_size 15.0
-        |> text_color (Color.hex 0xf8fafc)
-    row [label_node]
+        |> fg (Color.hex 0xf8fafc)
+    row [lbl]
     |> id btn_id
-    |> padding_xy 14.0 8.0
+    |> pad_xy 14.0 8.0
     |> bg (Color.hex 0x3b82f6)
     |> border 1.0 (Color.hex 0x60a5fa)
-    |> rounded 8.0
+    |> radius 8.0
     |> on_click msg
 
-def text_input :: own string -> own string -> own string -> Node<'msg> = \input_id placeholder value ->
+/// 既定スタイルの単行テキスト入力ノードを構築します。
+def input :: own string -> own string -> own string -> Node<'msg> = \in_id ph val ->
     let st =
-        Style.default_style ()
-        |> Style.padding_xy 12.0 10.0
+        Style.base()
+        |> Style.pad_xy 12.0 10.0
         |> Style.bg (Color.hex 0x0f172a)
         |> Style.border 1.5 (Color.hex 0x475569)
-        |> Style.rounded 8.0
-        |> Style.text_color (Color.hex 0xf8fafc)
+        |> Style.radius 8.0
+        |> Style.fg (Color.hex 0xf8fafc)
         |> Style.font_size 16.0
     TextInput (InputData {
-        id: input_id,
-        placeholder: placeholder,
-        value: value,
+        id: in_id,
+        placeholder: ph,
+        value: val,
         style: st,
         events: Vec.empty(),
     })
 
+private def map_events :: own (pure ('a -> 'b)) -> own Vec<Event<'a>> -> Vec<Event<'b>> = \f evs ->
+    let mut src = evs
+    let mut dst: Vec<Event<'b>> = Vec.with_cap (Vec.len (ref src))
+    while not (Vec.is_empty (ref src)) do
+        match Vec.pop_mut (ref mut src) with
+        | Maybe.Some (Click m) -> Vec.push (Click (f m)) (ref mut dst)
+        | Maybe.Some (Input g) -> Vec.push (Input (\s -> f (g s))) (ref mut dst)
+        | Maybe.None -> ()
+    dst
+
+/// ツリー内のイベントメッセージ型を変換します。
 def rec map :: own (pure ('a -> 'b)) -> own Node<'a> -> Node<'b> = \f node ->
     match node with
     | Empty -> Empty
     | Text d -> Text d
     | Box d ->
-        let mut src_evs = d.events
-        let mut dst_evs: Vec<Event<'b>> = Vec.with_cap (Vec.len (ref src_evs))
-        while not (Vec.is_empty (ref src_evs)) do
-            match Vec.pop_mut (ref mut src_evs) with
-            | Maybe.Some (Click m) -> Vec.push (Click (f m)) (ref mut dst_evs)
-            | Maybe.Some (Input g) -> Vec.push (Input (\s -> f (g s))) (ref mut dst_evs)
-            | Maybe.None -> ()
+        let dst_evs = map_events f d.events
         let mut src_kids = d.children
         let mut dst_kids: Vec<Node<'b>> = Vec.with_cap (Vec.len (ref src_kids))
         while not (Vec.is_empty (ref src_kids)) do
@@ -176,13 +193,7 @@ def rec map :: own (pure ('a -> 'b)) -> own Node<'a> -> Node<'b> = \f node ->
             | Maybe.None -> ()
         Box (BoxData { id: d.id, style: d.style, events: dst_evs, children: dst_kids })
     | TextInput d ->
-        let mut src_evs = d.events
-        let mut dst_evs: Vec<Event<'b>> = Vec.with_cap (Vec.len (ref src_evs))
-        while not (Vec.is_empty (ref src_evs)) do
-            match Vec.pop_mut (ref mut src_evs) with
-            | Maybe.Some (Click m) -> Vec.push (Click (f m)) (ref mut dst_evs)
-            | Maybe.Some (Input g) -> Vec.push (Input (\s -> f (g s))) (ref mut dst_evs)
-            | Maybe.None -> ()
+        let dst_evs = map_events f d.events
         TextInput (InputData {
             id: d.id,
             placeholder: d.placeholder,
@@ -191,12 +202,13 @@ def rec map :: own (pure ('a -> 'b)) -> own Node<'a> -> Node<'b> = \f node ->
             events: dst_evs,
         })
 
-union TestChildMsg = ChildEdited of string
-union TestParentMsg = Wrapped of TestChildMsg
+private union TestChildMsg = ChildEdited of string
 
-pure def sample_mapped_view :: own string -> Node<TestParentMsg> = \val ->
+private union TestParentMsg = Wrapped of TestChildMsg
+
+private pure def sample_mapped_view :: own string -> Node<TestParentMsg> = \val ->
     let child: Node<TestChildMsg> =
-        text_input "in-1" "hint" val
+        input "in-1" "hint" val
         |> on_input (\s -> ChildEdited $"{s}!")
     col [child |> map (\m -> Wrapped m)]
 

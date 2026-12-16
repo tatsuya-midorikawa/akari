@@ -26,30 +26,34 @@ record Edges {
     left: f64,
 } deriving (Eq, Display)
 
+/// 座標値から Point を構築します。
 pure def point :: f64 -> f64 -> Point = \x y ->
     Point { x: x, y: y }
 
+/// 幅と高さから非負の Size を構築します。
 pure def size :: f64 -> f64 -> Size = \w h ->
     Size { width: if w < 0.0 then 0.0 else w, height: if h < 0.0 then 0.0 else h }
 
+/// 原点座標と寸法から Bounds を構築します。
 pure def bounds :: f64 -> f64 -> f64 -> f64 -> Bounds = \x y w h ->
     Bounds { origin: point x y, size: size w h }
 
-pure def edges_zero :: unit -> Edges = \() ->
-    Edges { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 }
-
-pure def edges_all :: f64 -> Edges = \v ->
+/// 全辺が等しい Edges を構築します。
+pure def edges :: f64 -> Edges = \v ->
     Edges { top: v, right: v, bottom: v, left: v }
 
+/// 水平・垂直方向の余白量から Edges を構築します。
 pure def edges_xy :: f64 -> f64 -> Edges = \px py ->
     Edges { top: py, right: px, bottom: py, left: px }
 
+/// 点が矩形領域の境界内にあるかを返します。
 pure def contains :: Point -> Bounds -> bool = \pt b ->
     pt.x >= b.origin.x
     && pt.y >= b.origin.y
     && pt.x <= b.origin.x + b.size.width
     && pt.y <= b.origin.y + b.size.height
 
+/// 余白分だけ内側へ縮小した Bounds を返します。
 pure def inset :: Edges -> Bounds -> Bounds = \e b ->
     let nx = b.origin.x + e.left
     let ny = b.origin.y + e.top
@@ -59,8 +63,8 @@ pure def inset :: Edges -> Bounds -> Bounds = \e b ->
 
 test "bounds contains and inset" =
     let outer = bounds 10.0 20.0 100.0 60.0
-    let inner = inset (edges_xy 8.0 6.0) outer
-    assert (contains (point 15.0 25.0) outer)
-    assert (not (contains (point 5.0 25.0) outer))
+    let inner = outer |> inset (edges_xy 8.0 6.0)
+    assert (outer |> contains (point 15.0 25.0))
+    assert (not (outer |> contains (point 5.0 25.0)))
     assert (inner.origin.x == 18.0 && inner.origin.y == 26.0)
     assert (inner.size.width == 84.0 && inner.size.height == 48.0)

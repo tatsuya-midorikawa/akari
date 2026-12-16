@@ -8,39 +8,47 @@ record Color {
     a: f32,
 } deriving (Eq, Display)
 
+/// 線形 RGBA 値から Color を構築します。
 pure def rgba :: f32 -> f32 -> f32 -> f32 -> Color = \r g b a ->
     Color { r: r, g: g, b: b, a: a }
 
-pure def hex_alpha :: i64 -> f32 -> Color = \rgb alpha ->
-    let clamped = if rgb < 0 then 0 else rgb
-    let r_int = (clamped / 65536) % 256
-    let g_int = (clamped / 256) % 256
-    let b_int = clamped % 256
+/// 24 ビット RGB 整数とアルファ値から Color を構築します。
+pure def hexa :: i64 -> f32 -> Color = \rgb a ->
+    let n = if rgb < 0 then 0 else rgb
+    let r = (n / 65536) % 256
+    let g = (n / 256) % 256
+    let b = n % 256
     Color {
-        r: (r_int as f32) / 255.0f32,
-        g: (g_int as f32) / 255.0f32,
-        b: (b_int as f32) / 255.0f32,
-        a: alpha,
+        r: (r as f32) / 255.0f,
+        g: (g as f32) / 255.0f,
+        b: (b as f32) / 255.0f,
+        a: a,
     }
 
+/// 24 ビット RGB 整数から不透明な Color を構築します。
 pure def hex :: i64 -> Color = \rgb ->
-    hex_alpha rgb 1.0f32
+    hexa rgb 1.0f
 
-pure def transparent :: unit -> Color = \() ->
-    Color { r: 0.0f32, g: 0.0f32, b: 0.0f32, a: 0.0f32 }
+/// 完全透明な Color を返します。
+pure def clear :: Color =
+    Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 
-pure def white :: unit -> Color = \() ->
-    Color { r: 1.0f32, g: 1.0f32, b: 1.0f32, a: 1.0f32 }
+/// 不透明な白を返します。
+pure def white :: Color =
+    Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
 
-pure def black :: unit -> Color = \() ->
-    Color { r: 0.0f32, g: 0.0f32, b: 0.0f32, a: 1.0f32 }
+/// 不透明な黒を返します。
+pure def black :: Color =
+    Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
 
+/// アルファ値が描画可能な閾値を超えているかを返します。
 pure def is_visible :: Color -> bool = \c ->
-    c.a > 0.0001f32
+    c.a > 0.0001f
 
 test "hex decoding" =
     let c = hex 0xff8000
-    assert (c.r > 0.99f32)
-    assert (c.g > 0.49f32 && c.g < 0.51f32)
-    assert (c.b == 0.0f32)
-    assert (c.a == 1.0f32)
+    assert (c.r > 0.99f)
+    assert (c.g > 0.49f && c.g < 0.51f)
+    assert (c.b == 0.0f)
+    assert (c.a == 1.0f)
+    assert (not (is_visible (clear())))

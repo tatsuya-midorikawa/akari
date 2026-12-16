@@ -22,7 +22,7 @@
 ## 実装手順
 
 1. **ベンチマークモジュールの追加**
-   - `Bench/FrameBench.tz` を作成し、100 ノード・1,000 ノードの `view` 構築、`Layout.compute`、`Scene.compile` の `bench` 宣言を追加する。
+   - `Bench/FrameBench.tz` を作成し、100 ノード・1,000 ノードの `view` 構築、`Flex.compute`、`Primitive.compile` の `bench` 宣言を追加する。
    - 確認: `tsuzuri bench . --samples 11 --allocs` が終了コード `0` で実測値を出力する。
 2. **ベースライン数値の記録**
    - 本チケットおよび [_performances/README.md](README.md) に初期ベースライン数値を記録し、2.0ms を超える処理があるか判定する。

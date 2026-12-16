@@ -4,7 +4,7 @@
 
 ## 1. 文体とチケット記述ルール
 
-すべてのチケット・ドキュメント・コード内コメントは [natural-japanese.md](../.claude/instructions/natural-japanese.md) に従って記述します。
+すべてのチケット・ドキュメント・コード内コメントは [.claude/instructions/natural-japanese.instructions.md](../.claude/instructions/natural-japanese.instructions.md) に従って記述します。
 
 1. **能動態と受動態の使い分け**
    - 利用者や開発者が意思を持って操作する内容は能動態で書きます（例: 「利用者がボタンを押す」「開発者がハンドラを登録する」）。
@@ -19,7 +19,16 @@
    - 1 つのチケットでは 1 つの機能単位だけを扱います。
    - そのチケットの完了条件に不要な汎用化・事前分割・キャッシュ機構は追加しません。後続フェーズへ送る項目は「対象外」節に明記します。
 
-## 2. 実装手順と E2E リグレッション確認ルール
+## 2. API 設計とコーディングスタイル規約
+
+新規の公開 API と実装コードはすべて [AGENTS.md](../AGENTS.md) および [.claude/instructions/api-and-coding-style.instructions.md](../.claude/instructions/api-and-coding-style.instructions.md) に従います。
+
+1. **C 標準ライブラリ風の簡潔命名とモジュール名重複の禁止（Tsuzuri D-70）**: 公開関数・公開型には短く非説明的な名前を付け、`Module.fn` / `Module.Type` でモジュール名と同じ概念を繰り返しません。
+2. **対象（subject）は最後の引数（Tsuzuri D-59）**: 読み取り・変換・更新の対象となる値およびテキスト（`ref string`）は最後の引数に置き、`|>` と `>>` の合成を維持します。
+3. **定数・可視性・ネスト深さ**: `const` は `UPPER_SNAKE_CASE` とし、内部ヘルパー・内部定数・C FFI 宣言・テスト補助は `private` にします。関数定義は 1 行ヘッダの `def name :: Type = \args ->` ＋ 4 スペースインデントブロックとし、制御ネストは原則 3 段以内、`else`＋`if` ではなく `elif` を使います。
+4. **機械検査の通過**: チケット完了前に `sh scripts/check-api-style.sh`（全 `.tz` ファイルの `tsuzuri fmt --check` と D-59 / D-70 規約検査）を通過させます。
+
+## 3. 実装手順と E2E リグレッション確認ルール
 
 1. **着手前の確認**
    - [README.md](README.md) の一覧表で依存チケットがすべて `done` になっていることを確認します。未完了の依存チケットがある場合は先に依存チケットを実装します。
@@ -36,7 +45,7 @@
 4. **完了時の処理**
    - 「完了条件」のチェックリストをすべて満たしたことを確認した後、チケットの `状態` を `done` に更新し、ファイルを [_completed/](_completed/) ディレクトリへ移動して [README.md](README.md) のリンクと状態を更新します。
 
-## 3. チケット記載テンプレート
+## 4. チケット記載テンプレート
 
 新規チケット `F<連番>-<kebab-name>.md` を作成する際は、以下のテンプレートを使用します。
 
@@ -79,7 +88,7 @@
 
 ## 完了条件
 
-- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check examples/counter_ime` が差分なしで終了コード `0` を返す。
+- [ ] `sh scripts/check-api-style.sh`（全 `.tz` ファイルのフォーマット検査および [AGENTS.md](../AGENTS.md) の API・スタイル規約検査）が終了コード `0` を返す。
 - [ ] `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
 - [ ] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
 - [ ] `sh scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。

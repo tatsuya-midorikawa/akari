@@ -19,11 +19,15 @@
 - `Sim/`: ヘッドレス UI シミュレータ
 - `examples/counter_ime/`: カウンターと日本語単行入力のサンプルアプリケーション
 - `_features/` / `_performances/`: 機能実装チケットと性能改善チケット（運用ルールは [_features/GUIDE.md](_features/GUIDE.md)・[_performances/GUIDE.md](_performances/GUIDE.md) を参照）
+- `AGENTS.md`: 公開 API 設計規約・Tsuzuri コーディングスタイル規約（Linux kernel coding style 適合版 / D-59・D-70・D-71）
 
 ## ビルド・起動・E2E テスト
 
 ```sh
-# フォーマット・静的検査・単体テスト(-O0/-O3)・E2E スモーク検証の一括実行
+# 公開 API 規約・全 .tz フォーマット検査のみ実行
+sh scripts/check-api-style.sh
+
+# フォーマット・API 規約検査・静的検査・単体テスト(-O0/-O3)・E2E スモーク検証の一括実行
 sh scripts/run-e2e.sh
 
 # サンプルアプリの対話ウィンドウ起動 (macOS Apple Silicon)

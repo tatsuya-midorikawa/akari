@@ -2,12 +2,11 @@ namespace Akari::MacOS
 
 using Akari
 
-record DriverBox {
-    driver: Owned.Function<SessionDriver.HostCommand, SessionDriver.HostResponse>,
+private record DriverBox {
+    driver: Owned.Function<SessionDriver.Command, SessionDriver.Response>,
 }
 
-/// Anchor テーブル内で保持するウィンドウホスト状態です。
-record HostState {
+private record HostState {
     driver_tok: i64,
     ime: ImeState,
     renderer: MetalRenderer.Renderer,
@@ -16,17 +15,18 @@ record HostState {
     frames_drawn: i64,
 }
 
-private def invoke_driver :: i64 -> own SessionDriver.HostCommand -> Maybe<SessionDriver.HostResponse> =
-    \driver_tok cmd ->
-        let mut cmd_vec: Vec<SessionDriver.HostCommand> = Vec.with_cap 1
-        Vec.push cmd (ref mut cmd_vec)
-        let cmd_ref = ref mut cmd_vec
-        match driver_tok |> Anchor.read (\(b: ref DriverBox) ->
-            match Vec.pop_mut cmd_ref with
-            | Maybe.Some c -> Maybe.Some (Owned.call (ref b.driver) c)
-            | Maybe.None -> Maybe.None) with
-        | Result.Ok res -> res
-        | Result.Error _ -> Maybe.None
+private const KEY_BACKSPACE: i16u = 51
+
+private def invoke_driver :: i64 -> own SessionDriver.Command -> Maybe<SessionDriver.Response> = \driver_tok cmd ->
+    let mut cmd_vec: Vec<SessionDriver.Command> = Vec.with_cap 1
+    Vec.push cmd (ref mut cmd_vec)
+    let cmd_ref = ref mut cmd_vec
+    match driver_tok |> Anchor.read (\(b: ref DriverBox) ->
+        match Vec.pop_mut cmd_ref with
+        | Maybe.Some c -> Maybe.Some (Owned.call (ref b.driver) c)
+        | Maybe.None -> Maybe.None) with
+    | Result.Ok res -> res
+    | Result.Error _ -> Maybe.None
 
 @trusted
 extern "NSTextInputClient" protocol NSTextInputClient {
@@ -47,534 +47,478 @@ extern "NSTextInputClient" protocol NSTextInputClient {
 
 @trusted
 extern "TzAkariView" class export main AkariView : Cocoa.NSView with NSTextInputClient {
-    override acceptsFirstResponder :: unit -> bool = on_accepts_first_responder
+    override acceptsFirstResponder :: unit -> bool = on_first_responder
     override "mouseDown:" mouse_down :: ref Cocoa.NSEvent -> unit = on_mouse_down
     override "keyDown:" key_down :: ref Cocoa.NSEvent -> unit = on_key_down
-    "insertText:replacementRange:" insert_text :: ref ObjC.Object -> Cocoa.NSRange -> unit = on_insert_text
-    "doCommandBySelector:" do_command :: ObjC.Sel -> unit = on_do_command
+    "insertText:replacementRange:" insert_text :: ref ObjC.Object -> Cocoa.NSRange -> unit = on_insert
+    "doCommandBySelector:" do_command :: ObjC.Sel -> unit = on_command
     "setMarkedText:selectedRange:replacementRange:" set_marked_text ::
-        ref ObjC.Object -> Cocoa.NSRange -> Cocoa.NSRange -> unit = on_set_marked_text
-    "unmarkText" unmark_text :: unit -> unit = on_unmark_text
-    "selectedRange" selected_range :: unit -> Cocoa.NSRange = on_selected_range
-    "markedRange" marked_range :: unit -> Cocoa.NSRange = on_marked_range
-    "hasMarkedText" has_marked_text :: unit -> bool = on_has_marked_text
+        ref ObjC.Object -> Cocoa.NSRange -> Cocoa.NSRange -> unit = on_mark
+    "unmarkText" unmark_text :: unit -> unit = on_unmark
+    "selectedRange" selected_range :: unit -> Cocoa.NSRange = on_selected
+    "markedRange" marked_range :: unit -> Cocoa.NSRange = on_marked
+    "hasMarkedText" has_marked_text :: unit -> bool = on_has_marked
     "attributedSubstringForProposedRange:actualRange:" attributed_substring ::
-        Cocoa.NSRange -> i64 -> Maybe<Cocoa.NSAttributedString> = on_attributed_substring
-    "validAttributesForMarkedText" valid_attributes :: unit -> Cocoa.NSArray = on_valid_attributes
+        Cocoa.NSRange -> i64 -> Maybe<Cocoa.NSAttributedString> = on_attr_sub
+    "validAttributesForMarkedText" valid_attributes :: unit -> Cocoa.NSArray = on_valid_attrs
     "firstRectForCharacterRange:actualRange:" first_rect :: Cocoa.NSRange -> i64 -> Cocoa.NSRect = on_first_rect
-    "characterIndexForPoint:" character_index :: Cocoa.NSPoint -> i64u = on_character_index
+    "characterIndexForPoint:" character_index :: Cocoa.NSPoint -> i64u = on_char_index
 }
 
 @trusted
 extern "TzAkariWindowDelegate" class export main AkariWindowDelegate : Cocoa.NSObject {
-    "windowWillClose:" window_will_close :: ref Cocoa.NSNotification -> unit = on_window_will_close
-    "windowDidResize:" window_did_resize :: ref Cocoa.NSNotification -> unit = on_window_did_resize
+    "windowWillClose:" window_will_close :: ref Cocoa.NSNotification -> unit = on_close
+    "windowDidResize:" window_did_resize :: ref Cocoa.NSNotification -> unit = on_resize
     "windowDidChangeBackingProperties:" window_did_change_backing ::
-        ref Cocoa.NSNotification -> unit = on_window_did_resize
+        ref Cocoa.NSNotification -> unit = on_resize
 }
 
 private def view_logical_size :: ref AkariView -> Geom.Size = \view ->
-    let as_nsview: ref Cocoa.NSView = ObjC.upcast view
-    let b = Cocoa.NSView.bounds as_nsview
+    let nsview: ref Cocoa.NSView = ObjC.upcast view
+    let b = Cocoa.NSView.bounds nsview
     let w = if b.size.width <= 1.0 then 1.0 else b.size.width
     let h = if b.size.height <= 1.0 then 1.0 else b.size.height
     Geom.size w h
 
 private def view_backing_scale :: ref AkariView -> f64 = \view ->
-    let as_nsview: ref Cocoa.NSView = ObjC.upcast view
-    match Cocoa.NSView.window as_nsview with
+    let nsview: ref Cocoa.NSView = ObjC.upcast view
+    match Cocoa.NSView.window nsview with
     | Maybe.None -> 1.0
     | Maybe.Some win ->
         let s = Cocoa.NSWindow.backingScaleFactor (ref win)
         if s <= 0.0 then 1.0 else s
 
-/// AkariView の CAMetalLayer に対して現在の状態の 1 フレームを描画します。
-def redraw_view :: ref AkariView -> i64 -> bool = \view token ->
-    let as_nsview: ref Cocoa.NSView = ObjC.upcast view
+private def acquire_metal_layer :: ref AkariView -> Maybe<MetalRenderer.CAMetalLayer> = \view ->
+    let nsview: ref Cocoa.NSView = ObjC.upcast view
+    match Cocoa.NSView.layer nsview with
+    | Maybe.None -> Maybe.None
+    | Maybe.Some base -> ObjC.downcast (ref base)
+
+private def next_cmd_buffer :: i64 -> Maybe<MetalRenderer.MTLCommandBuffer> = \token ->
+    match token |> Anchor.read (\(h: ref HostState) ->
+        MetalRenderer.MTLCommandQueue.commandBuffer (ref h.renderer.queue)) with
+    | Result.Ok cb -> cb
+    | Result.Error _ -> Maybe.None
+
+private def encode_frame :: i64 -> Geom.Size -> f64 -> ref MetalRenderer.MTLCommandBuffer -> ref MetalRenderer.MTLTexture -> bool = \token vp scale cmd_ref tex_ref ->
+    let upd =
+        token |> Anchor.update (\(host: HostState) ->
+            let cmd = SessionDriver.Command.BuildScene (host.background, vp, ImeState.clone (ref host.ime))
+            match invoke_driver host.driver_tok cmd with
+            | Maybe.Some (SessionDriver.Response.SceneBuilt scene) ->
+                let (next_r, ok) = host.renderer |> MetalRenderer.encode scale cmd_ref tex_ref (ref scene)
+                let frames = if ok then host.frames_drawn + 1 else host.frames_drawn
+                { host with renderer = next_r, viewport = vp, frames_drawn = frames }
+            | _ -> { host with viewport = vp })
+    match upd with
+    | Result.Ok () -> true
+    | Result.Error _ -> false
+
+private def redraw :: ref AkariView -> i64 -> bool = \view token ->
     let vp = view_logical_size view
     let scale = view_backing_scale view
-    match Cocoa.NSView.layer as_nsview with
+    match acquire_metal_layer view with
     | Maybe.None -> false
-    | Maybe.Some base_layer ->
-        let as_metal: Maybe<MetalRenderer.CAMetalLayer> = ObjC.downcast (ref base_layer)
-        match as_metal with
-        | Maybe.None -> false
-        | Maybe.Some metal_layer ->
-            Cocoa.CALayer.set_contents_scale (ref base_layer) scale
-            MetalRenderer.CAMetalLayer.set_drawable_size (ref metal_layer) (Cocoa.ns_size (vp.width * scale) (vp.height * scale))
-            match MetalRenderer.CAMetalLayer.nextDrawable (ref metal_layer) with
-            | Maybe.None -> false
-            | Maybe.Some drawable ->
-                let tex = MetalRenderer.CAMetalDrawable.texture (ref drawable)
-                let cmd_opt =
-                    match token |> Anchor.read (\(h: ref HostState) ->
-                        MetalRenderer.MTLCommandQueue.commandBuffer (ref h.renderer.queue)) with
-                    | Result.Ok cb -> cb
-                    | Result.Error _ -> Maybe.None
-                match cmd_opt with
-                | Maybe.None -> false
-                | Maybe.Some cmd_buf ->
-                    let cmd_ref = ref cmd_buf
-                    let tex_ref = ref tex
-                    let upd =
-                        token |> Anchor.update (\(host: HostState) ->
-                            let ime_snap = SessionDriver.snapshot_ime (ref host.ime)
-                            let cmd = SessionDriver.HostCommand.BuildScene (host.background, vp, ime_snap)
-                            match invoke_driver host.driver_tok cmd with
-                            | Maybe.Some (SessionDriver.HostResponse.SceneBuilt scene) ->
-                                let (next_renderer, encoded) =
-                                    MetalRenderer.encode_scene scale cmd_ref tex_ref (ref scene) host.renderer
-                                let next_count = if encoded then host.frames_drawn + 1 else host.frames_drawn
-                                { host with renderer = next_renderer, viewport = vp, frames_drawn = next_count }
-                            | _ -> { host with viewport = vp })
-                    match upd with
-                    | Result.Ok () ->
-                        MetalRenderer.MTLCommandBuffer.present_drawable (ref cmd_buf) (ref drawable)
-                        MetalRenderer.MTLCommandBuffer.commit (ref cmd_buf)
-                        true
-                    | Result.Error _ -> false
+    | Maybe.Some metal_layer ->
+        Cocoa.CALayer.set_contents_scale (ObjC.upcast (ref metal_layer)) scale
+        MetalRenderer.CAMetalLayer.set_drawable_size (ref metal_layer) (Cocoa.size (vp.width * scale) (vp.height * scale))
+        match (MetalRenderer.CAMetalLayer.nextDrawable (ref metal_layer), next_cmd_buffer token) with
+        | (Maybe.Some drawable, Maybe.Some cmd_buf) ->
+            let tex = MetalRenderer.CAMetalDrawable.texture (ref drawable)
+            if encode_frame token vp scale (ref cmd_buf) (ref tex) then
+                MetalRenderer.MTLCommandBuffer.present_drawable (ref cmd_buf) (ref drawable)
+                MetalRenderer.MTLCommandBuffer.commit (ref cmd_buf)
+                true
+            else
+                false
+        | _ -> false
 
-def on_accepts_first_responder :: ref AkariView -> i64 -> bool = \_self _tok ->
-    true
+private def read_focused_id :: i64 -> string = \token ->
+    match token |> Anchor.read (\(h: ref HostState) -> $"{h.ime.focused_id}") with
+    | Result.Ok fid -> fid
+    | Result.Error _ -> ""
 
-/// 論理座標 (左上原点) でのクリック処理を適用し、必要に応じて再描画します。
-def click_logical_point :: ref AkariView -> i64 -> Geom.Point -> unit = \self token pt ->
-    let as_nsview: ref Cocoa.NSView = ObjC.upcast self
-    match Cocoa.NSView.window as_nsview with
+private def click_point :: ref AkariView -> i64 -> Geom.Point -> unit = \self token pt ->
+    let nsview: ref Cocoa.NSView = ObjC.upcast self
+    match Cocoa.NSView.window nsview with
     | Maybe.Some win ->
-        let as_resp: ref Cocoa.NSResponder = ObjC.upcast self
-        let _ = Cocoa.NSWindow.make_first_responder (ref win) (Maybe.Some as_resp)
+        let resp: ref Cocoa.NSResponder = ObjC.upcast self
+        let _ = Cocoa.NSWindow.make_first_responder (ref win) (Maybe.Some resp)
     | Maybe.None -> ()
 
     let vp = view_logical_size self
-    let prev_focus =
-        match token |> Anchor.read (\(h: ref HostState) -> $"{h.ime.focused_id}") with
-        | Result.Ok fid -> fid
-        | Result.Error _ -> ""
-
+    let prev = read_focused_id token
     let _ =
         token |> Anchor.update (\(host: HostState) ->
-            let ime_snap = SessionDriver.snapshot_ime (ref host.ime)
-            let cmd = SessionDriver.HostCommand.PointerDown (pt, vp, ime_snap)
+            let cmd = SessionDriver.Command.PointerDown (pt, vp, ImeState.clone (ref host.ime))
             match invoke_driver host.driver_tok cmd with
-            | Maybe.Some (SessionDriver.HostResponse.PointerResult (next_ime, _changed)) ->
+            | Maybe.Some (SessionDriver.Response.PointerResult (next_ime, _)) ->
                 { host with ime = next_ime, viewport = vp }
             | _ -> { host with viewport = vp })
 
-    let new_focus =
-        match token |> Anchor.read (\(h: ref HostState) -> $"{h.ime.focused_id}") with
-        | Result.Ok fid -> fid
-        | Result.Error _ -> ""
-
-    if prev_focus != new_focus then
-        match Cocoa.NSView.inputContext as_nsview with
+    if prev != read_focused_id token then
+        match Cocoa.NSView.inputContext nsview with
         | Maybe.Some ic -> Cocoa.NSTextInputContext.discardMarkedText (ref ic)
         | Maybe.None -> ()
     else
         ()
-    let _ = redraw_view self token
+    let _ = redraw self token
+
+private def invalidate_coords :: ref AkariView -> unit = \self ->
+    let nsview: ref Cocoa.NSView = ObjC.upcast self
+    match Cocoa.NSView.inputContext nsview with
+    | Maybe.Some ic -> Cocoa.NSTextInputContext.invalidateCharacterCoordinates (ref ic)
+    | Maybe.None -> ()
+
+def on_first_responder :: ref AkariView -> i64 -> bool = \_self _tok ->
+    true
 
 def on_mouse_down :: ref AkariView -> i64 -> ref Cocoa.NSEvent -> unit = \self token event ->
     let vp = view_logical_size self
-    let win_pt = Cocoa.NSEvent.locationInWindow event
-    let logical_y = vp.height - win_pt.y
-    click_logical_point self token (Geom.point win_pt.x logical_y)
+    let pt = Cocoa.NSEvent.locationInWindow event
+    click_point self token (Geom.point pt.x (vp.height - pt.y))
 
 def on_key_down :: ref AkariView -> i64 -> ref Cocoa.NSEvent -> unit = \self token event ->
-    let as_nsview: ref Cocoa.NSView = ObjC.upcast self
+    let nsview: ref Cocoa.NSView = ObjC.upcast self
     let handled =
-        match Cocoa.NSView.inputContext as_nsview with
+        match Cocoa.NSView.inputContext nsview with
         | Maybe.Some ic -> Cocoa.NSTextInputContext.handle_event (ref ic) event
         | Maybe.None -> false
-    if not handled then
-        let key_code = Cocoa.NSEvent.keyCode event
-        if key_code == 51i16u then
-            on_do_command self token (ObjC.sel "deleteBackward:")
-        else
-            ()
+    if not handled && Cocoa.NSEvent.keyCode event == KEY_BACKSPACE then
+        on_command self token (ObjC.sel "deleteBackward:")
     else
         ()
-    let _ = redraw_view self token
+    let _ = redraw self token
 
-def on_insert_text :: ref AkariView -> i64 -> ref ObjC.Object -> Cocoa.NSRange -> unit =
-    \self token str_obj rep_range ->
-        let inserted = Cocoa.extract_input_string str_obj
-        let vp = view_logical_size self
-        let _ =
-            token |> Anchor.update (\(host: HostState) ->
-                if host.ime.focused_id == "" then
-                    host
-                else
-                    let (next_ime, committed) =
-                        ImeState.insert_text inserted rep_range.location rep_range.length host.ime
-                    let ime_snap = SessionDriver.snapshot_ime (ref next_ime)
-                    let _ = invoke_driver host.driver_tok (SessionDriver.HostCommand.CommitInput (committed, vp, ime_snap))
-                    { host with ime = next_ime, viewport = vp })
-        let as_nsview: ref Cocoa.NSView = ObjC.upcast self
-        match Cocoa.NSView.inputContext as_nsview with
-        | Maybe.Some ic -> Cocoa.NSTextInputContext.invalidateCharacterCoordinates (ref ic)
-        | Maybe.None -> ()
-        let _ = redraw_view self token
-
-def on_do_command :: ref AkariView -> i64 -> ObjC.Sel -> unit = \self token selector ->
-    if Cocoa.sel_is_equal selector (ObjC.sel "deleteBackward:") then
-        let vp = view_logical_size self
-        let _ =
-            token |> Anchor.update (\(host: HostState) ->
-                if host.ime.focused_id == "" then
-                    host
-                else
-                    let (next_ime, edited_opt) = ImeState.delete_backward host.ime
-                    match edited_opt with
-                    | Maybe.Some committed ->
-                        let ime_snap = SessionDriver.snapshot_ime (ref next_ime)
-                        let _ = invoke_driver host.driver_tok (SessionDriver.HostCommand.CommitInput (committed, vp, ime_snap))
-                    | Maybe.None -> ()
-                    { host with ime = next_ime, viewport = vp })
-        let _ = redraw_view self token
-    else
-        ()
-
-def on_set_marked_text ::
-    ref AkariView -> i64 -> ref ObjC.Object -> Cocoa.NSRange -> Cocoa.NSRange -> unit =
-    \self token str_obj sel_range rep_range ->
-        let marked_str = Cocoa.extract_input_string str_obj
-        let sel_loc = sel_range.location as i64
-        let sel_len = sel_range.length as i64
-        let _ =
-            token |> Anchor.update (\(host: HostState) ->
-                if host.ime.focused_id == "" then
-                    host
-                else
-                    let next_ime =
-                        ImeState.set_marked_text marked_str sel_loc sel_len rep_range.location rep_range.length host.ime
-                    { host with ime = next_ime })
-        let as_nsview: ref Cocoa.NSView = ObjC.upcast self
-        match Cocoa.NSView.inputContext as_nsview with
-        | Maybe.Some ic -> Cocoa.NSTextInputContext.invalidateCharacterCoordinates (ref ic)
-        | Maybe.None -> ()
-        let _ = redraw_view self token
-
-def on_unmark_text :: ref AkariView -> i64 -> unit = \self token ->
+def on_insert :: ref AkariView -> i64 -> ref ObjC.Object -> Cocoa.NSRange -> unit = \self token str_obj rep ->
+    let inserted = Cocoa.obj_str str_obj
     let vp = view_logical_size self
     let _ =
         token |> Anchor.update (\(host: HostState) ->
             if host.ime.focused_id == "" then
                 host
             else
-                let (next_ime, committed) = ImeState.unmark_text host.ime
-                let ime_snap = SessionDriver.snapshot_ime (ref next_ime)
-                let _ = invoke_driver host.driver_tok (SessionDriver.HostCommand.CommitInput (committed, vp, ime_snap))
+                let (next_ime, committed) = host.ime |> ImeState.insert inserted rep.location rep.length
+                let cmd = SessionDriver.Command.CommitInput (committed, vp, ImeState.clone (ref next_ime))
+                let _ = invoke_driver host.driver_tok cmd
                 { host with ime = next_ime, viewport = vp })
-    let _ = redraw_view self token
+    invalidate_coords self
+    let _ = redraw self token
 
-def on_selected_range :: ref AkariView -> i64 -> Cocoa.NSRange = \_self token ->
+private def apply_backspace :: Geom.Size -> own HostState -> HostState = \vp host ->
+    if host.ime.focused_id == "" then
+        host
+    else
+        let (next_ime, edited) = ImeState.backspace host.ime
+        match edited with
+        | Maybe.Some committed ->
+            let cmd = SessionDriver.Command.CommitInput (committed, vp, ImeState.clone (ref next_ime))
+            let _ = invoke_driver host.driver_tok cmd
+        | Maybe.None -> ()
+        { host with ime = next_ime, viewport = vp }
+
+def on_command :: ref AkariView -> i64 -> ObjC.Sel -> unit = \self token selector ->
+    if not (Cocoa.sel_eq selector (ObjC.sel "deleteBackward:")) then
+        ()
+    else
+        let vp = view_logical_size self
+        let _ = token |> Anchor.update (\(host: HostState) -> apply_backspace vp host)
+        let _ = redraw self token
+
+def on_mark :: ref AkariView -> i64 -> ref ObjC.Object -> Cocoa.NSRange -> Cocoa.NSRange -> unit = \self token str_obj sel rep ->
+    let marked = Cocoa.obj_str str_obj
+    let sel_loc = sel.location as i64
+    let sel_len = sel.length as i64
+    let _ =
+        token |> Anchor.update (\(host: HostState) ->
+            if host.ime.focused_id == "" then
+                host
+            else
+                { host with ime = host.ime |> ImeState.mark marked sel_loc sel_len rep.location rep.length })
+    invalidate_coords self
+    let _ = redraw self token
+
+def on_unmark :: ref AkariView -> i64 -> unit = \self token ->
+    let vp = view_logical_size self
+    let _ =
+        token |> Anchor.update (\(host: HostState) ->
+            if host.ime.focused_id == "" then
+                host
+            else
+                let (next_ime, committed) = ImeState.unmark host.ime
+                let cmd = SessionDriver.Command.CommitInput (committed, vp, ImeState.clone (ref next_ime))
+                let _ = invoke_driver host.driver_tok cmd
+                { host with ime = next_ime, viewport = vp })
+    let _ = redraw self token
+
+def on_selected :: ref AkariView -> i64 -> Cocoa.NSRange = \_self token ->
+    let none_range = Cocoa.NSRange { location: ImeState.NOT_FOUND, length: 0 }
     match token |> Anchor.read (\(host: ref HostState) ->
         if host.ime.focused_id == "" then
-            Cocoa.NSRange { location: ImeState.ns_not_found, length: 0i64u }
+            none_range
         else
             let loc = if host.ime.selected_loc < 0 then 0 else host.ime.selected_loc
             let len = if host.ime.selected_len < 0 then 0 else host.ime.selected_len
             Cocoa.NSRange { location: loc as i64u, length: len as i64u }) with
     | Result.Ok r -> r
-    | Result.Error _ -> Cocoa.NSRange { location: ImeState.ns_not_found, length: 0i64u }
+    | Result.Error _ -> none_range
 
-def on_marked_range :: ref AkariView -> i64 -> Cocoa.NSRange = \_self token ->
+def on_marked :: ref AkariView -> i64 -> Cocoa.NSRange = \_self token ->
+    let none_range = Cocoa.NSRange { location: ImeState.NOT_FOUND, length: 0 }
     match token |> Anchor.read (\(host: ref HostState) ->
         match host.ime.marked with
         | Maybe.Some (mloc, mlen) ->
             if mlen > 0 then
                 Cocoa.NSRange { location: mloc as i64u, length: mlen as i64u }
             else
-                Cocoa.NSRange { location: ImeState.ns_not_found, length: 0i64u }
-        | Maybe.None ->
-            Cocoa.NSRange { location: ImeState.ns_not_found, length: 0i64u }) with
+                none_range
+        | Maybe.None -> none_range) with
     | Result.Ok r -> r
-    | Result.Error _ -> Cocoa.NSRange { location: ImeState.ns_not_found, length: 0i64u }
+    | Result.Error _ -> none_range
 
-def on_has_marked_text :: ref AkariView -> i64 -> bool = \_self token ->
-    match token |> Anchor.read (\(host: ref HostState) -> ImeState.has_marked_text (ref host.ime)) with
+def on_has_marked :: ref AkariView -> i64 -> bool = \_self token ->
+    match token |> Anchor.read (\(host: ref HostState) -> ImeState.is_marked (ref host.ime)) with
     | Result.Ok v -> v
     | Result.Error _ -> false
 
-def on_attributed_substring ::
-    ref AkariView -> i64 -> Cocoa.NSRange -> i64 -> Maybe<Cocoa.NSAttributedString> =
-    \_self token proposed actual_ptr ->
-        match token |> Anchor.read (\(host: ref HostState) ->
-            let total = host.ime.buffer.length
-            let start =
-                if proposed.location > (total as i64u) then total else (proposed.location as i64)
-            let rem = total - start
-            let count = if proposed.length > (rem as i64u) then rem else (proposed.length as i64)
-            let actual = Cocoa.NSRange { location: start as i64u, length: count as i64u }
-            let sub = ImeState.slice_safe start (start + count) (ref host.ime.buffer)
-            (actual, sub)) with
-        | Result.Error _ -> Maybe.None
-        | Result.Ok (actual, sub) ->
-            match ExternAddr.of_i64 actual_ptr with
-            | Maybe.Some addr -> Cocoa.write_nsrange addr (ref actual)
-            | Maybe.None -> ()
-            let ns = Cocoa.to_nsstring (ref sub)
-            Cocoa.NSAttributedString.init_with_string (Cocoa.NSAttributedString.alloc ()) (ref ns)
+private def clamp_range :: i64 -> Cocoa.NSRange -> (i64 * i64) = \total r ->
+    let start = if r.location > (total as i64u) then total else (r.location as i64)
+    let rem = total - start
+    let count = if r.length > (rem as i64u) then rem else (r.length as i64)
+    (start, count)
 
-def on_valid_attributes :: ref AkariView -> i64 -> Cocoa.NSArray = \_self _token ->
+def on_attr_sub :: ref AkariView -> i64 -> Cocoa.NSRange -> i64 -> Maybe<Cocoa.NSAttributedString> = \_self token proposed actual_ptr ->
+    match token |> Anchor.read (\(host: ref HostState) ->
+        let (start, count) = clamp_range host.ime.buffer.length proposed
+        let actual = Cocoa.NSRange { location: start as i64u, length: count as i64u }
+        let sub = ImeState.slice start (start + count) (ref host.ime.buffer)
+        (actual, sub)) with
+    | Result.Error _ -> Maybe.None
+    | Result.Ok (actual, sub) ->
+        match ExternAddr.of_i64 actual_ptr with
+        | Maybe.Some addr -> Cocoa.write_range addr (ref actual)
+        | Maybe.None -> ()
+        let ns = Cocoa.of_str (ref sub)
+        Cocoa.NSAttributedString.init_with_string (Cocoa.NSAttributedString.alloc ()) (ref ns)
+
+def on_valid_attrs :: ref AkariView -> i64 -> Cocoa.NSArray = \_self _token ->
     Cocoa.NSArray.array ()
 
-def on_first_rect :: ref AkariView -> i64 -> Cocoa.NSRange -> i64 -> Cocoa.NSRect =
-    \self token char_range actual_ptr ->
-        let vp = view_logical_size self
-        let logical_bounds =
-            match token |> Anchor.read (\(host: ref HostState) ->
-                let total = host.ime.buffer.length
-                let loc =
-                    if char_range.location > (total as i64u) then total else (char_range.location as i64)
-                let rem = total - loc
-                let len = if char_range.length > (rem as i64u) then rem else (char_range.length as i64)
-                let actual = Cocoa.NSRange { location: loc as i64u, length: len as i64u }
-                match ExternAddr.of_i64 actual_ptr with
-                | Maybe.Some addr -> Cocoa.write_nsrange addr (ref actual)
-                | Maybe.None -> ()
-                let ime_snap = SessionDriver.snapshot_ime (ref host.ime)
-                match invoke_driver host.driver_tok (SessionDriver.HostCommand.CandidateRect (loc, len, vp, ime_snap)) with
-                | Maybe.Some (SessionDriver.HostResponse.CandidateBounds b) -> b
-                | _ -> Geom.bounds 0.0 0.0 0.0 16.0) with
-            | Result.Ok b -> b
-            | Result.Error _ -> Geom.bounds 0.0 0.0 0.0 16.0
-        let win_y = vp.height - (logical_bounds.origin.y + logical_bounds.size.height)
-        let local_rect = Cocoa.ns_rect logical_bounds.origin.x win_y logical_bounds.size.width logical_bounds.size.height
-        let as_nsview: ref Cocoa.NSView = ObjC.upcast self
-        let in_win = Cocoa.NSView.convert_rect_to_view as_nsview local_rect Maybe.None
-        match Cocoa.NSView.window as_nsview with
-        | Maybe.Some win -> Cocoa.NSWindow.convert_rect_to_screen (ref win) in_win
-        | Maybe.None -> in_win
-
-def on_character_index :: ref AkariView -> i64 -> Cocoa.NSPoint -> i64u =
-    \self token screen_pt ->
-        let vp = view_logical_size self
-        let as_nsview: ref Cocoa.NSView = ObjC.upcast self
-        let screen_rect = Cocoa.ns_rect screen_pt.x screen_pt.y 0.0 0.0
-        let win_rect =
-            match Cocoa.NSView.window as_nsview with
-            | Maybe.Some win ->
-                let win_frame = Cocoa.NSWindow.contentLayoutRect (ref win)
-                Cocoa.ns_rect (screen_pt.x - win_frame.origin.x) (screen_pt.y - win_frame.origin.y) 0.0 0.0
-            | Maybe.None -> screen_rect
-        let logical_pt = Geom.point win_rect.origin.x (vp.height - win_rect.origin.y)
-        let found_idx =
-            match token |> Anchor.read (\(host: ref HostState) ->
-                let ime_snap = SessionDriver.snapshot_ime (ref host.ime)
-                match invoke_driver host.driver_tok (SessionDriver.HostCommand.CharacterIndex (logical_pt, vp, ime_snap)) with
-                | Maybe.Some (SessionDriver.HostResponse.CharIndex idx) -> idx
-                | _ -> 0) with
-            | Result.Ok n -> n
-            | Result.Error _ -> 0
-        if found_idx < 0 then 0i64u else (found_idx as i64u)
-
-def on_window_will_close :: ref AkariWindowDelegate -> i64 -> ref Cocoa.NSNotification -> unit =
-    \_self _token _notif ->
-        let app = Cocoa.NSApplication.sharedApplication ()
-        Cocoa.NSApplication.stop (ref app) Maybe.None
-        match Cocoa.NSEvent.other_event 15i64u (Cocoa.ns_point 0.0 0.0) 0i64u 0.0 0 Maybe.None 0i16 0 0 with
-        | Maybe.Some wake_ev -> Cocoa.NSApplication.post_event (ref app) (ref wake_ev) true
-        | Maybe.None -> ()
-
-def on_window_did_resize :: ref AkariWindowDelegate -> i64 -> ref Cocoa.NSNotification -> unit =
-    \_self token notif ->
-        match Cocoa.NSNotification.object notif with
-        | Maybe.None -> ()
-        | Maybe.Some obj ->
-            let as_win: Maybe<Cocoa.NSWindow> = ObjC.downcast (ref obj)
-            match as_win with
+def on_first_rect :: ref AkariView -> i64 -> Cocoa.NSRange -> i64 -> Cocoa.NSRect = \self token char_range actual_ptr ->
+    let vp = view_logical_size self
+    let fallback = Geom.bounds 0.0 0.0 0.0 16.0
+    let b =
+        match token |> Anchor.read (\(host: ref HostState) ->
+            let (loc, len) = clamp_range host.ime.buffer.length char_range
+            let actual = Cocoa.NSRange { location: loc as i64u, length: len as i64u }
+            match ExternAddr.of_i64 actual_ptr with
+            | Maybe.Some addr -> Cocoa.write_range addr (ref actual)
             | Maybe.None -> ()
-            | Maybe.Some win ->
-                match Cocoa.NSWindow.contentView (ref win) with
-                | Maybe.None -> ()
-                | Maybe.Some content_view ->
-                    let as_akari: Maybe<AkariView> = ObjC.downcast (ref content_view)
-                    match as_akari with
-                    | Maybe.None -> ()
-                    | Maybe.Some akari_view ->
-                        let _ = redraw_view (ref akari_view) token
+            let cmd = SessionDriver.Command.CandidateRect (loc, len, vp, ImeState.clone (ref host.ime))
+            match invoke_driver host.driver_tok cmd with
+            | Maybe.Some (SessionDriver.Response.CandidateBounds bounds) -> bounds
+            | _ -> fallback) with
+        | Result.Ok bounds -> bounds
+        | Result.Error _ -> fallback
+    let win_y = vp.height - (b.origin.y + b.size.height)
+    let local = Cocoa.rect b.origin.x win_y b.size.width b.size.height
+    let nsview: ref Cocoa.NSView = ObjC.upcast self
+    let in_win = Cocoa.NSView.convert_rect_to_view nsview local Maybe.None
+    match Cocoa.NSView.window nsview with
+    | Maybe.Some win -> Cocoa.NSWindow.convert_rect_to_screen (ref win) in_win
+    | Maybe.None -> in_win
 
-private def init_window_parts ::
-    ref WindowOptions ->
-    i64 ->
-    i64 ->
-    Maybe<(Cocoa.NSApplication * Cocoa.NSWindow * AkariView * AkariWindowDelegate * Anchor<HostState>)> =
-    \opts activation_policy driver_tok ->
-        match MetalRenderer.create () with
+def on_char_index :: ref AkariView -> i64 -> Cocoa.NSPoint -> i64u = \self token screen_pt ->
+    let vp = view_logical_size self
+    let nsview: ref Cocoa.NSView = ObjC.upcast self
+    let win_pt =
+        match Cocoa.NSView.window nsview with
+        | Maybe.Some win ->
+            let frame = Cocoa.NSWindow.contentLayoutRect (ref win)
+            Cocoa.point (screen_pt.x - frame.origin.x) (screen_pt.y - frame.origin.y)
+        | Maybe.None -> screen_pt
+    let pt = Geom.point win_pt.x (vp.height - win_pt.y)
+    let idx =
+        match token |> Anchor.read (\(host: ref HostState) ->
+            let cmd = SessionDriver.Command.CharacterIndex (pt, vp, ImeState.clone (ref host.ime))
+            match invoke_driver host.driver_tok cmd with
+            | Maybe.Some (SessionDriver.Response.CharIndex n) -> n
+            | _ -> 0) with
+        | Result.Ok n -> n
+        | Result.Error _ -> 0
+    if idx < 0 then 0ul else (idx as i64u)
+
+def on_close :: ref AkariWindowDelegate -> i64 -> ref Cocoa.NSNotification -> unit = \_self _token _notif ->
+    let app = Cocoa.NSApplication.sharedApplication ()
+    Cocoa.NSApplication.stop (ref app) Maybe.None
+    match Cocoa.NSEvent.other_event 15ul (Cocoa.point 0.0 0.0) 0ul 0.0 0 Maybe.None 0s 0 0 with
+    | Maybe.Some wake -> Cocoa.NSApplication.post_event (ref app) (ref wake) true
+    | Maybe.None -> ()
+
+private def resolve_akari_view :: ref Cocoa.NSNotification -> Maybe<AkariView> = \notif ->
+    match Cocoa.NSNotification.object notif with
+    | Maybe.None -> Maybe.None
+    | Maybe.Some obj ->
+        let as_win: Maybe<Cocoa.NSWindow> = ObjC.downcast (ref obj)
+        match as_win with
         | Maybe.None -> Maybe.None
-        | Maybe.Some renderer ->
-            let app = Cocoa.NSApplication.sharedApplication ()
-            let _ = Cocoa.NSApplication.set_activation_policy (ref app) activation_policy
-            let w = opts.size.width
-            let h = opts.size.height
-            let rect = Cocoa.ns_rect 120.0 120.0 w h
-            match Cocoa.NSWindow.init_with_content_rect (Cocoa.NSWindow.alloc ()) rect 15i64u 2i64u false with
+        | Maybe.Some win ->
+            match Cocoa.NSWindow.contentView (ref win) with
             | Maybe.None -> Maybe.None
-            | Maybe.Some win ->
-                Cocoa.NSWindow.set_released_when_closed (ref win) false
-                let title_ns = Cocoa.to_nsstring (ref opts.title)
-                Cocoa.NSWindow.set_title (ref win) (ref title_ns)
-                match AkariView.init_with_frame (AkariView.alloc ()) (Cocoa.ns_rect 0.0 0.0 w h) with
-                | Maybe.None ->
-                    Cocoa.NSWindow.close (ref win)
-                    Maybe.None
-                | Maybe.Some view ->
-                    let metal_layer = MetalRenderer.CAMetalLayer.layer ()
-                    MetalRenderer.CAMetalLayer.set_device (ref metal_layer) (Maybe.Some (ref renderer.device))
-                    MetalRenderer.CAMetalLayer.set_pixel_format (ref metal_layer) 80i64u
-                    MetalRenderer.CAMetalLayer.set_framebuffer_only (ref metal_layer) false
-                    let scale = Cocoa.NSWindow.backingScaleFactor (ref win)
-                    let eff_scale = if scale <= 0.0 then 1.0 else scale
-                    Cocoa.CALayer.set_contents_scale (ObjC.upcast (ref metal_layer)) eff_scale
-                    MetalRenderer.CAMetalLayer.set_drawable_size (ref metal_layer) (Cocoa.ns_size (w * eff_scale) (h * eff_scale))
-                    let as_nsview: ref Cocoa.NSView = ObjC.upcast (ref view)
-                    Cocoa.NSView.set_layer as_nsview (Maybe.Some (ObjC.upcast (ref metal_layer)))
-                    Cocoa.NSView.set_wants_layer as_nsview true
-                    Cocoa.NSWindow.set_content_view (ref win) (Maybe.Some as_nsview)
+            | Maybe.Some content -> ObjC.downcast (ref content)
 
-                    let host_anchor = Anchor.create (HostState {
-                        driver_tok: driver_tok,
-                        ime: ImeState.empty (),
-                        renderer: renderer,
-                        background: opts.background,
-                        viewport: Geom.size w h,
-                        frames_drawn: 0,
-                    })
-                    let tok = Anchor.token (ref host_anchor)
-                    ObjC.set_state tok (ref view)
+def on_resize :: ref AkariWindowDelegate -> i64 -> ref Cocoa.NSNotification -> unit = \_self token notif ->
+    match resolve_akari_view notif with
+    | Maybe.Some view ->
+        let _ = redraw (ref view) token
+    | Maybe.None -> ()
 
-                    let delegate = AkariWindowDelegate.new_ ()
-                    ObjC.set_state tok (ref delegate)
-                    Cocoa.NSWindow.set_delegate (ref win) (Maybe.Some (ObjC.upcast (ref delegate)))
-                    let _ = Cocoa.NSWindow.make_first_responder (ref win) (Maybe.Some (ObjC.upcast (ref view)))
-                    Maybe.Some (app, win, view, delegate, host_anchor)
+private def configure_metal_view :: ref Cocoa.NSWindow -> ref AkariView -> ref MetalRenderer.MTLDevice -> Geom.Size -> unit = \win view device vp ->
+    let layer = MetalRenderer.CAMetalLayer.layer ()
+    MetalRenderer.CAMetalLayer.set_device (ref layer) (Maybe.Some device)
+    MetalRenderer.CAMetalLayer.set_pixel_format (ref layer) MetalRenderer.BGRA8
+    MetalRenderer.CAMetalLayer.set_framebuffer_only (ref layer) false
+    let s = Cocoa.NSWindow.backingScaleFactor win
+    let eff = if s <= 0.0 then 1.0 else s
+    Cocoa.CALayer.set_contents_scale (ObjC.upcast (ref layer)) eff
+    MetalRenderer.CAMetalLayer.set_drawable_size (ref layer) (Cocoa.size (vp.width * eff) (vp.height * eff))
+    let nsview: ref Cocoa.NSView = ObjC.upcast view
+    Cocoa.NSView.set_layer nsview (Maybe.Some (ObjC.upcast (ref layer)))
+    Cocoa.NSView.set_wants_layer nsview true
+    Cocoa.NSWindow.set_content_view win (Maybe.Some nsview)
 
-private def teardown_window :: ref Cocoa.NSWindow -> ref AkariView -> ref AkariWindowDelegate -> unit =
-    \win view delegate ->
-        ObjC.set_state 0 view
-        ObjC.set_state 0 delegate
-        Cocoa.NSWindow.set_delegate win Maybe.None
-        Cocoa.NSWindow.set_content_view win Maybe.None
-        Cocoa.NSWindow.close win
+private def init_window_parts :: ref WindowOptions -> i64 -> i64 -> Maybe<(Cocoa.NSApplication * Cocoa.NSWindow * AkariView * AkariWindowDelegate * Anchor<HostState>)> = \opts policy driver_tok ->
+    match MetalRenderer.create () with
+    | Maybe.None -> Maybe.None
+    | Maybe.Some renderer ->
+        let app = Cocoa.NSApplication.sharedApplication ()
+        let _ = Cocoa.NSApplication.set_activation_policy (ref app) policy
+        let w = opts.size.width
+        let h = opts.size.height
+        let win_opt = Cocoa.NSWindow.init_with_content_rect (Cocoa.NSWindow.alloc ()) (Cocoa.rect 120.0 120.0 w h) 15ul 2ul false
+        let view_opt = AkariView.init_with_frame (AkariView.alloc ()) (Cocoa.rect 0.0 0.0 w h)
+        match (win_opt, view_opt) with
+        | (Maybe.Some win, Maybe.Some view) ->
+            Cocoa.NSWindow.set_released_when_closed (ref win) false
+            let title_ns = Cocoa.of_str (ref opts.title)
+            Cocoa.NSWindow.set_title (ref win) (ref title_ns)
+            configure_metal_view (ref win) (ref view) (ref renderer.device) opts.size
+            let host_anchor = Anchor.create (HostState {
+                driver_tok: driver_tok,
+                ime: ImeState.empty(),
+                renderer: renderer,
+                background: opts.background,
+                viewport: Geom.size w h,
+                frames_drawn: 0,
+            })
+            let tok = Anchor.token (ref host_anchor)
+            ObjC.set_state tok (ref view)
+            let delegate = AkariWindowDelegate.new_ ()
+            ObjC.set_state tok (ref delegate)
+            Cocoa.NSWindow.set_delegate (ref win) (Maybe.Some (ObjC.upcast (ref delegate)))
+            let _ = Cocoa.NSWindow.make_first_responder (ref win) (Maybe.Some (ObjC.upcast (ref view)))
+            Maybe.Some (app, win, view, delegate, host_anchor)
+        | (Maybe.Some win, Maybe.None) ->
+            Cocoa.NSWindow.close (ref win)
+            Maybe.None
+        | _ -> Maybe.None
 
-private def make_macos_driver ::
-    own Program<'state, 'msg, 'fx> ->
-    own Owned.Function<'fx, unit> ->
-    (Anchor<'state> * Owned.Function<SessionDriver.HostCommand, SessionDriver.HostResponse>) =
-    \prog effect_fn ->
-        let mfn = Owned.function (\((s: string), (sz: f64)) -> TextSystem.measure_line (ref s) sz)
-        let afn = Owned.function (\((s: string), (sz: f64), (idx: i64)) -> TextSystem.advance_to_index (ref s) sz idx)
-        let ifn = Owned.function (\((s: string), (sz: f64), (x: f64)) -> TextSystem.index_for_x (ref s) sz x)
-        SessionDriver.make_driver prog effect_fn mfn afn ifn
+private def teardown_window :: ref Cocoa.NSWindow -> ref AkariView -> ref AkariWindowDelegate -> unit = \win view delegate ->
+    ObjC.set_state 0 view
+    ObjC.set_state 0 delegate
+    Cocoa.NSWindow.set_delegate win Maybe.None
+    Cocoa.NSWindow.set_content_view win Maybe.None
+    Cocoa.NSWindow.close win
+
+private def make_macos_driver :: own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> (Anchor<'state> * Owned.Function<SessionDriver.Command, SessionDriver.Response>) = \fx_fn prog ->
+    let mfn = Owned.function (\((sz: f64), (s: string)) -> TextSystem.measure sz (ref s))
+    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> TextSystem.advance sz idx (ref s))
+    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> TextSystem.index_at sz x (ref s))
+    prog |> SessionDriver.create fx_fn mfn afn ifn
 
 /// macOS デスクトップウィンドウを開き、クローズされるまでイベントループを駆動します。
-def run_desktop ::
-    WindowOptions ->
-    own Program<'state, 'msg, 'fx> ->
-    own Owned.Function<'fx, unit> ->
-    i32 =
-    \opts prog effect_fn ->
-        let (state_anchor, driver) = make_macos_driver prog effect_fn
-        let driver_anchor = Anchor.create (DriverBox { driver: driver })
-        let driver_tok = Anchor.token (ref driver_anchor)
-        match init_window_parts (ref opts) 0 driver_tok with
-        | Maybe.None -> 1
-        | Maybe.Some (app, win, view, delegate, host_anchor) ->
-            let tok = Anchor.token (ref host_anchor)
-            Cocoa.NSWindow.make_key_and_order_front (ref win) Maybe.None
-            Cocoa.NSApplication.activate_ignoring_other_apps (ref app) true
-            let _ = redraw_view (ref view) tok
-            Cocoa.NSApplication.run (ref app)
-            teardown_window (ref win) (ref view) (ref delegate)
-            let _ = Anchor.token (ref driver_anchor)
-            let _ = Anchor.token (ref state_anchor)
-            0
+def run :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> i32 = \opts fx_fn prog ->
+    let (state_anchor, driver) = make_macos_driver fx_fn prog
+    let driver_anchor = Anchor.create (DriverBox { driver: driver })
+    let driver_tok = Anchor.token (ref driver_anchor)
+    match init_window_parts (ref opts) 0 driver_tok with
+    | Maybe.None -> 1
+    | Maybe.Some (app, win, view, delegate, host_anchor) ->
+        let tok = Anchor.token (ref host_anchor)
+        Cocoa.NSWindow.make_key_and_order_front (ref win) Maybe.None
+        Cocoa.NSApplication.activate_ignoring_other_apps (ref app) true
+        let _ = redraw (ref view) tok
+        Cocoa.NSApplication.run (ref app)
+        teardown_window (ref win) (ref view) (ref delegate)
+        let _ = Anchor.token (ref driver_anchor)
+        let _ = Anchor.token (ref state_anchor)
+        0
 
 private def locate_element :: i64 -> own string -> Maybe<Geom.Point> = \tok target_id ->
     match tok |> Anchor.read (\(h: ref HostState) ->
-        let ime_snap = SessionDriver.snapshot_ime (ref h.ime)
-        match invoke_driver h.driver_tok (SessionDriver.HostCommand.CenterOfId ($"{target_id}", h.viewport, ime_snap)) with
-        | Maybe.Some (SessionDriver.HostResponse.CenterFound p) -> p
+        let cmd = SessionDriver.Command.CenterOfId ($"{target_id}", h.viewport, ImeState.clone (ref h.ime))
+        match invoke_driver h.driver_tok cmd with
+        | Maybe.Some (SessionDriver.Response.CenterFound p) -> p
         | _ -> Maybe.None) with
     | Result.Ok p -> p
     | Result.Error _ -> Maybe.None
 
-/// 実 NSWindow + AkariView + Metal + NSTextInputClient を駆動する自動 E2E 検証を実行します。
-def run_window_ime_e2e ::
-    WindowOptions ->
-    own Program<'state, 'msg, 'fx> ->
-    own Owned.Function<'fx, unit> ->
-    own string ->
-    own string ->
-    own string ->
-    own string ->
-    own (ref 'state -> bool) ->
-    bool =
-    \opts prog effect_fn click_btn_id input_id marked_sample commit_sample verify_state ->
-        let (state_anchor, driver) = make_macos_driver prog effect_fn
-        let driver_anchor = Anchor.create (DriverBox { driver: driver })
-        let driver_tok = Anchor.token (ref driver_anchor)
-        match init_window_parts (ref opts) 2 driver_tok with
+private def run_ime_checks :: ref AkariView -> ref string -> ref string -> bool = \view marked_sample commit_sample ->
+    let client: ref NSTextInputClient = ObjC.upcast view
+    let marked_ns = Cocoa.of_str marked_sample
+    let m_sel = Cocoa.NSRange { location: marked_sample.length as i64u, length: 0 }
+    let not_found = Cocoa.NSRange { location: ImeState.NOT_FOUND, length: 0 }
+    NSTextInputClient.set_marked_text client (ObjC.upcast (ref marked_ns)) m_sel not_found
+
+    let has_marked = NSTextInputClient.has_marked_text client
+    let m_range = NSTextInputClient.marked_range client
+    let cand_rect = NSTextInputClient.first_rect client m_range 0
+    let sub_ok =
+        match NSTextInputClient.attributed_substring client m_range 0 with
+        | Maybe.Some attr ->
+            let inner = Cocoa.NSAttributedString.string (ref attr)
+            Cocoa.to_str (ref inner) == deref marked_sample
         | Maybe.None -> false
-        | Maybe.Some (_app, win, view, delegate, host_anchor) ->
-            let tok = Anchor.token (ref host_anchor)
-            let drew0 = redraw_view (ref view) tok
 
-            match locate_element tok click_btn_id with
-            | Maybe.Some pt ->
-                click_logical_point (ref view) tok pt
-                click_logical_point (ref view) tok pt
-            | Maybe.None -> ()
+    let commit_ns = Cocoa.of_str commit_sample
+    NSTextInputClient.insert_text client (ObjC.upcast (ref commit_ns)) not_found
+    let cleared = not (NSTextInputClient.has_marked_text client)
+    NSTextInputClient.do_command client (ObjC.sel "deleteBackward:")
 
-            match locate_element tok input_id with
-            | Maybe.Some pt -> click_logical_point (ref view) tok pt
-            | Maybe.None -> ()
+    has_marked
+    && m_range.length == (marked_sample.length as i64u)
+    && cand_rect.size.width > 0.0
+    && cand_rect.size.height > 0.0
+    && sub_ok
+    && cleared
 
-            let ime_client: ref NSTextInputClient = ObjC.upcast (ref view)
-            let marked_str = $"{marked_sample}"
-            let marked_ns = Cocoa.to_nsstring (ref marked_str)
-            let m_sel = Cocoa.NSRange { location: marked_sample.length as i64u, length: 0i64u }
-            let not_found_range = Cocoa.NSRange { location: ImeState.ns_not_found, length: 0i64u }
-            NSTextInputClient.set_marked_text ime_client (ObjC.upcast (ref marked_ns)) m_sel not_found_range
-
-            let has_marked = NSTextInputClient.has_marked_text ime_client
-            let m_range = NSTextInputClient.marked_range ime_client
-            let cand_screen_rect = NSTextInputClient.first_rect ime_client m_range 0
-            let sub_attr = NSTextInputClient.attributed_substring ime_client m_range 0
-            let sub_ok =
-                match sub_attr with
-                | Maybe.Some attr ->
-                    let inner = Cocoa.NSAttributedString.string (ref attr)
-                    Cocoa.from_nsstring (ref inner) == marked_sample
-                | Maybe.None -> false
-
-            let commit_str = $"{commit_sample}"
-            let commit_ns = Cocoa.to_nsstring (ref commit_str)
-            NSTextInputClient.insert_text ime_client (ObjC.upcast (ref commit_ns)) not_found_range
-            let cleared_marked = not (NSTextInputClient.has_marked_text ime_client)
-
-            NSTextInputClient.do_command ime_client (ObjC.sel "deleteBackward:")
-
-            let frames =
-                match tok |> Anchor.read (\(h: ref HostState) -> h.frames_drawn) with
-                | Result.Ok n -> n
-                | Result.Error _ -> 0
-
-            teardown_window (ref win) (ref view) (ref delegate)
-            let _ = Anchor.token (ref driver_anchor)
-            let state_tok = Anchor.token (ref state_anchor)
-            let state_ok =
-                match state_tok |> Anchor.read (\(fin_st: ref 'state) -> verify_state fin_st) with
-                | Result.Ok matched -> matched
-                | Result.Error _ -> false
-            drew0
-            && has_marked
-            && m_range.length == (marked_sample.length as i64u)
-            && cand_screen_rect.size.width > 0.0
-            && cand_screen_rect.size.height > 0.0
-            && sub_ok
-            && cleared_marked
-            && frames >= 5
-            && state_ok
+/// 実 NSWindow・Metal・NSTextInputClient を駆動する自動 E2E スモーク検証を実行します。
+def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> own string -> own string -> own string -> own string -> own (ref 'state -> bool) -> bool = \opts fx_fn prog btn_id input_id marked commit verify ->
+    let (state_anchor, driver) = make_macos_driver fx_fn prog
+    let driver_anchor = Anchor.create (DriverBox { driver: driver })
+    let driver_tok = Anchor.token (ref driver_anchor)
+    match init_window_parts (ref opts) 2 driver_tok with
+    | Maybe.None -> false
+    | Maybe.Some (_app, win, view, delegate, host_anchor) ->
+        let tok = Anchor.token (ref host_anchor)
+        let drew0 = redraw (ref view) tok
+        match locate_element tok btn_id with
+        | Maybe.Some pt ->
+            click_point (ref view) tok pt
+            click_point (ref view) tok pt
+        | Maybe.None -> ()
+        match locate_element tok input_id with
+        | Maybe.Some pt -> click_point (ref view) tok pt
+        | Maybe.None -> ()
+        let ime_ok = run_ime_checks (ref view) (ref marked) (ref commit)
+        let frames =
+            match tok |> Anchor.read (\(h: ref HostState) -> h.frames_drawn) with
+            | Result.Ok n -> n
+            | Result.Error _ -> 0
+        teardown_window (ref win) (ref view) (ref delegate)
+        let _ = Anchor.token (ref driver_anchor)
+        let state_ok =
+            match Anchor.token (ref state_anchor) |> Anchor.read (\(st: ref 'state) -> verify st) with
+            | Result.Ok ok -> ok
+            | Result.Error _ -> false
+        drew0 && ime_ok && frames >= 5 && state_ok

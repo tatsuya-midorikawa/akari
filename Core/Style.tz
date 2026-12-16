@@ -22,68 +22,82 @@ record Style {
     font_size: f64,
 } deriving (Eq, Display)
 
-pure def default_style :: unit -> Style = \() ->
+/// 既定値で初期化した Style を返します。
+pure def base :: Style =
     Style {
         direction: Direction.Column,
         width: Maybe.None,
         height: Maybe.None,
         flex_grow: 0.0,
-        padding: Geom.edges_zero (),
+        padding: Geom.edges 0.0,
         gap: 0.0,
-        background: Color.transparent (),
-        border_color: Color.transparent (),
+        background: Color.clear(),
+        border_color: Color.clear(),
         border_width: 0.0,
         corner_radius: 0.0,
         text_color: Color.hex 0xf8fafc,
         font_size: 16.0,
     }
 
+/// 主軸を横方向（Row）に設定します。
 pure def row :: Style -> Style = \s ->
     { s with direction = Direction.Row }
 
+/// 主軸を縦方向（Column）に設定します。
 pure def col :: Style -> Style = \s ->
     { s with direction = Direction.Column }
 
+/// 固定幅を設定します。
 pure def width :: f64 -> Style -> Style = \w s ->
     { s with width = Maybe.Some w }
 
+/// 固定高さを設定します。
 pure def height :: f64 -> Style -> Style = \h s ->
     { s with height = Maybe.Some h }
 
+/// 伸長係数（flex_grow）を設定します。
 pure def grow :: f64 -> Style -> Style = \g s ->
     { s with flex_grow = if g < 0.0 then 0.0 else g }
 
-pure def padding :: f64 -> Style -> Style = \p s ->
-    { s with padding = Geom.edges_all p }
+/// 全辺に均一なパディングを設定します。
+pure def pad :: f64 -> Style -> Style = \p s ->
+    { s with padding = Geom.edges p }
 
-pure def padding_xy :: f64 -> f64 -> Style -> Style = \px py s ->
+/// 水平・垂直方向のパディングを設定します。
+pure def pad_xy :: f64 -> f64 -> Style -> Style = \px py s ->
     { s with padding = Geom.edges_xy px py }
 
+/// 子要素間の間隔を設定します。
 pure def gap :: f64 -> Style -> Style = \g s ->
     { s with gap = if g < 0.0 then 0.0 else g }
 
+/// 背景色を設定します。
 pure def bg :: Color -> Style -> Style = \c s ->
     { s with background = c }
 
+/// 前景色（テキスト色）を設定します。
+pure def fg :: Color -> Style -> Style = \c s ->
+    { s with text_color = c }
+
+/// 枠線の太さと色を設定します。
 pure def border :: f64 -> Color -> Style -> Style = \w c s ->
     { s with border_width = if w < 0.0 then 0.0 else w, border_color = c }
 
-pure def rounded :: f64 -> Style -> Style = \r s ->
+/// 角丸半径を設定します。
+pure def radius :: f64 -> Style -> Style = \r s ->
     { s with corner_radius = if r < 0.0 then 0.0 else r }
 
-pure def text_color :: Color -> Style -> Style = \c s ->
-    { s with text_color = c }
-
+/// フォントサイズ（論理ピクセル）を設定します。
 pure def font_size :: f64 -> Style -> Style = \sz s ->
     { s with font_size = if sz < 1.0 then 1.0 else sz }
 
 test "style pipeline updates" =
     let st =
-        default_style ()
+        base()
         |> row
         |> gap 10.0
-        |> padding_xy 12.0 8.0
-        |> rounded 6.0
+        |> pad_xy 12.0 8.0
+        |> radius 6.0
     assert (st.direction == Direction.Row)
     assert (st.gap == 10.0)
     assert (st.padding.left == 12.0 && st.padding.top == 8.0)

@@ -13,9 +13,8 @@ else
     exit 1
 fi
 
-echo "[1/6] Formatting check (akari & counter_ime)"
-"$TSUZURI_BIN" fmt --check "$ROOT_DIR"
-"$TSUZURI_BIN" fmt --check "$ROOT_DIR/examples/counter_ime"
+echo "[1/6] Formatting & API style check (all .tz files)"
+sh "$ROOT_DIR/scripts/check-api-style.sh"
 
 echo "[2/6] Static analysis & capability check (--deny-warnings)"
 "$TSUZURI_BIN" check "$ROOT_DIR/Akari.tz" --deny-warnings

@@ -22,7 +22,7 @@
 ## 実装手順
 
 1. **世代番号付き `RuntimeSink`・`PlatformScheduler`・`Sim` 仮想クロックの実装**
-   - `Sim.advance_ms` でタイマー発火順序と世代破棄を決定論的に検証できるようにする。
+   - `Sim.advance` でタイマー発火順序と世代破棄を決定論的に検証できるようにする。
    - 確認: `tsuzuri test . --filter "Effect"` が通過する。
 2. **macOS バックエンド（`MainThread.after` / `MainThread.post`）と `tzroutine` の接続**
    - `MacOS` 側のスケジューラ実装を副作用ディスパッチャへ接続し、ウィンドウ閉鎖時の `Context` キャンセルを組み込む。

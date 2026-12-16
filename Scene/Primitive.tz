@@ -54,140 +54,118 @@ record SceneBatch {
     texts: [TextDrawCmd],
 }
 
-pure def make_quad :: Geom.Bounds -> Color -> Color -> f64 -> f64 -> QuadInstance =
-    \b bg border_col radius border_w ->
-        QuadInstance {
-            x: b.origin.x as f32,
-            y: b.origin.y as f32,
-            width: b.size.width as f32,
-            height: b.size.height as f32,
-            bg_r: bg.r,
-            bg_g: bg.g,
-            bg_b: bg.b,
-            bg_a: bg.a,
-            border_r: border_col.r,
-            border_g: border_col.g,
-            border_b: border_col.b,
-            border_a: border_col.a,
-            corner_radius: radius as f32,
-            border_width: border_w as f32,
-            pad0: 0.0f32,
-            pad1: 0.0f32,
-        }
+/// 矩形領域と装飾属性から QuadInstance を構築します。
+pure def quad :: Geom.Bounds -> Color -> Color -> f64 -> f64 -> QuadInstance = \b bg bd radius bd_w ->
+    QuadInstance {
+        x: b.origin.x as f32,
+        y: b.origin.y as f32,
+        width: b.size.width as f32,
+        height: b.size.height as f32,
+        bg_r: bg.r,
+        bg_g: bg.g,
+        bg_b: bg.b,
+        bg_a: bg.a,
+        border_r: bd.r,
+        border_g: bd.g,
+        border_b: bd.b,
+        border_a: bd.a,
+        corner_radius: radius as f32,
+        border_width: bd_w as f32,
+        pad0: 0.0,
+        pad1: 0.0,
+    }
+
+private def push_box_quad :: ref Flex.PlacedBox -> ref mut Vec<QuadInstance> -> unit = \b quads ->
+    let bd_col = if b.is_focused_input then Color.hex 0x38bdf8 else b.style.border_color
+    let bd_w =
+        if b.is_focused_input && b.style.border_width < 2.0 then
+            2.0
+        else
+            b.style.border_width
+    if Color.is_visible b.style.background || (bd_w > 0.0 && Color.is_visible bd_col) then
+        let q = quad b.bounds b.style.background bd_col b.style.corner_radius bd_w
+        Vec.push q quads
+    else
+        ()
+
+private def push_marked :: own (f64 -> i64 -> ref string -> f64) -> ref Flex.PlacedText -> ref mut Vec<QuadInstance> -> unit = \adv t quads ->
+    match t.marked with
+    | Maybe.Some (mloc, mlen) ->
+        if mlen > 0 then
+            let x0 = t.bounds.origin.x + adv t.font_size mloc (ref t.text)
+            let x1 = t.bounds.origin.x + adv t.font_size (mloc + mlen) (ref t.text)
+            let uy = t.bounds.origin.y + t.font_size * 1.2
+            let uw = if x1 - x0 < 2.0 then 2.0 else x1 - x0
+            let q = quad (Geom.bounds x0 uy uw 2.0) (Color.hex 0xfbbf24) (Color.clear()) 1.0 0.0
+            Vec.push q quads
+        else
+            ()
+    | Maybe.None -> ()
+
+private def push_caret :: own (f64 -> i64 -> ref string -> f64) -> ref Flex.PlacedText -> ref mut Vec<QuadInstance> -> unit = \adv t quads ->
+    match t.caret_index with
+    | Maybe.Some cidx ->
+        let cx =
+            if t.input_id != "" && cidx == 0 then
+                t.bounds.origin.x
+            else
+                t.bounds.origin.x + adv t.font_size cidx (ref t.text)
+        let crect = Geom.bounds cx t.bounds.origin.y 2.0 (t.font_size * 1.25)
+        let q = quad crect (Color.hex 0x38bdf8) (Color.clear()) 1.0 0.0
+        Vec.push q quads
+    | Maybe.None -> ()
 
 /// レイアウト結果と文字送り計測関数から GPU 描画用 SceneBatch を構築します。
-def compile ::
-    Color ->
-    own (ref string -> f64 -> i64 -> f64) ->
-    ref Flex.LayoutResult<'msg> ->
-    SceneBatch =
-    \clear_color advance_to layout ->
-        let mut quads: Vec<QuadInstance> = Vec.empty()
-        let mut texts: Vec<TextDrawCmd> = Vec.empty()
+def compile :: Color -> own (f64 -> i64 -> ref string -> f64) -> ref Flex.Layout<'msg> -> SceneBatch = \clear_col adv layout ->
+    let mut quads: Vec<QuadInstance> = Vec.empty()
+    let mut texts: Vec<TextDrawCmd> = Vec.empty()
+    for bi in 0 ..< layout.boxes.length do
+        push_box_quad (ref layout.boxes[bi]) (ref mut quads)
+    for ti in 0 ..< layout.texts.length do
+        let t = ref layout.texts[ti]
+        if t.text != "" then
+            let cmd = TextDrawCmd {
+                text: $"{t.text}",
+                origin: t.bounds.origin,
+                font_size: t.font_size,
+                color: t.color,
+            }
+            Vec.push cmd (ref mut texts)
+        else
+            ()
+        push_marked adv t (ref mut quads)
+        push_caret adv t (ref mut quads)
+    SceneBatch {
+        viewport: layout.viewport,
+        clear_color: clear_col,
+        quads: Vec.to_array quads,
+        texts: Vec.to_array texts,
+    }
 
-        let box_len = layout.boxes.length
-        let mut bi = 0
-        while bi < box_len do
-            let b = ref layout.boxes[bi]
-            let border_col =
-                if b.is_focused_input then
-                    Color.hex 0x38bdf8
-                else
-                    b.style.border_color
-            let border_w =
-                if b.is_focused_input && b.style.border_width < 2.0 then
-                    2.0
-                else
-                    b.style.border_width
-            if Color.is_visible b.style.background || (border_w > 0.0 && Color.is_visible border_col) then
-                let q = make_quad b.bounds b.style.background border_col b.style.corner_radius border_w
-                Vec.push q (ref mut quads)
-            else
-                ()
-            bi = bi + 1
-
-        let txt_len = layout.texts.length
-        let mut ti = 0
-        while ti < txt_len do
-            let t = ref layout.texts[ti]
-            if t.text != "" then
-                let cmd = TextDrawCmd {
-                    text: $"{t.text}",
-                    origin: t.bounds.origin,
-                    font_size: t.font_size,
-                    color: t.color,
-                }
-                Vec.push cmd (ref mut texts)
-            else
-                ()
-
-            match t.marked with
-            | Maybe.Some (mloc, mlen) ->
-                if mlen > 0 then
-                    let x0 = t.bounds.origin.x + advance_to (ref t.text) t.font_size mloc
-                    let x1 = t.bounds.origin.x + advance_to (ref t.text) t.font_size (mloc + mlen)
-                    let underline_y = t.bounds.origin.y + t.font_size * 1.2
-                    let uw = if x1 - x0 < 2.0 then 2.0 else x1 - x0
-                    let urect = Geom.bounds x0 underline_y uw 2.0
-                    let uq = make_quad urect (Color.hex 0xfbbf24) (Color.transparent ()) 1.0 0.0
-                    Vec.push uq (ref mut quads)
-                else
-                    ()
-            | Maybe.None -> ()
-
-            match t.caret_index with
-            | Maybe.Some cidx ->
-                let cx =
-                    if t.input_id != "" && cidx == 0 then
-                        t.bounds.origin.x
-                    else
-                        t.bounds.origin.x + advance_to (ref t.text) t.font_size cidx
-                let ch = t.font_size * 1.25
-                let crect = Geom.bounds cx t.bounds.origin.y 2.0 ch
-                let cq = make_quad crect (Color.hex 0x38bdf8) (Color.transparent ()) 1.0 0.0
-                Vec.push cq (ref mut quads)
-            | Maybe.None -> ()
-            ti = ti + 1
-
-        SceneBatch {
-            viewport: layout.viewport,
-            clear_color: clear_color,
-            quads: Vec.to_array quads,
-            texts: Vec.to_array texts,
-        }
+private def text_range_bounds :: own (f64 -> i64 -> ref string -> f64) -> i64 -> i64 -> ref Flex.PlacedText -> Geom.Bounds = \adv loc len t ->
+    let empty_s = ""
+    let use_empty = t.caret_index == Maybe.Some 0 && loc == 0 && len == 0
+    let x0 =
+        if use_empty then
+            t.bounds.origin.x
+        else
+            t.bounds.origin.x + adv t.font_size loc (ref t.text)
+    let x1 =
+        if len <= 0 then
+            x0
+        elif use_empty then
+            t.bounds.origin.x + adv t.font_size len (ref empty_s)
+        else
+            t.bounds.origin.x + adv t.font_size (loc + len) (ref t.text)
+    Geom.bounds x0 t.bounds.origin.y (if x1 > x0 then x1 - x0 else 0.0) (t.font_size * 1.3)
 
 /// フォーカス中の入力欄における指定 UTF-16 範囲の論理ピクセル矩形（ウィンドウ左上原点）を返します。
-def input_range_bounds ::
-    own (ref string -> f64 -> i64 -> f64) ->
-    ref string ->
-    i64 ->
-    i64 ->
-    ref Flex.LayoutResult<'msg> ->
-    Geom.Bounds =
-    \advance_to focused_id loc len layout ->
-        let mut found = Geom.bounds 0.0 0.0 0.0 16.0
-        let empty_s = ""
-        let txt_len = layout.texts.length
-        let mut ti = 0
-        while ti < txt_len do
-            let t = ref layout.texts[ti]
-            if t.input_id != "" && t.input_id == deref focused_id then
-                let use_empty = t.caret_index == Maybe.Some 0 && loc == 0 && len == 0
-                let x0 =
-                    if use_empty then
-                        t.bounds.origin.x
-                    else
-                        t.bounds.origin.x + advance_to (ref t.text) t.font_size loc
-                let x1 =
-                    if len <= 0 then
-                        x0
-                    else
-                        if use_empty then
-                            t.bounds.origin.x + advance_to (ref empty_s) t.font_size len
-                        else
-                            t.bounds.origin.x + advance_to (ref t.text) t.font_size (loc + len)
-                found = Geom.bounds x0 t.bounds.origin.y (if x1 > x0 then x1 - x0 else 0.0) (t.font_size * 1.3)
-            else
-                ()
-            ti = ti + 1
-        found
+def range_bounds :: own (f64 -> i64 -> ref string -> f64) -> ref string -> i64 -> i64 -> ref Flex.Layout<'msg> -> Geom.Bounds = \adv focused_id loc len layout ->
+    let mut found = Geom.bounds 0.0 0.0 0.0 16.0
+    for ti in 0 ..< layout.texts.length do
+        let t = ref layout.texts[ti]
+        if t.input_id != "" && t.input_id == deref focused_id then
+            found = text_range_bounds adv loc len t
+        else
+            ()
+    found

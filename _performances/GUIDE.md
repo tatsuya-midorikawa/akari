@@ -4,9 +4,10 @@
 
 ## 1. 文体と基本原則
 
-1. **記述ルール**
-   - すべてのチケット・計測記録・コメントは [natural-japanese.md](../.claude/instructions/natural-japanese.md) と [_features/GUIDE.md](../_features/GUIDE.md) §1 に従って記述します。
+1. **記述ルールとコーディングスタイル**
+   - すべてのチケット・計測記録・コメントは [.claude/instructions/natural-japanese.instructions.md](../.claude/instructions/natural-japanese.instructions.md) と [_features/GUIDE.md](../_features/GUIDE.md) §1 に従って記述します。
    - 「退行」ではなく「リグレッション」または「デグレ」を使い、抽象語（「高速に」「軽量に」「適切に」など）ではなく実測値（ミリ秒、バイト数、アロケーション回数）で記述します。
+   - コード変更は [AGENTS.md](../AGENTS.md) の API 命名・引数順序・コーディングスタイル規約に従い、`sh scripts/check-api-style.sh` を通過させます。
 2. **意味論と安全性の保持**
    - 性能改善によって既存の公開 API の意味論、座標丸め規則、イベント順序、所有権・借用の安全性、および `pure def` の純粋性を変えてはなりません。
    - 実測でボトルネックが確認されていない箇所への投機的なキャッシュや複雑なデータ構造の導入は行いません。
@@ -69,7 +70,7 @@
 
 ## 完了条件
 
-- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check examples/counter_ime` が終了コード `0` を返す。
+- [ ] `sh scripts/check-api-style.sh`（全 `.tz` ファイルのフォーマット検査および API・スタイル規約検査）が終了コード `0` を返す。
 - [ ] `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check examples/counter_ime --deny-warnings` が終了コード `0` を返す。
 - [ ] 変更前後の同一条件ベンチマーク結果（時間・`alloc_calls`・`alloc_bytes`）がチケット内に記録され、改善が確認されている。
 - [ ] 単体テスト（`-O0` および `-O3`）がすべて通過する。

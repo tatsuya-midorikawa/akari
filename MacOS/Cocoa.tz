@@ -26,17 +26,20 @@ record NSRange {
     length: i64u,
 } deriving (Eq, Display)
 
-pure def ns_point :: f64 -> f64 -> NSPoint = \x y ->
+/// 座標値から NSPoint を構築します。
+pure def point :: f64 -> f64 -> NSPoint = \x y ->
     NSPoint { x: x, y: y }
 
-pure def ns_size :: f64 -> f64 -> NSSize = \w h ->
+/// 幅と高さから NSSize を構築します。
+pure def size :: f64 -> f64 -> NSSize = \w h ->
     NSSize { width: w, height: h }
 
-pure def ns_rect :: f64 -> f64 -> f64 -> f64 -> NSRect = \x y w h ->
-    NSRect { origin: ns_point x y, size: ns_size w h }
+/// 原点座標と寸法から NSRect を構築します。
+pure def rect :: f64 -> f64 -> f64 -> f64 -> NSRect = \x y w h ->
+    NSRect { origin: point x y, size: size w h }
 
 @trusted
-extern view def write_nsrange :: ExternAddr -> ref NSRange -> unit
+extern view def write_range :: ExternAddr -> ref NSRange -> unit
 
 @trusted
 @link(framework = "Foundation")
@@ -56,23 +59,25 @@ extern class sync NSString : NSObject {
 @trusted
 @link(framework = "CoreFoundation")
 @count(3, none)
-extern "CFStringGetCharacters" def cf_string_get_characters :: ref NSString -> NSRange -> ref mut [i16u] -> unit
+private extern "CFStringGetCharacters" def cf_string_get_characters :: ref NSString -> NSRange -> ref mut [i16u] -> unit
 
-def to_nsstring :: ref string -> NSString = \s ->
+/// Tsuzuri の UTF-16 string から NSString を構築します。
+def of_str :: ref string -> NSString = \s ->
     if s.length == 0 then
         ObjC.literal ""
     else
         let units = String.to_u16 $"{s}"
         NSString.with_utf16 (ref units)
 
-def from_nsstring :: ref NSString -> string = \ns ->
+/// NSString から Tsuzuri の UTF-16 string を構築します。
+def to_str :: ref NSString -> string = \ns ->
     let len_u = NSString.length ns
-    if len_u == 0i64u then
+    if len_u == 0ul then
         ""
     else
         let n = len_u as i64
-        let mut buf = Array.init n (\_ -> 0i16u)
-        cf_string_get_characters ns (NSRange { location: 0i64u, length: len_u }) (ref mut buf)
+        let mut buf = Array.init n (\_ -> 0us)
+        cf_string_get_characters ns (NSRange { location: 0, length: len_u }) (ref mut buf)
         String.of_u16 buf
 
 @trusted
@@ -103,20 +108,21 @@ extern class NSAttributedString : NSObject {
     string :: unit -> NSString
 }
 
-def extract_input_string :: ref ObjC.Object -> string = \obj ->
+/// NSString または NSAttributedString の ObjC.Object から string を取り出します。
+def obj_str :: ref ObjC.Object -> string = \obj ->
     let as_str: Maybe<NSString> = ObjC.downcast obj
     match as_str with
-    | Maybe.Some plain -> from_nsstring (ref plain)
+    | Maybe.Some plain -> to_str (ref plain)
     | Maybe.None ->
         let as_attr: Maybe<NSAttributedString> = ObjC.downcast obj
         match as_attr with
         | Maybe.Some attr ->
             let inner = NSAttributedString.string (ref attr)
-            from_nsstring (ref inner)
+            to_str (ref inner)
         | Maybe.None -> ""
 
 @trusted
-extern "sel_isEqual" def sel_is_equal :: ObjC.Sel -> ObjC.Sel -> bool
+extern "sel_isEqual" def sel_eq :: ObjC.Sel -> ObjC.Sel -> bool
 
 @trusted
 @link(framework = "QuartzCore")
@@ -204,6 +210,6 @@ extern class main NSApplication : NSResponder {
 
 test "nsstring utf16 roundtrip with kanji and emoji" =
     let src = "灯り akari 😀"
-    let ns = to_nsstring (ref src)
-    let round = from_nsstring (ref ns)
+    let ns = of_str (ref src)
+    let round = to_str (ref ns)
     assert (round == src)
