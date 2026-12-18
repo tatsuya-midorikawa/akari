@@ -9,6 +9,7 @@ private record DriverBox {
 private record HostState {
     driver_tok: i64,
     ime: ImeState,
+    focus: Focus.Id,
     renderer: MetalRenderer.Renderer,
     background: Color,
     viewport: Geom.Size,
@@ -16,6 +17,10 @@ private record HostState {
 }
 
 private const KEY_BACKSPACE: i16u = 51
+private const MOD_SHIFT: i64u = 131072
+private const MOD_CTRL: i64u = 262144
+private const MOD_ALT: i64u = 524288
+private const MOD_CMD: i64u = 1048576
 
 private def invoke_driver :: i64 -> own SessionDriver.Command -> Maybe<SessionDriver.Response> = \driver_tok cmd ->
     let mut cmd_vec: Vec<SessionDriver.Command> = Vec.with_cap 1
@@ -100,16 +105,23 @@ private def next_cmd_buffer :: i64 -> Maybe<MetalRenderer.MTLCommandBuffer> = \t
     | Result.Ok cb -> cb
     | Result.Error _ -> Maybe.None
 
+private def sync_host :: Geom.Size -> own HostState -> HostState = \vp host ->
+    let cmd = SessionDriver.Command.SyncFocus (vp, $"{host.focus}", ImeState.clone (ref host.ime))
+    match invoke_driver host.driver_tok cmd with
+    | Maybe.Some (SessionDriver.Response.FocusState (fid, ime)) -> { host with focus = fid, ime = ime, viewport = vp }
+    | _ -> { host with viewport = vp }
+
 private def encode_frame :: i64 -> Geom.Size -> f64 -> ref MetalRenderer.MTLCommandBuffer -> ref MetalRenderer.MTLTexture -> bool = \token vp scale cmd_ref tex_ref ->
     let upd =
         token |> Anchor.update (\(host: HostState) ->
-            let cmd = SessionDriver.Command.BuildScene (host.background, vp, ImeState.clone (ref host.ime))
-            match invoke_driver host.driver_tok cmd with
+            let current = sync_host vp host
+            let cmd = SessionDriver.Command.FocusScene (current.background, vp, $"{current.focus}", ImeState.clone (ref current.ime))
+            match invoke_driver current.driver_tok cmd with
             | Maybe.Some (SessionDriver.Response.SceneBuilt scene) ->
-                let (next_r, ok) = host.renderer |> MetalRenderer.encode scale cmd_ref tex_ref (ref scene)
-                let frames = if ok then host.frames_drawn + 1 else host.frames_drawn
-                { host with renderer = next_r, viewport = vp, frames_drawn = frames }
-            | _ -> { host with viewport = vp })
+                let (next_r, ok) = current.renderer |> MetalRenderer.encode scale cmd_ref tex_ref (ref scene)
+                let frames = if ok then current.frames_drawn + 1 else current.frames_drawn
+                { current with renderer = next_r, frames_drawn = frames }
+            | _ -> current)
     match upd with
     | Result.Ok () -> true
     | Result.Error _ -> false
@@ -150,10 +162,10 @@ private def click_point :: ref AkariView -> i64 -> Geom.Point -> unit = \self to
     let prev = read_focused_id token
     let _ =
         token |> Anchor.update (\(host: HostState) ->
-            let cmd = SessionDriver.Command.PointerDown (pt, vp, ImeState.clone (ref host.ime))
+            let cmd = SessionDriver.Command.FocusDown (pt, vp, $"{host.focus}", ImeState.clone (ref host.ime))
             match invoke_driver host.driver_tok cmd with
-            | Maybe.Some (SessionDriver.Response.PointerResult (next_ime, _)) ->
-                { host with ime = next_ime, viewport = vp }
+            | Maybe.Some (SessionDriver.Response.FocusPointer (fid, next_ime, _)) ->
+                { host with focus = fid, ime = next_ime, viewport = vp }
             | _ -> { host with viewport = vp })
 
     if prev != read_focused_id token then
@@ -178,12 +190,32 @@ def on_mouse_down :: ref AkariView -> i64 -> ref Cocoa.NSEvent -> unit = \self t
     let pt = Cocoa.NSEvent.locationInWindow event
     click_point self token (Geom.point pt.x (vp.height - pt.y))
 
+private pure def flag :: i64u -> i64u -> bool = \mask flags ->
+    flags / mask % 2ul == 1ul
+
+private def key_event :: ref Cocoa.NSEvent -> Focus.Key = \event ->
+    let flags = Cocoa.NSEvent.modifierFlags event
+    Focus.key (Cocoa.NSEvent.keyCode event as i64)
+    |> Focus.mods (flag MOD_CMD flags) (flag MOD_CTRL flags) (flag MOD_ALT flags) (flag MOD_SHIFT flags)
+
+private def key_point :: i64 -> Geom.Size -> Focus.Key -> bool = \token vp k ->
+    let result =
+        token |> Anchor.read (\(host: ref HostState) ->
+            let cmd = SessionDriver.Command.KeyDown (k, vp, $"{host.focus}", ImeState.clone (ref host.ime))
+            invoke_driver host.driver_tok cmd)
+    match result with
+    | Result.Ok (Maybe.Some (SessionDriver.Response.KeyResult (fid, ime, handled))) ->
+        let _ = token |> Anchor.update (\(host: HostState) -> { host with focus = fid, ime = ime, viewport = vp })
+        handled
+    | _ -> false
+
 def on_key_down :: ref AkariView -> i64 -> ref Cocoa.NSEvent -> unit = \self token event ->
     let nsview: ref Cocoa.NSView = ObjC.upcast self
-    let handled =
-        match Cocoa.NSView.inputContext nsview with
-        | Maybe.Some ic -> Cocoa.NSTextInputContext.handle_event (ref ic) event
-        | Maybe.None -> false
+    let routed = key_point token (view_logical_size self) (key_event event)
+    let handled = if routed then true else
+                      match Cocoa.NSView.inputContext nsview with
+                      | Maybe.Some ic -> Cocoa.NSTextInputContext.handle_event (ref ic) event
+                      | Maybe.None -> false
     if not handled && Cocoa.NSEvent.keyCode event == KEY_BACKSPACE then
         on_command self token (ObjC.sel "deleteBackward:")
     else
@@ -406,6 +438,7 @@ private def init_window_parts :: ref WindowOptions -> i64 -> i64 -> Maybe<(Cocoa
             let host_anchor = Anchor.create (HostState {
                 driver_tok: driver_tok,
                 ime: ImeState.empty(),
+                focus: "",
                 renderer: renderer,
                 background: opts.background,
                 viewport: Geom.size w h,
@@ -492,6 +525,18 @@ private def run_ime_checks :: ref AkariView -> ref string -> ref string -> bool 
     && sub_ok
     && cleared
 
+private def send_key :: i64 -> ref AkariView -> i16u -> i64u -> unit = \token view code flags ->
+    let empty_s = ""
+    let empty = Cocoa.of_str (ref empty_s)
+    match Cocoa.NSEvent.key_event 10ul (Cocoa.point 0.0 0.0) flags 0.0 0 Maybe.None (ref empty) (ref empty) false code with
+    | Maybe.Some event -> on_key_down view token (ref event)
+    | Maybe.None -> ()
+
+private def read_focus :: i64 -> Focus.Id = \token ->
+    match token |> Anchor.read (\(host: ref HostState) -> $"{host.focus}") with
+    | Result.Ok fid -> fid
+    | Result.Error _ -> ""
+
 /// 実 NSWindow・Metal・NSTextInputClient を駆動する自動 E2E スモーク検証を実行します。
 def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> own string -> own string -> own string -> own string -> own (ref 'state -> bool) -> bool = \opts fx_fn prog btn_id input_id marked commit verify ->
     let (state_anchor, driver) = make_macos_driver fx_fn prog
@@ -510,6 +555,12 @@ def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'stat
         match locate_element tok input_id with
         | Maybe.Some pt -> click_point (ref view) tok pt
         | Maybe.None -> ()
+        let before = read_focus tok
+        send_key tok (ref view) 48 0ul
+        let tabbed = read_focus tok != before
+        send_key tok (ref view) 48 MOD_SHIFT
+        let back = read_focus tok == before
+        send_key tok (ref view) 40 MOD_CMD
         let ime_ok = run_ime_checks (ref view) (ref marked) (ref commit)
         let frames =
             match tok |> Anchor.read (\(h: ref HostState) -> h.frames_drawn) with
@@ -521,4 +572,4 @@ def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'stat
             match Anchor.token (ref state_anchor) |> Anchor.read (\(st: ref 'state) -> verify st) with
             | Result.Ok ok -> ok
             | Result.Error _ -> false
-        drew0 && ime_ok && frames >= 5 && state_ok
+        drew0 && tabbed && back && ime_ok && frames >= 5 && state_ok

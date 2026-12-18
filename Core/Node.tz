@@ -4,10 +4,14 @@ namespace Akari
 union Event<'msg> =
     | Click of 'msg
     | Input of pure (string -> 'msg)
+    | Key of (Focus.Phase * pure (ref Focus.Event -> (Focus.Action * Maybe<'msg>)))
+    | Bind of (Focus.Phase * Focus.Binding * 'msg)
 
 /// コンテナ要素のデータを保持します。
 record BoxData<'msg> {
     id: string,
+    focus: Focus.Id,
+    context: Focus.KeyContext,
     style: Style,
     events: Vec<Event<'msg>>,
     children: Vec<Node<'msg>>,
@@ -16,6 +20,8 @@ record BoxData<'msg> {
 /// 単行テキスト入力要素のデータを保持します。
 record InputData<'msg> {
     id: string,
+    focus: Focus.Id,
+    context: Focus.KeyContext,
     placeholder: string,
     value: string,
     style: Style,
@@ -47,6 +53,8 @@ private def make_box :: Style.Direction -> own [Node<'msg>] -> Node<'msg> = \dir
     let base = Style.base()
     Box (BoxData {
         id: "",
+        focus: "",
+        context: "",
         style: { base with direction = dir },
         events: Vec.empty(),
         children: Vec.of_array kids,
@@ -75,6 +83,26 @@ def id :: own string -> own Node<'msg> -> Node<'msg> = \new_id node ->
     | Text d -> Text d
     | Box d -> Box ({ d with id = new_id })
     | TextInput d -> TextInput ({ d with id = new_id })
+
+/// コンテナまたは入力ノードへ、再構築後も維持するフォーカス ID を設定します。
+def focus :: own Focus.Id -> own Node<'msg> -> Node<'msg> = \fid node ->
+    match node with
+    | Empty -> Empty
+    | Text d -> Text d
+    | Box d ->
+        let layout_id = if d.id == "" then $"{fid}" else d.id
+        Box ({ d with id = layout_id, focus = fid })
+    | TextInput d ->
+        let layout_id = if d.id == "" then $"{fid}" else d.id
+        TextInput ({ d with id = layout_id, focus = fid })
+
+/// コンテナまたは入力ノードへ、子孫に継承するキーコンテキストを設定します。
+def context :: own Focus.KeyContext -> own Node<'msg> -> Node<'msg> = \ctx node ->
+    match node with
+    | Empty -> Empty
+    | Text d -> Text d
+    | Box d -> Box ({ d with context = ctx })
+    | TextInput d -> TextInput ({ d with context = ctx })
 
 /// 固定幅を設定します。
 def width :: f64 -> own Node<'msg> -> Node<'msg> = \w node ->
@@ -120,7 +148,7 @@ def radius :: f64 -> own Node<'msg> -> Node<'msg> = \r node ->
 def font_size :: f64 -> own Node<'msg> -> Node<'msg> = \sz node ->
     style (Style.font_size sz) node
 
-/// クリックイベントハンドラを追加します。
+/// クリックイベントハンドラを追加します。フォーカス可能なコンテナでは Space または Return でも発火します。
 def on_click :: own 'msg -> own Node<'msg> -> Node<'msg> = \msg node ->
     match node with
     | Empty -> Empty
@@ -136,14 +164,32 @@ def on_input :: own (pure (string -> 'msg)) -> own Node<'msg> -> Node<'msg> = \c
     | Box d -> Box ({ d with events = d.events |> Vec.add (Input cb) })
     | TextInput d -> TextInput ({ d with events = d.events |> Vec.add (Input cb) })
 
-/// 既定スタイルのボタンノードを構築します。
+/// 指定フェーズでキーイベントを観測し、必要なら伝播を停止します。
+def on_key :: Focus.Phase -> own (pure (ref Focus.Event -> (Focus.Action * Maybe<'msg>))) -> own Node<'msg> -> Node<'msg> = \phase cb node ->
+    match node with
+    | Empty -> Empty
+    | Text d -> Text d
+    | Box d -> Box ({ d with events = d.events |> Vec.add (Key (phase, cb)) })
+    | TextInput d -> TextInput ({ d with events = d.events |> Vec.add (Key (phase, cb)) })
+
+/// 指定コンテキストと修飾キーに一致するショートカットを登録します。
+def bind :: Focus.Phase -> own Focus.KeyContext -> Focus.Key -> own 'msg -> own Node<'msg> -> Node<'msg> = \phase ctx key msg node ->
+    let binding = Focus.binding ctx key
+    match node with
+    | Empty -> Empty
+    | Text d -> Text d
+    | Box d -> Box ({ d with events = d.events |> Vec.add (Bind (phase, binding, msg)) })
+    | TextInput d -> TextInput ({ d with events = d.events |> Vec.add (Bind (phase, binding, msg)) })
+
+/// 既定スタイルとフォーカス ID を持つ、クリック・Space・Return 対応のボタンを構築します。
 def button :: own string -> own string -> own 'msg -> Node<'msg> = \btn_id label msg ->
     let lbl =
         text label
         |> font_size 15.0
         |> fg (Color.hex 0xf8fafc)
     row [lbl]
-    |> id btn_id
+    |> id $"{btn_id}"
+    |> focus btn_id
     |> pad_xy 14.0 8.0
     |> bg (Color.hex 0x3b82f6)
     |> border 1.0 (Color.hex 0x60a5fa)
@@ -162,19 +208,37 @@ def input :: own string -> own string -> own string -> Node<'msg> = \in_id ph va
         |> Style.font_size 16.0
     TextInput (InputData {
         id: in_id,
+        focus: "",
+        context: "",
         placeholder: ph,
         value: val,
         style: st,
         events: Vec.empty(),
     })
 
+private def reverse :: own Vec<'a> -> Vec<'a> = \src ->
+    let mut input = src
+    let mut out: Vec<'a> = Vec.empty()
+    while not (Vec.is_empty (ref input)) do
+        match Vec.pop_mut (ref mut input) with
+        | Maybe.Some v -> Vec.push v (ref mut out)
+        | Maybe.None -> ()
+    out
+
 private def map_events :: own (pure ('a -> 'b)) -> own Vec<Event<'a>> -> Vec<Event<'b>> = \f evs ->
-    let mut src = evs
-    let mut dst: Vec<Event<'b>> = Vec.with_cap (Vec.len (ref src))
+    let mut dst: Vec<Event<'b>> = Vec.with_cap (Vec.len (ref evs))
+    let mut src = reverse evs
     while not (Vec.is_empty (ref src)) do
         match Vec.pop_mut (ref mut src) with
         | Maybe.Some (Click m) -> Vec.push (Click (f m)) (ref mut dst)
         | Maybe.Some (Input g) -> Vec.push (Input (\s -> f (g s))) (ref mut dst)
+        | Maybe.Some (Key (phase, g)) ->
+            Vec.push (Key (phase, (\e ->
+                let (action, msg) = g e
+                match msg with
+                | Maybe.Some m -> (action, Maybe.Some (f m))
+                | Maybe.None -> (action, Maybe.None)))) (ref mut dst)
+        | Maybe.Some (Bind (phase, binding, m)) -> Vec.push (Bind (phase, binding, f m)) (ref mut dst)
         | Maybe.None -> ()
     dst
 
@@ -185,17 +249,19 @@ def rec map :: own (pure ('a -> 'b)) -> own Node<'a> -> Node<'b> = \f node ->
     | Text d -> Text d
     | Box d ->
         let dst_evs = map_events f d.events
-        let mut src_kids = d.children
-        let mut dst_kids: Vec<Node<'b>> = Vec.with_cap (Vec.len (ref src_kids))
-        while not (Vec.is_empty (ref src_kids)) do
-            match Vec.pop_mut (ref mut src_kids) with
+        let mut dst_kids: Vec<Node<'b>> = Vec.with_cap (Vec.len (ref d.children))
+        let mut src = reverse d.children
+        while not (Vec.is_empty (ref src)) do
+            match Vec.pop_mut (ref mut src) with
             | Maybe.Some c -> Vec.push (map f c) (ref mut dst_kids)
             | Maybe.None -> ()
-        Box (BoxData { id: d.id, style: d.style, events: dst_evs, children: dst_kids })
+        Box (BoxData { id: d.id, focus: d.focus, context: d.context, style: d.style, events: dst_evs, children: dst_kids })
     | TextInput d ->
         let dst_evs = map_events f d.events
         TextInput (InputData {
             id: d.id,
+            focus: d.focus,
+            context: d.context,
             placeholder: d.placeholder,
             value: d.value,
             style: d.style,

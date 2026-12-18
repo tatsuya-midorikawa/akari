@@ -6,6 +6,8 @@ using Akari::MacOS
 record State {
     count: i64,
     note: string,
+    second: string,
+    shortcuts: i64,
 } deriving (Eq, Display)
 
 union Msg =
@@ -13,20 +15,25 @@ union Msg =
     | Decrement
     | Reset
     | NoteChanged of string
+    | SecondChanged of string
+    | Shortcut
 
 pure def init :: (State * [unit]) =
-    (State { count: 0, note: "灯り" }, [])
+    (State { count: 0, note: "灯り", second: "", shortcuts: 0 }, [])
 
 pure def update :: Msg -> State -> (State * [unit]) = \msg st ->
     match msg with
-    | Increment -> (State { count: st.count + 1, note: $"{st.note}" }, [])
-    | Decrement -> (State { count: st.count - 1, note: $"{st.note}" }, [])
-    | Reset -> (State { count: 0, note: $"{st.note}" }, [])
-    | NoteChanged next_note -> (State { count: st.count, note: $"{next_note}" }, [])
+    | Increment -> (State { count: st.count + 1, note: $"{st.note}", second: $"{st.second}", shortcuts: st.shortcuts }, [])
+    | Decrement -> (State { count: st.count - 1, note: $"{st.note}", second: $"{st.second}", shortcuts: st.shortcuts }, [])
+    | Reset -> (State { count: 0, note: $"{st.note}", second: $"{st.second}", shortcuts: st.shortcuts }, [])
+    | NoteChanged next_note -> (State { count: st.count, note: $"{next_note}", second: $"{st.second}", shortcuts: st.shortcuts }, [])
+    | SecondChanged next_second -> (State { count: st.count, note: $"{st.note}", second: $"{next_second}", shortcuts: st.shortcuts }, [])
+    | Shortcut -> (State { count: st.count, note: $"{st.note}", second: $"{st.second}", shortcuts: st.shortcuts + 1 }, [])
 
 private pure def view_owned :: own State -> Node<Msg> = \st ->
     let count = st.count
     let note = st.note
+    let second = st.second
     Node.col [
         Node.text "akari Counter & Japanese IME"
             |> Node.font_size 22.0
@@ -43,22 +50,27 @@ private pure def view_owned :: own State -> Node<Msg> = \st ->
         ] |> Node.gap 12.0,
         Node.input "note-input" "日本語を入力..." $"{note}"
             |> Node.on_input (\text -> NoteChanged $"{text}"),
+        Node.input "second-input" "別の入力..." $"{second}"
+            |> Node.focus "second"
+            |> Node.on_input (\text -> SecondChanged $"{text}"),
         Node.text $"入力値: {note}"
             |> Node.font_size 16.0
             |> Node.fg (Color.hex 0xcbd5e1),
     ]
     |> Node.pad 24.0
     |> Node.gap 16.0
+    |> Node.context "app"
+    |> Node.bind Focus.Phase.Bubble "app" (Focus.key Focus.K |> Focus.cmd) Shortcut
 
 pure def view :: ref State -> Node<Msg> = \st ->
-    view_owned (State { count: st.count, note: $"{st.note}" })
+    view_owned (State { count: st.count, note: $"{st.note}", second: $"{st.second}", shortcuts: st.shortcuts })
 
 private def program :: unit -> Akari.Program<State, Msg, unit> = \() ->
     Akari.Program {
         initial: init(),
         update: Owned.function (\(msg, st) -> update msg st),
         view: Owned.function (\st ->
-            let copy = State { count: st.count, note: $"{st.note}" }
+            let copy = State { count: st.count, note: $"{st.note}", second: $"{st.second}", shortcuts: st.shortcuts }
             (st, view_owned copy)),
     }
 
@@ -71,6 +83,13 @@ private def smoke :: unit -> bool = \() ->
     let cand_rect = Sim.range_bounds view 2 4 (ref sim)
     let ime_scene = Sim.scene view (ref sim)
     sim = sim |> Sim.commit view update "日本語😀" |> Sim.backspace view update
+    sim = sim |> Sim.key view update (Focus.key Focus.K |> Focus.cmd)
+    sim = sim |> Sim.tab view update false
+    let tabbed = sim.focus == "second"
+    sim = sim |> Sim.commit view update "別"
+    let second_ok = sim.state.second == "別" && sim.ime.buffer == "別"
+    sim = sim |> Sim.tab view update true
+    let back = sim.focus == "note-input"
     let gpu_ok =
         match MetalRenderer.create () with
         | Maybe.None -> false
@@ -83,9 +102,11 @@ private def smoke :: unit -> bool = \() ->
     let noop_fx = Owned.function (\(_: unit) -> ())
     let win_ok =
         WindowApp.smoke opts noop_fx (program ()) "btn-inc" "note-input" "あかり" "日本語😀" (\fin ->
-            fin.count == 2 && fin.note == "灯り日本語")
+            fin.count == 2 && fin.note == "灯り日本語" && fin.shortcuts == 1)
     sim.state.count == 2
     && sim.state.note == "灯り日本語"
+    && sim.state.shortcuts == 1
+    && tabbed && second_ok && back
     && cand_rect.size.width > 0.0
     && ime_scene.quads.length >= 6
     && gpu_ok
