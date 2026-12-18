@@ -5,6 +5,7 @@ record Session<'state, 'fx> {
     state: 'state,
     ime: ImeState,
     focus: Focus.Id,
+    scroll: Scroll.State,
     viewport: Geom.Size,
     pending_effects: Vec<'fx>,
 }
@@ -16,13 +17,14 @@ def boot :: Geom.Size -> own ('state * ['fx]) -> Session<'state, 'fx> = \vp init
         state: st,
         ime: ImeState.empty(),
         focus: "",
+        scroll: Scroll.empty(),
         viewport: vp,
         pending_effects: Vec.of_array fxs,
     }
 
 private def frame :: own (ref 'state -> Node<'msg>) -> ref Session<'state, 'fx> -> (Flex.Layout<'msg> * Focus.Registry) = \view_fn sim ->
     let (node, registry) = Focus.scan (view_fn (ref sim.state))
-    let layout = node |> Flex.compute Flex.measure (ref sim.ime) sim.viewport |> Flex.focus $"{sim.focus}"
+    let layout = node |> Flex.compute_scroll Flex.measure (ref sim.ime) (ref sim.scroll) sim.viewport |> Flex.focus $"{sim.focus}"
     (layout, registry)
 
 /// 現在の状態から GPU 描画用 SceneBatch を構築します。
@@ -33,8 +35,7 @@ def scene :: own (ref 'state -> Node<'msg>) -> ref Session<'state, 'fx> -> Primi
 
 /// 指定 ID の要素の中心座標を返します。
 def center :: own (ref 'state -> Node<'msg>) -> own string -> ref Session<'state, 'fx> -> Maybe<Geom.Point> = \view_fn target_id sim ->
-    let tree = view_fn (ref sim.state)
-    let layout = tree |> Flex.compute Flex.measure (ref sim.ime) sim.viewport
+    let (layout, _) = frame view_fn sim
     let mut found: Maybe<Geom.Point> = Maybe.None
     for i in 0 ..< layout.boxes.length do
         let b = ref layout.boxes[i]
@@ -61,30 +62,6 @@ private def dispatch_input :: ref string -> own string -> own Vec<Flex.Slot<'msg
                 ()
         | Maybe.None -> ()
     found
-
-private def hit_slots :: Geom.Point -> own Vec<Flex.Slot<'msg>> -> (Maybe<'msg> * Maybe<(string * string)>) = \pt slots_in ->
-    let mut slots = slots_in
-    let mut click_msg: Maybe<'msg> = Maybe.None
-    let mut focus_tgt: Maybe<(string * string)> = Maybe.None
-    let mut handled = false
-    while not (Vec.is_empty (ref slots)) do
-        match Vec.pop_mut (ref mut slots) with
-        | Maybe.Some slot ->
-            if not handled && (slot.bounds |> Geom.contains pt) then
-                if slot.is_text_input && focus_tgt == Maybe.None then
-                    focus_tgt = Maybe.Some ($"{slot.id}", $"{slot.current_value}")
-                else
-                    ()
-                match slot.event with
-                | Maybe.Some (Node.Event.Click msg) ->
-                    click_msg = Maybe.Some msg
-                    handled = true
-                | _ ->
-                    if slot.is_text_input then handled = true else ()
-            else
-                ()
-        | Maybe.None -> ()
-    (click_msg, focus_tgt)
 
 private def step_msg :: own ('msg -> 'state -> ('state * ['fx])) -> own 'msg -> own Session<'state, 'fx> -> Session<'state, 'fx> = \update_fn msg sim ->
     let (next_state, fxs) = update_fn msg sim.state
@@ -125,18 +102,30 @@ private def sync_focus :: own Node<'msg> -> ref Session<'state, 'fx> -> (Focus.I
 def click :: own (ref 'state -> Node<'msg>) -> own ('msg -> 'state -> ('state * ['fx])) -> Geom.Point -> own Session<'state, 'fx> -> Session<'state, 'fx> = \view_fn update_fn pt sim ->
     let (layout, registry) = frame view_fn (ref sim)
     let boxes = layout.boxes
-    let (click_msg, _) = hit_slots pt layout.slots
+    let (click_msg, _, hit_input, handled) = Flex.hit pt layout.slots
     let target = Focus.hit pt (\i ->
-        if i < boxes.length then Maybe.Some boxes[i].bounds else Maybe.None) (ref registry)
+        if i < boxes.length then
+            let b = ref boxes[i]
+            if Scroll.hit pt b.clip b.bounds then Maybe.Some b.bounds else Maybe.None
+        else
+            Maybe.None) (ref registry)
     let sim1 =
         match target with
         | Maybe.Some t ->
             let (fid, ime) = Focus.select (ref t) sim.ime
             { sim with focus = fid, ime = ime }
-        | Maybe.None -> sim
+        | Maybe.None ->
+            if not hit_input && not handled then { sim with focus = "", ime = ImeState.empty() } else sim
     match click_msg with
     | Maybe.Some msg -> step_msg update_fn msg sim1
     | Maybe.None -> sim1
+
+/// 指定座標の前面スクロール領域へホイール差分を適用します。
+def scroll :: own (ref 'state -> Node<'msg>) -> Geom.Point -> Geom.Point -> own Session<'state, 'fx> -> Session<'state, 'fx> = \view_fn pt delta sim ->
+    let (layout, _) = frame view_fn (ref sim)
+    let copy = Scroll.clone (ref sim.scroll)
+    let (next, _) = Flex.wheel pt delta (ref layout) copy
+    { sim with scroll = next }
 
 /// キーを送信し、Tab・Shift+Tab とコンテキスト付きショートカットを処理します。
 def key :: own (ref 'state -> Node<'msg>) -> own ('msg -> 'state -> ('state * ['fx])) -> Focus.Key -> own Session<'state, 'fx> -> Session<'state, 'fx> = \view_fn update_fn k sim ->
@@ -178,8 +167,7 @@ def backspace :: own (ref 'state -> Node<'msg>) -> own ('msg -> 'state -> ('stat
 
 /// フォーカス中の入力欄における指定 UTF-16 範囲の候補ウィンドウ基準矩形を返します。
 def range_bounds :: own (ref 'state -> Node<'msg>) -> i64 -> i64 -> ref Session<'state, 'fx> -> Geom.Bounds = \view_fn loc len sim ->
-    let tree = view_fn (ref sim.state)
-    let layout = tree |> Flex.compute Flex.measure (ref sim.ime) sim.viewport
+    let (layout, _) = frame view_fn sim
     Primitive.range_bounds Flex.advance (ref sim.ime.focused_id) loc len (ref layout)
 
 private pure def button_view :: ref i64 -> Node<i64> = \_ ->
@@ -229,3 +217,60 @@ test "focus Sim synchronizes IME after key handlers update the model" =
     assert (sim1.ime.buffer == "old")
     let sim2 = sim1 |> key key_view key_update (Focus.key Focus.K |> Focus.cmd)
     assert (sim2.state == "" && sim2.ime.buffer == "")
+
+private pure def scroll_view :: ref i64 -> Node<i64> = \_ ->
+    Node.col [
+        Node.col [
+            Node.col [] |> Node.height 80.0,
+            Node.button "target" "Target" 1,
+        ] |> Node.id "scroll" |> Node.width 120.0 |> Node.height 40.0 |> Node.mask,
+    ]
+
+private pure def scroll_update :: i64 -> i64 -> (i64 * [unit]) = \msg state ->
+    (state + msg, [])
+
+test "Scroll Clip focus stops at blockers and skips clipped targets" =
+    let rect = Geom.bounds 0.0 0.0 100.0 100.0
+    let node: Node<i64> = Node.col [
+        Node.input "in" "" "",
+        Node.col [] |> Node.hitbox Scroll.HitboxBehavior.BlockMouse,
+    ]
+    let (_, tree) = Focus.scan node
+    let blocked = Focus.hit (Geom.point 10.0 10.0) (\_ -> Maybe.Some rect) (ref tree)
+    assert (blocked == Maybe.None)
+    let clipped = Focus.hit (Geom.point 10.0 10.0) (\i ->
+        if i == 2 then Maybe.None else Maybe.Some rect) (ref tree)
+    match clipped with
+    | Maybe.Some t -> assert (t.id == "in")
+    | Maybe.None -> assert false
+    let parent: Node<i64> = Node.col [Node.input "in" "" ""] |> Node.hitbox Scroll.HitboxBehavior.BlockMouse
+    let (_, tree2) = Focus.scan parent
+    let child = Focus.hit (Geom.point 10.0 10.0) (\_ -> Maybe.Some rect) (ref tree2)
+    match child with
+    | Maybe.Some t -> assert (t.id == "in")
+    | Maybe.None -> assert false
+    let clickable: Node<i64> = Node.col [Node.input "in" "" "", Node.col [] |> Node.on_click 7]
+    let (_, tree3) = Focus.scan clickable
+    let clicked = Focus.hit (Geom.point 10.0 10.0) (\_ -> Maybe.Some rect) (ref tree3)
+    assert (clicked == Maybe.None)
+
+test "Scroll Clip Sim clears button focus after a background click" =
+    let sim0: Session<i64, unit> = boot (Geom.size 100.0 100.0) (0, [])
+    let pt = Maybe.or (Geom.point 10.0 10.0) (center button_view "go" (ref sim0))
+    let sim1 = sim0 |> click button_view button_update pt
+    assert (sim1.focus == "go")
+    let sim2 = sim1 |> click button_view button_update (Geom.point 90.0 90.0)
+    assert (sim2.focus == "" && sim2.ime.focused_id == "")
+    let sim3 = sim2 |> key button_view button_update (Focus.key Focus.SPACE)
+    assert (sim3.state == 1)
+
+test "Scroll Clip Sim wheel moves a clipped button before click" =
+    let sim0: Session<i64, unit> = boot (Geom.size 120.0 40.0) (0, [])
+    let hidden = (boot (Geom.size 120.0 40.0) (0, [])) |> click scroll_view scroll_update (Geom.point 10.0 10.0)
+    assert (hidden.state == 0 && hidden.focus == "")
+    let before = Maybe.or (Geom.point 0.0 0.0) (center scroll_view "target" (ref sim0))
+    let sim1 = sim0 |> scroll scroll_view (Geom.point 10.0 10.0) (Geom.point 0.0 80.0)
+    let after = Maybe.or (Geom.point 0.0 0.0) (center scroll_view "target" (ref sim1))
+    assert (before.y > 40.0 && after.y >= 0.0 && after.y < 40.0)
+    let sim2 = sim1 |> click scroll_view scroll_update after
+    assert (sim2.state == 1)

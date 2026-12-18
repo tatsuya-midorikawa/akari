@@ -10,6 +10,7 @@ private record HostState {
     driver_tok: i64,
     ime: ImeState,
     focus: Focus.Id,
+    scroll: Scroll.State,
     renderer: MetalRenderer.Renderer,
     background: Color,
     viewport: Geom.Size,
@@ -55,6 +56,7 @@ extern "TzAkariView" class export main AkariView : Cocoa.NSView with NSTextInput
     override acceptsFirstResponder :: unit -> bool = on_first_responder
     override "mouseDown:" mouse_down :: ref Cocoa.NSEvent -> unit = on_mouse_down
     override "keyDown:" key_down :: ref Cocoa.NSEvent -> unit = on_key_down
+    override "scrollWheel:" scroll_wheel :: ref Cocoa.NSEvent -> unit = on_scroll
     "insertText:replacementRange:" insert_text :: ref ObjC.Object -> Cocoa.NSRange -> unit = on_insert
     "doCommandBySelector:" do_command :: ObjC.Sel -> unit = on_command
     "setMarkedText:selectedRange:replacementRange:" set_marked_text ::
@@ -115,12 +117,12 @@ private def encode_frame :: i64 -> Geom.Size -> f64 -> ref MetalRenderer.MTLComm
     let upd =
         token |> Anchor.update (\(host: HostState) ->
             let current = sync_host vp host
-            let cmd = SessionDriver.Command.FocusScene (current.background, vp, $"{current.focus}", ImeState.clone (ref current.ime))
+            let cmd = SessionDriver.Command.BuildScroll (current.background, vp, $"{current.focus}", ImeState.clone (ref current.ime), Scroll.clone (ref current.scroll))
             match invoke_driver current.driver_tok cmd with
-            | Maybe.Some (SessionDriver.Response.SceneBuilt scene) ->
+            | Maybe.Some (SessionDriver.Response.ScrollScene (scene, scroll)) ->
                 let (next_r, ok) = current.renderer |> MetalRenderer.encode scale cmd_ref tex_ref (ref scene)
                 let frames = if ok then current.frames_drawn + 1 else current.frames_drawn
-                { current with renderer = next_r, frames_drawn = frames }
+                { current with scroll = scroll, renderer = next_r, frames_drawn = frames }
             | _ -> current)
     match upd with
     | Result.Ok () -> true
@@ -162,7 +164,7 @@ private def click_point :: ref AkariView -> i64 -> Geom.Point -> unit = \self to
     let prev = read_focused_id token
     let _ =
         token |> Anchor.update (\(host: HostState) ->
-            let cmd = SessionDriver.Command.FocusDown (pt, vp, $"{host.focus}", ImeState.clone (ref host.ime))
+            let cmd = SessionDriver.Command.ScrollDown (pt, vp, $"{host.focus}", ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
             match invoke_driver host.driver_tok cmd with
             | Maybe.Some (SessionDriver.Response.FocusPointer (fid, next_ime, _)) ->
                 { host with focus = fid, ime = next_ime, viewport = vp }
@@ -189,6 +191,24 @@ def on_mouse_down :: ref AkariView -> i64 -> ref Cocoa.NSEvent -> unit = \self t
     let vp = view_logical_size self
     let pt = Cocoa.NSEvent.locationInWindow event
     click_point self token (Geom.point pt.x (vp.height - pt.y))
+
+def on_scroll :: ref AkariView -> i64 -> ref Cocoa.NSEvent -> unit = \self token event ->
+    let vp = view_logical_size self
+    let pt = ScrollWheel.point vp.height (Cocoa.NSEvent.locationInWindow event)
+    let delta = ScrollWheel.event event
+    let result =
+        token |> Anchor.read (\(host: ref HostState) ->
+            let cmd = SessionDriver.Command.Wheel (pt, delta, vp, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+            invoke_driver host.driver_tok cmd)
+    match result with
+    | Result.Ok (Maybe.Some (SessionDriver.Response.WheelResult (scroll, handled))) ->
+        let _ = token |> Anchor.update (\(host: HostState) -> { host with scroll = scroll, viewport = vp })
+        if handled then
+            invalidate_coords self
+            let _ = redraw self token
+        else
+            ()
+    | _ -> ()
 
 private pure def flag :: i64u -> i64u -> bool = \mask flags ->
     flags / mask % 2ul == 1ul
@@ -346,7 +366,7 @@ def on_first_rect :: ref AkariView -> i64 -> Cocoa.NSRange -> i64 -> Cocoa.NSRec
             match ExternAddr.of_i64 actual_ptr with
             | Maybe.Some addr -> Cocoa.write_range addr (ref actual)
             | Maybe.None -> ()
-            let cmd = SessionDriver.Command.CandidateRect (loc, len, vp, ImeState.clone (ref host.ime))
+            let cmd = SessionDriver.Command.ScrollRect (loc, len, vp, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
             match invoke_driver host.driver_tok cmd with
             | Maybe.Some (SessionDriver.Response.CandidateBounds bounds) -> bounds
             | _ -> fallback) with
@@ -372,7 +392,7 @@ def on_char_index :: ref AkariView -> i64 -> Cocoa.NSPoint -> i64u = \self token
     let pt = Geom.point win_pt.x (vp.height - win_pt.y)
     let idx =
         match token |> Anchor.read (\(host: ref HostState) ->
-            let cmd = SessionDriver.Command.CharacterIndex (pt, vp, ImeState.clone (ref host.ime))
+            let cmd = SessionDriver.Command.ScrollIndex (pt, vp, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
             match invoke_driver host.driver_tok cmd with
             | Maybe.Some (SessionDriver.Response.CharIndex n) -> n
             | _ -> 0) with
@@ -439,6 +459,7 @@ private def init_window_parts :: ref WindowOptions -> i64 -> i64 -> Maybe<(Cocoa
                 driver_tok: driver_tok,
                 ime: ImeState.empty(),
                 focus: "",
+                scroll: Scroll.empty(),
                 renderer: renderer,
                 background: opts.background,
                 viewport: Geom.size w h,
@@ -489,7 +510,7 @@ def run :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state,
 
 private def locate_element :: i64 -> own string -> Maybe<Geom.Point> = \tok target_id ->
     match tok |> Anchor.read (\(h: ref HostState) ->
-        let cmd = SessionDriver.Command.CenterOfId ($"{target_id}", h.viewport, ImeState.clone (ref h.ime))
+        let cmd = SessionDriver.Command.ScrollCenter ($"{target_id}", h.viewport, ImeState.clone (ref h.ime), Scroll.clone (ref h.scroll))
         match invoke_driver h.driver_tok cmd with
         | Maybe.Some (SessionDriver.Response.CenterFound p) -> p
         | _ -> Maybe.None) with

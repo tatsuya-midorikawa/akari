@@ -9,6 +9,12 @@ union Command =
     | FocusDown of (Geom.Point * Geom.Size * Focus.Id * ImeState)
     | KeyDown of (Focus.Key * Geom.Size * Focus.Id * ImeState)
     | SyncFocus of (Geom.Size * Focus.Id * ImeState)
+    | BuildScroll of (Color * Geom.Size * Focus.Id * ImeState * Scroll.State)
+    | ScrollDown of (Geom.Point * Geom.Size * Focus.Id * ImeState * Scroll.State)
+    | Wheel of (Geom.Point * Geom.Point * Geom.Size * ImeState * Scroll.State)
+    | ScrollCenter of (string * Geom.Size * ImeState * Scroll.State)
+    | ScrollRect of (i64 * i64 * Geom.Size * ImeState * Scroll.State)
+    | ScrollIndex of (Geom.Point * Geom.Size * ImeState * Scroll.State)
     | CommitInput of (string * Geom.Size * ImeState)
     | CandidateRect of (i64 * i64 * Geom.Size * ImeState)
     | CharacterIndex of (Geom.Point * Geom.Size * ImeState)
@@ -21,6 +27,8 @@ union Response =
     | FocusPointer of (Focus.Id * ImeState * bool)
     | KeyResult of (Focus.Id * ImeState * bool)
     | FocusState of (Focus.Id * ImeState)
+    | ScrollScene of (Primitive.SceneBatch * Scroll.State)
+    | WheelResult of (Scroll.State * bool)
     | CommitResult of bool
     | CandidateBounds of Geom.Bounds
     | CharIndex of i64
@@ -37,6 +45,9 @@ private def eval_tree :: i64 -> ref Owned.Function<'state, ('state * Node<'msg>)
 
 private def eval_layout :: i64 -> ref Owned.Function<'state, ('state * Node<'msg>)> -> own (f64 -> ref string -> Geom.Size) -> Geom.Size -> ref ImeState -> Flex.Layout<'msg> = \state_tok view_ref mfn vp ime ->
     eval_tree state_tok view_ref |> Flex.compute mfn ime vp
+
+private def eval_scroll :: i64 -> ref Owned.Function<'state, ('state * Node<'msg>)> -> own (f64 -> ref string -> Geom.Size) -> Geom.Size -> ref ImeState -> ref Scroll.State -> Flex.Layout<'msg> = \state_tok view_ref mfn vp ime scroll ->
+    eval_tree state_tok view_ref |> Flex.compute_scroll mfn ime scroll vp
 
 private def apply_msg :: i64 -> ref Owned.Function<('msg * 'state), ('state * ['fx])> -> ref Owned.Function<'fx, unit> -> own 'msg -> unit = \state_tok upd_ref fx_ref msg ->
     let mut msg_vec: Vec<'msg> = Vec.with_cap 1
@@ -81,31 +92,13 @@ private def find_center :: ref string -> ref Flex.Layout<'msg> -> Maybe<Geom.Poi
             ()
     found
 
-private def hit_slots :: Geom.Point -> own Vec<Flex.Slot<'msg>> -> (Maybe<'msg> * Maybe<(string * string)> * bool * bool) = \pt slots_in ->
-    let mut slots = slots_in
-    let mut click: Maybe<'msg> = Maybe.None
-    let mut focus_tgt: Maybe<(string * string)> = Maybe.None
-    let mut hit_input = false
-    let mut handled = false
-    while not (Vec.is_empty (ref slots)) do
-        match Vec.pop_mut (ref mut slots) with
-        | Maybe.Some slot ->
-            if not handled && (slot.bounds |> Geom.contains pt) then
-                if slot.is_text_input then
-                    hit_input = true
-                    focus_tgt = Maybe.Some ($"{slot.id}", $"{slot.current_value}")
-                else
-                    ()
-                match slot.event with
-                | Maybe.Some (Node.Event.Click msg) ->
-                    click = Maybe.Some msg
-                    handled = true
-                | _ ->
-                    if slot.is_text_input then handled = true else ()
-            else
-                ()
-        | Maybe.None -> ()
-    (click, focus_tgt, hit_input, handled)
+private def focus_target :: Geom.Point -> ref Flex.Layout<'msg> -> ref Focus.Registry -> Maybe<Focus.Target> = \pt layout tree ->
+    Focus.hit pt (\i ->
+        if i < layout.boxes.length then
+            let b = ref layout.boxes[i]
+            if Scroll.hit pt b.clip b.bounds then Maybe.Some b.bounds else Maybe.None
+        else
+            Maybe.None) tree
 
 private def handle_pointer :: i64 -> ref Owned.Function<('msg * 'state), ('state * ['fx])> -> ref Owned.Function<'fx, unit> -> own (Maybe<'msg> * Maybe<(string * string)> * bool * bool) -> own ImeState -> Response = \state_tok u_ref e_ref hit ime_in ->
     let (click, focus_tgt, hit_input, handled) = hit
@@ -199,16 +192,48 @@ def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string)
                 CenterFound found
             | PointerDown (pt, vp, ime) ->
                 let layout = eval_layout state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (ref ime)
-                let hit = hit_slots pt layout.slots
+                let hit = Flex.hit pt layout.slots
                 handle_pointer state_tok u_ref e_ref hit ime
             | FocusDown (pt, vp, fid, ime) ->
                 let (node, registry) = Focus.scan (eval_tree state_tok v_ref)
                 let layout = node |> Flex.compute (\sz s -> Owned.call m_ref (sz, $"{s}")) (ref ime) vp
-                let boxes = layout.boxes
-                let (click, _, hit_input, handled) = hit_slots pt layout.slots
-                let target = Focus.hit pt (\i ->
-                    if i < boxes.length then Maybe.Some boxes[i].bounds else Maybe.None) (ref registry)
+                let target = focus_target pt (ref layout) (ref registry)
+                let (click, _, hit_input, handled) = Flex.hit pt layout.slots
                 handle_focus_pointer state_tok u_ref e_ref (click, hit_input, handled) target fid ime
+            | BuildScroll (clear_col, vp, fid, ime, scroll) ->
+                let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (ref ime) (ref scroll) |> Flex.focus fid
+                let batch = Primitive.compile clear_col (\sz idx s -> Owned.call a_ref (sz, idx, $"{s}")) (ref layout)
+                let copy = Scroll.clone (ref scroll)
+                let next = Flex.sync (ref layout) copy
+                let _ = layout
+                ScrollScene (batch, next)
+            | ScrollDown (pt, vp, fid, ime, scroll) ->
+                let (node, registry) = Focus.scan (eval_tree state_tok v_ref)
+                let layout = node |> Flex.compute_scroll (\sz s -> Owned.call m_ref (sz, $"{s}")) (ref ime) (ref scroll) vp
+                let target = focus_target pt (ref layout) (ref registry)
+                let (click, _, hit_input, handled) = Flex.hit pt layout.slots
+                handle_focus_pointer state_tok u_ref e_ref (click, hit_input, handled) target fid ime
+            | Wheel (pt, delta, vp, ime, scroll) ->
+                let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (ref ime) (ref scroll)
+                let copy = Scroll.clone (ref scroll)
+                let (next, handled) = Flex.wheel pt delta (ref layout) copy
+                let _ = layout
+                WheelResult (next, handled)
+            | ScrollCenter (target_id, vp, ime, scroll) ->
+                let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (ref ime) (ref scroll)
+                let found = find_center (ref target_id) (ref layout)
+                let _ = layout
+                CenterFound found
+            | ScrollRect (loc, len, vp, ime, scroll) ->
+                let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (ref ime) (ref scroll)
+                let rect = Primitive.range_bounds (\sz idx s -> Owned.call a_ref (sz, idx, $"{s}")) (ref ime.focused_id) loc len (ref layout)
+                let _ = layout
+                CandidateBounds rect
+            | ScrollIndex (pt, vp, ime, scroll) ->
+                let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (ref ime) (ref scroll)
+                let idx = find_char_index i_ref pt (ref ime.focused_id) (ref layout)
+                let _ = layout
+                CharIndex idx
             | KeyDown (k, _, fid, ime) ->
                 let result = Focus.press k fid ime (eval_tree state_tok v_ref)
                 let handled = result.outcome.handled || result.outcome.stopped

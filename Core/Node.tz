@@ -15,6 +15,8 @@ record BoxData<'msg> {
     style: Style,
     events: Vec<Event<'msg>>,
     children: Vec<Node<'msg>>,
+    scroll: bool,
+    behavior: Scroll.HitboxBehavior,
 }
 
 /// 単行テキスト入力要素のデータを保持します。
@@ -58,6 +60,8 @@ private def make_box :: Style.Direction -> own [Node<'msg>] -> Node<'msg> = \dir
         style: { base with direction = dir },
         events: Vec.empty(),
         children: Vec.of_array kids,
+        scroll: false,
+        behavior: Scroll.HitboxBehavior.Normal,
     })
 
 /// 横並びコンテナを構築します。
@@ -103,6 +107,18 @@ def context :: own Focus.KeyContext -> own Node<'msg> -> Node<'msg> = \ctx node 
     | Text d -> Text d
     | Box d -> Box ({ d with context = ctx })
     | TextInput d -> TextInput ({ d with context = ctx })
+
+/// コンテナの内容を矩形でクリップし、ホイールでスクロールできるようにします。
+def mask :: own Node<'msg> -> Node<'msg> = \node ->
+    match node with
+    | Box d -> Box ({ d with scroll = true })
+    | _ -> node
+
+/// コンテナのマウス・スクロール透過設定を変更します。
+def hitbox :: Scroll.HitboxBehavior -> own Node<'msg> -> Node<'msg> = \behavior node ->
+    match node with
+    | Box d -> Box ({ d with behavior = behavior })
+    | _ -> node
 
 /// 固定幅を設定します。
 def width :: f64 -> own Node<'msg> -> Node<'msg> = \w node ->
@@ -255,7 +271,7 @@ def rec map :: own (pure ('a -> 'b)) -> own Node<'a> -> Node<'b> = \f node ->
             match Vec.pop_mut (ref mut src) with
             | Maybe.Some c -> Vec.push (map f c) (ref mut dst_kids)
             | Maybe.None -> ()
-        Box (BoxData { id: d.id, focus: d.focus, context: d.context, style: d.style, events: dst_evs, children: dst_kids })
+        Box (BoxData { id: d.id, focus: d.focus, context: d.context, style: d.style, events: dst_evs, children: dst_kids, scroll: d.scroll, behavior: d.behavior })
     | TextInput d ->
         let dst_evs = map_events f d.events
         TextInput (InputData {

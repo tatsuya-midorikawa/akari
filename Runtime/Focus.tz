@@ -50,6 +50,8 @@ record Target {
     parent: i64,
     box: i64,
     is_input: bool,
+    behavior: Scroll.HitboxBehavior,
+    click: bool,
 } deriving (Eq, Display)
 
 /// 宣言順の対話対象と祖先経路です。
@@ -156,8 +158,8 @@ pure def bound :: ref Event -> ref Binding -> bool = \ev b ->
             if deref (Vec.at i (ref ev.contexts)) == b.context then found = true else ()
         found
 
-private pure def target :: own Id -> own string -> own string -> own KeyContext -> i64 -> i64 -> bool -> Target = \fid input_id val ctx parent box is_input ->
-    Target { id: fid, input_id: input_id, value: val, context: ctx, parent: parent, box: box, is_input: is_input }
+private pure def target :: own Id -> own string -> own string -> own KeyContext -> i64 -> i64 -> bool -> Scroll.HitboxBehavior -> bool -> Target = \fid input_id val ctx parent box is_input behavior click ->
+    Target { id: fid, input_id: input_id, value: val, context: ctx, parent: parent, box: box, is_input: is_input, behavior: behavior, click: click }
 
 private pure def input_focus :: ref Node.InputData<'msg> -> Id = \d ->
     if d.focus == "" then $"{d.id}" else $"{d.focus}"
@@ -171,11 +173,17 @@ private def reverse :: own Vec<'a> -> Vec<'a> = \src ->
         | Maybe.None -> ()
     out
 
+private def has_click :: ref Vec<Node.Event<'msg>> -> bool = \events ->
+    Vec.existsr (\ev ->
+        match ev with
+        | Node.Event.Click _ -> true
+        | _ -> false) events
+
 private def rec scan_node :: i64 -> own Node<'msg> -> own Registry -> (Node<'msg> * Registry) = \parent node tree ->
     match node with
     | Node.Box d ->
         let idx = Vec.len (ref tree.nodes)
-        let entry = target $"{d.focus}" "" "" $"{d.context}" parent idx false
+        let entry = target $"{d.focus}" "" "" $"{d.context}" parent idx false d.behavior (has_click (ref d.events))
         let mut registry = { tree with nodes = tree.nodes |> Vec.add entry }
         let mut kids = reverse d.children
         let mut children: Vec<Node<'msg>> = Vec.with_cap (Vec.len (ref kids))
@@ -193,11 +201,13 @@ private def rec scan_node :: i64 -> own Node<'msg> -> own Registry -> (Node<'msg
             style: d.style,
             events: d.events,
             children: children,
+            scroll: d.scroll,
+            behavior: d.behavior,
         })
         (rebuilt, registry)
     | Node.TextInput d ->
         let idx = Vec.len (ref tree.nodes)
-        let entry = target (input_focus (ref d)) $"{d.id}" $"{d.value}" $"{d.context}" parent idx true
+        let entry = target (input_focus (ref d)) $"{d.id}" $"{d.value}" $"{d.context}" parent idx true Scroll.HitboxBehavior.Normal (has_click (ref d.events))
         (Node.TextInput d, { tree with nodes = tree.nodes |> Vec.add entry })
     | Node.Empty -> (Node.Empty, tree)
     | Node.Text d -> (Node.Text d, tree)
@@ -207,7 +217,7 @@ def scan :: own Node<'msg> -> (Node<'msg> * Registry) = \node ->
     scan_node (- 1) node (Registry { nodes: Vec.empty() })
 
 private pure def copy_target :: ref Target -> Target = \t ->
-    target $"{t.id}" $"{t.input_id}" $"{t.value}" $"{t.context}" t.parent t.box t.is_input
+    target $"{t.id}" $"{t.input_id}" $"{t.value}" $"{t.context}" t.parent t.box t.is_input t.behavior t.click
 
 /// 指定 ID の対象を返します。入力欄の既存 ID もフォーカス ID として使えます。
 pure def get :: ref Id -> ref Registry -> Maybe<Target> = \fid tree ->
@@ -250,20 +260,27 @@ pure def tab :: bool -> ref Id -> ref Registry -> Maybe<Target> = \back fid tree
                 ()
         found
 
-/// 座標にある最前面の対話対象を返します。レイアウト矩形は宣言順で照会します。
+/// 座標にある最前面の対話対象を返します。クリップ済み矩形と非対話ブロッカーを照会します。
 def hit :: Geom.Point -> own (i64 -> Maybe<Geom.Bounds>) -> ref Registry -> Maybe<Target> = \pt bounds tree ->
     let mut i = Vec.len (ref tree.nodes)
     let mut found: Maybe<Target> = Maybe.None
-    while i > 0 do
+    let mut done = false
+    while i > 0 && not done do
         i -= 1
         let t = Vec.at i (ref tree.nodes)
-        if t.id != "" && found == Maybe.None then
-            match bounds t.box with
-            | Maybe.Some b ->
-                if b |> Geom.contains pt then found = Maybe.Some (copy_target t) else ()
-            | Maybe.None -> ()
-        else
-            ()
+        match bounds t.box with
+        | Maybe.Some b ->
+            if b |> Geom.contains pt then
+                if t.id != "" then
+                    found = Maybe.Some (copy_target t)
+                    done = true
+                elif Scroll.blocks false t.behavior || t.click then
+                    done = true
+                else
+                    ()
+            else
+                ()
+        | Maybe.None -> ()
     found
 
 /// 対象へフォーカスを移し、入力欄以外では IME 状態を空にします。
