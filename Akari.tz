@@ -32,3 +32,7 @@ def run :: WindowOptions -> own Program<'state, 'msg, unit> -> i32 = \opts prog 
 /// 副作用ハンドラ付き MVU アプリケーションをデスクトップウィンドウで起動します。
 def run_fx :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> i32 = \opts fx_fn prog ->
     MacOS::WindowApp.run opts fx_fn prog
+
+/// メインスレッド配送先を副作用ハンドラへ注入してデスクトップウィンドウを起動します。
+def run_effect :: Send<'msg> => WindowOptions -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Program<'state, 'msg, 'fx> -> i32 = \opts fx_fn prog ->
+    MacOS::WindowApp.run_effect opts fx_fn prog

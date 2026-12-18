@@ -127,6 +127,18 @@ def scroll :: own (ref 'state -> Node<'msg>) -> Geom.Point -> Geom.Point -> own 
     let (next, _) = Flex.wheel pt delta (ref layout) copy
     { sim with scroll = next }
 
+/// セッションと共有する仮想クロックを生成します。
+def clock :: unit -> Anchor.Shared<Mutex<Effect.Clock>> = \() ->
+    Effect.clock ()
+
+/// 仮想クロックへ処理を配送するスケジューラを返します。
+def scheduler :: ref Anchor.Shared<Mutex<Effect.Clock>> -> Effect.PlatformScheduler = \clock ->
+    Effect.scheduler clock
+
+/// 仮想クロックを指定ミリ秒だけ進め、満了した処理を順に実行します。
+def advance :: i64 -> ref Anchor.Shared<Mutex<Effect.Clock>> -> unit = \ms clock ->
+    Effect.advance ms clock
+
 /// キーを送信し、Tab・Shift+Tab とコンテキスト付きショートカットを処理します。
 def key :: own (ref 'state -> Node<'msg>) -> own ('msg -> 'state -> ('state * ['fx])) -> Focus.Key -> own Session<'state, 'fx> -> Session<'state, 'fx> = \view_fn update_fn k sim ->
     let node = view_fn (ref sim.state)
@@ -274,3 +286,14 @@ test "Scroll Clip Sim wheel moves a clipped button before click" =
     assert (before.y > 40.0 && after.y >= 0.0 && after.y < 40.0)
     let sim2 = sim1 |> click scroll_view scroll_update after
     assert (sim2.state == 1)
+
+test "Effect Sim virtual clock fires timers and discards old generations" =
+    let clock = clock ()
+    let sink: Effect.RuntimeSink<i64> = Effect.sink (scheduler (ref clock))
+    Effect.after 10 1 (ref sink)
+    Effect.after 20 2 (ref sink)
+    advance 10 (ref clock)
+    assert (Effect.drain (ref sink) == [1])
+    Effect.next (ref sink)
+    advance 10 (ref clock)
+    assert (Effect.drain (ref sink) == [])

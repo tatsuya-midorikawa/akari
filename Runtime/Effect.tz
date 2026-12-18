@@ -1,0 +1,328 @@
+namespace Akari
+
+/// メインスレッドへ処理を配送するバックエンドです。遅延はミリ秒です。
+record PlatformScheduler {
+    post: Owned.Function<Owned.Function<unit, unit>, unit>,
+    after: Owned.Function<(i64 * Owned.Function<unit, unit>), unit>,
+}
+
+/// 決定論的な仮想クロックと、満了時刻・登録順・処理のキューです。
+record Clock {
+    now: i64,
+    seq: i64,
+    timers: Channel<(i64 * i64 * Owned.Function<unit, unit>)>,
+}
+
+// ponytail: 仮想タイマーは 65,536 件まで。上限が問題になれば動的キューへ変更する。
+private const TIMER_CAP: i64 = 65536
+
+/// メッセージと世代を共有し、閉鎖時に全ジョブをキャンセルする配送先です。
+record RuntimeSink<'msg> {
+    scheduler: Arc<Anchor.Shared<Mutex<PlatformScheduler>>>,
+    gate: Arc<Mutex<(i64 * bool)>>,
+    queue: Arc<Mutex<Vec<'msg>>>,
+    notify: Arc<Anchor.Shared<Mutex<Vec<Owned.Function<unit, unit>>>>>,
+    context: Context,
+}
+
+private record Delivery<'msg> {
+    gate: Arc<Mutex<(i64 * bool)>>,
+    queue: Arc<Mutex<Vec<'msg>>>,
+    notify: i64,
+}
+
+/// 指定したスケジューラで配送先を生成します。
+def sink :: Send<'msg> => own PlatformScheduler -> RuntimeSink<'msg> = \scheduler ->
+    sink_with (Vec.empty()) scheduler
+
+/// 配送後の UI 通知を持つ配送先を生成します。
+def sink_notify :: Send<'msg> => own Owned.Function<unit, unit> -> own PlatformScheduler -> RuntimeSink<'msg> = \callback scheduler ->
+    sink_with (Vec.of_array [callback]) scheduler
+
+private def sink_with :: Send<'msg> => own Vec<Owned.Function<unit, unit>> -> own PlatformScheduler -> RuntimeSink<'msg> = \notify scheduler ->
+    let root = Context.background ()
+    RuntimeSink {
+        scheduler: Arc.new (Anchor.create_shared (Mutex.create scheduler)),
+        gate: Arc.new (Mutex.create (0, false)),
+        queue: Arc.new (Mutex.create (Vec.empty())),
+        notify: Arc.new (Anchor.create_shared (Mutex.create notify)),
+        context: Context.with_cancel (ref root),
+    }
+
+/// 同じ世代とキューを共有する配送先を返します。
+def share :: ref RuntimeSink<'msg> -> RuntimeSink<'msg> = \sink ->
+    RuntimeSink {
+        scheduler: Arc.share (ref sink.scheduler),
+        gate: Arc.share (ref sink.gate),
+        queue: Arc.share (ref sink.queue),
+        notify: Arc.share (ref sink.notify),
+        context: Context.share (ref sink.context),
+    }
+
+private def delivery :: ref RuntimeSink<'msg> -> Delivery<'msg> = \sink ->
+    Delivery {
+        gate: Arc.share (ref sink.gate),
+        queue: Arc.share (ref sink.queue),
+        notify: Anchor.shared_token (Arc.get (ref sink.notify)),
+    }
+
+/// 現在の世代番号を返します。
+def generation :: ref RuntimeSink<'msg> -> i64 = \sink ->
+    Mutex.with_lock (Arc.get (ref sink.gate)) (\gate ->
+        match deref gate with
+        | (generation, _) -> generation)
+
+/// 配送先を閉鎖し、待機中のメッセージを破棄して全ジョブをキャンセルします。
+def close :: Send<'msg> => ref RuntimeSink<'msg> -> unit = \sink ->
+    Mutex.with_lock (Arc.get (ref sink.gate)) (\gate ->
+        match deref gate with
+        | (generation, _) ->
+            deref gate = (generation + 1, true)
+            Mutex.with_lock (Arc.get (ref sink.queue)) (\queue -> Vec.clear_mut queue))
+    Context.cancel (ref sink.context)
+
+/// 世代を更新し、旧世代の未処理メッセージを破棄します。
+def next :: Send<'msg> => ref RuntimeSink<'msg> -> unit = \sink ->
+    Mutex.with_lock (Arc.get (ref sink.gate)) (\gate ->
+        match deref gate with
+        | (generation, closed) ->
+            deref gate = (generation + 1, closed)
+            Mutex.with_lock (Arc.get (ref sink.queue)) (\queue -> Vec.clear_mut queue))
+
+private def notify_delivery :: i64 -> unit = \token ->
+    let _ = token |> Anchor.read_shared (\(current: ref Mutex<Vec<Owned.Function<unit, unit>>>) ->
+        Mutex.with_lock current (\callback ->
+            if Vec.len callback > 0 then
+                Owned.call (Vec.at 0 callback) ()
+            else
+                ()))
+
+private def enqueue :: Send<'msg> => i64 -> own 'msg -> ref Delivery<'msg> -> unit = \expected msg sink ->
+    let pending = Arc.new (Mutex.create (Vec.of_array [msg]))
+    let accepted = Mutex.with_lock (Arc.get (ref sink.gate)) (\gate ->
+        match deref gate with
+        | (generation, closed) ->
+            if closed || generation != expected then
+                false
+            else
+                let value = Mutex.with_lock (Arc.get (ref pending)) (\values -> Vec.pop_mut values)
+                match value with
+                | Maybe.Some item ->
+                    Mutex.with_lock (Arc.get (ref sink.queue)) (\queue -> Vec.push item queue)
+                    true
+                | Maybe.None -> false)
+    if accepted then notify_delivery sink.notify else ()
+
+private def deliver :: Send<'msg> => i64 -> own 'msg -> ref Delivery<'msg> -> unit = \expected msg sink ->
+    enqueue expected msg sink
+
+/// 現在の世代へメッセージを即座に配送します。
+def send :: Send<'msg> => own 'msg -> ref RuntimeSink<'msg> -> unit = \msg sink ->
+    let target = delivery sink
+    deliver (generation sink) msg (ref target)
+
+/// 未処理のメッセージを配送順に取り出します。
+def drain :: ref RuntimeSink<'msg> -> ['msg] = \sink ->
+    let mut out = Vec.empty()
+    Mutex.with_lock (Arc.get (ref sink.gate)) (\_gate ->
+        Mutex.with_lock (Arc.get (ref sink.queue)) (\queue ->
+            while not (Vec.is_empty queue) do
+                match Vec.pop_mut queue with
+                | Maybe.Some msg -> Vec.push msg (ref mut out)
+                | Maybe.None -> ()))
+    Vec.to_array (Vec.reverse out)
+
+private def after_job :: i64 -> own Owned.Function<unit, unit> -> ref Arc<Anchor.Shared<Mutex<PlatformScheduler>>> -> unit = \ms f scheduler ->
+    let token = Anchor.shared_token (Arc.get scheduler)
+    let mut jobs = Vec.of_array [f]
+    let job_ref = ref mut jobs
+    let _ = token |> Anchor.read_shared (\(current: ref Mutex<PlatformScheduler>) ->
+        Mutex.with_lock current (\sched ->
+            match Vec.pop_mut job_ref with
+            | Maybe.Some job -> Owned.call (ref sched.after) (ms, job)
+            | Maybe.None -> ()))
+
+/// 指定ミリ秒後にメッセージを配送します。旧世代または閉鎖後の配送は破棄されます。
+def after :: Send<'msg> => i64 -> own 'msg -> ref RuntimeSink<'msg> -> unit = \ms msg sink ->
+    let expected = generation sink
+    let target = delivery sink
+    let pending = Arc.new (Mutex.create (Vec.of_array [msg]))
+    let callback = Owned.function (\() ->
+        match Mutex.with_lock (Arc.get (ref pending)) (\values -> Vec.pop_mut values) with
+        | Maybe.Some item -> deliver expected item (ref target)
+        | Maybe.None -> ())
+    after_job (if ms < 0 then 0 else ms) callback (ref sink.scheduler)
+
+private def finished :: Send<'msg> => i64 -> ref Context -> own 'msg -> ref Delivery<'msg> -> unit = \expected ctx msg sink ->
+    if Context.is_done ctx then
+        ()
+    else
+        deliver expected msg sink
+
+private def post :: own Owned.Function<unit, unit> -> ref Arc<Anchor.Shared<Mutex<PlatformScheduler>>> -> unit = \f scheduler ->
+    let token = Anchor.shared_token (Arc.get scheduler)
+    let mut jobs = Vec.of_array [f]
+    let job_ref = ref mut jobs
+    let _ = token |> Anchor.read_shared (\(current: ref Mutex<PlatformScheduler>) ->
+        Mutex.with_lock current (\sched ->
+            match Vec.pop_mut job_ref with
+            | Maybe.Some job -> Owned.call (ref sched.post) job
+            | Maybe.None -> ()))
+
+/// バックグラウンド処理を起動し、結果をメインスレッドへ配送します。返した Context でキャンセルできます。
+def spawn :: Send<'msg> => own Owned.Function<Context, 'msg> -> ref RuntimeSink<'msg> -> Context = \work sink ->
+    let expected = generation sink
+    let child = Context.with_cancel (ref sink.context)
+    let worker = Context.share (ref child)
+    let posted = Context.share (ref child)
+    let target = delivery sink
+    let scheduler = Arc.share (ref sink.scheduler)
+    tzroutine {
+        if Context.is_done (ref worker) then
+            ()
+        else
+            let msg = Owned.call (ref work) worker
+            if Context.is_done (ref posted) then
+                ()
+            else
+                let pending = Arc.new (Mutex.create (Vec.of_array [msg]))
+                let callback = Owned.function (\() ->
+                    match Mutex.with_lock (Arc.get (ref pending)) (\values -> Vec.pop_mut values) with
+                    | Maybe.Some item -> finished expected (ref posted) item (ref target)
+                    | Maybe.None -> ())
+                post callback (ref scheduler)
+    }
+    child
+
+/// 空の仮想クロックを生成します。
+def clock :: unit -> Anchor.Shared<Mutex<Clock>> = \() ->
+    Anchor.create_shared (Mutex.create (Clock { now: 0, seq: 0, timers: Channel.make TIMER_CAP }))
+
+private def schedule :: i64 -> own Owned.Function<unit, unit> -> i64 -> unit = \ms job token ->
+    let jobs = Channel.make 1
+    Channel.send (ref jobs) job
+    let jobs_ref = ref jobs
+    let _ = token |> Anchor.read_shared (\(clock: ref Mutex<Clock>) ->
+        Mutex.with_lock clock (\state ->
+            let delay = if ms < 0 then 0 else ms
+            let at = Int.saturating_add state.now delay
+            let seq = state.seq
+            state.seq = seq + 1
+            match Channel.try_recv jobs_ref with
+            | Channel.Item f -> Channel.send (ref state.timers) (at, seq, f)
+            | _ -> ()))
+
+/// 仮想クロックへ処理を配送するスケジューラを返します。
+def scheduler :: ref Anchor.Shared<Mutex<Clock>> -> PlatformScheduler = \clock ->
+    scheduler_token (Anchor.shared_token clock)
+
+private def scheduler_token :: i64 -> PlatformScheduler = \token ->
+    PlatformScheduler {
+        post: Owned.function (\f -> schedule 0 f token),
+        after: Owned.function (\(ms, f) -> schedule ms f token),
+    }
+
+private def take_due :: i64 -> ref Channel<Owned.Function<unit, unit>> -> ref mut Clock -> bool = \limit jobs state ->
+    let count = Channel.len (ref state.timers)
+    let mut selected: Maybe<(i64 * i64 * Owned.Function<unit, unit>)> = Maybe.None
+    let mut found = false
+    let mut best_at = 0
+    let mut best_seq = 0
+    for _ in 0 ..< count do
+        match Channel.try_recv (ref state.timers) with
+        | Channel.Item timer ->
+            let (at, seq, job) = timer
+            let item = (at, seq, job)
+            if at <= limit && (not found || at < best_at || (at == best_at && seq < best_seq)) then
+                match selected with
+                | Maybe.Some old -> Channel.send (ref state.timers) old
+                | Maybe.None -> ()
+                selected = Maybe.Some item
+                found = true
+                best_at = at
+                best_seq = seq
+            else
+                Channel.send (ref state.timers) item
+        | _ -> ()
+    match selected with
+    | Maybe.Some (at, _, job) ->
+        state.now = at
+        Channel.send jobs job
+        true
+    | Maybe.None -> false
+
+/// 指定ミリ秒だけ進め、満了時刻と登録順に処理を実行します。
+def advance :: i64 -> ref Anchor.Shared<Mutex<Clock>> -> unit = \ms clock ->
+    advance_token ms (Anchor.shared_token clock)
+
+private def advance_token :: i64 -> i64 -> unit = \ms token ->
+    let target =
+        match token |> Anchor.read_shared (\(current: ref Mutex<Clock>) ->
+            Mutex.with_lock current (\state ->
+                Int.saturating_add state.now (if ms < 0 then 0 else ms))) with
+        | Result.Ok now -> now
+        | Result.Error _ -> 0
+    let mut running = true
+    while running do
+        let jobs = Channel.make 1
+        let jobs_ref = ref jobs
+        let found =
+            match token |> Anchor.read_shared (\(current: ref Mutex<Clock>) ->
+                Mutex.with_lock current (\state -> take_due target jobs_ref state)) with
+            | Result.Ok yes -> yes
+            | Result.Error _ -> false
+        if found then
+            match Channel.try_recv (ref jobs) with
+            | Channel.Item job -> Owned.call (ref job) ()
+            | _ -> ()
+        else
+            running = false
+    let _ = token |> Anchor.read_shared (\(current: ref Mutex<Clock>) ->
+        Mutex.with_lock current (\state ->
+            if target > state.now then state.now = target else ()))
+
+test "Effect timer generation and queue delivery" =
+    let clock = clock ()
+    let sink: RuntimeSink<i64> = sink (scheduler (ref clock))
+    after 30 3 (ref sink)
+    after 10 1 (ref sink)
+    after 20 2 (ref sink)
+    advance 10 (ref clock)
+    advance 10 (ref clock)
+    advance 10 (ref clock)
+    assert (drain (ref sink) == [1, 2, 3])
+    after 10 4 (ref sink)
+    next (ref sink)
+    advance 10 (ref clock)
+    assert (drain (ref sink) == [])
+
+test "Effect virtual clock orders timers and drops old generations" =
+    let clock = clock ()
+    let sink: RuntimeSink<i64> = sink (scheduler (ref clock))
+    after 30 3 (ref sink)
+    after 10 1 (ref sink)
+    after 10 2 (ref sink)
+    advance 9 (ref clock)
+    assert (drain (ref sink) == [])
+    advance 1 (ref clock)
+    assert (drain (ref sink) == [1, 2])
+    after 5 4 (ref sink)
+    next (ref sink)
+    advance 20 (ref clock)
+    assert (drain (ref sink) == [])
+    after 1 5 (ref sink)
+    close (ref sink)
+    advance 1 (ref clock)
+    assert (drain (ref sink) == [])
+
+test "Effect nested timers use their deadline as the virtual current time" =
+    let clock = clock ()
+    let token = Anchor.shared_token (ref clock)
+    let fired = Arc.new (Atomic.create 0)
+    let flag = Arc.share (ref fired)
+    let first = Owned.function (\() ->
+        let inner = Arc.share (ref flag)
+        schedule 10 (Owned.function (\() -> Atomic.store (Arc.get (ref inner)) 1)) token)
+    schedule 10 first token
+    advance 20 (ref clock)
+    assert (Atomic.load (Arc.get (ref fired)) == 1)

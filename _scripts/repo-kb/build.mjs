@@ -65,7 +65,7 @@ export function collect(root, prepared) {
     const ctx = { root, files, fileSet: new Set(files), ticketIds: new Set(), decisionIds: new Set(), warnings, texts };
     const ticketPaths = [];
     const appendices = [];
-    for (const path of files.filter(p => /^(?:_features|_perfs)\/.*\.md$/.test(p) && texts.has(p))) {
+    for (const path of files.filter(p => /^(?:_features|_perfs|_performances)\/.*\.md$/.test(p) && texts.has(p))) {
         const kind = classify(path);
         if (!kind) continue;
         if (kind.kind === 'skip') { warnings.push(`file_skipped ${path}`); continue; }
