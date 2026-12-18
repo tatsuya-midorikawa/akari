@@ -252,6 +252,7 @@ private pure def msl_source :: string =
     "    float4 bg;\n" +
     "    float4 border_col;\n" +
     "    float4 params;\n" +
+    "    float4 clip;\n" +
     "};\n" +
     "struct QuadOut {\n" +
     "    float4 position [[position]];\n" +
@@ -261,7 +262,11 @@ private pure def msl_source :: string =
     "    float4 border_col;\n" +
     "    float radius;\n" +
     "    float border_w;\n" +
+    "    float4 clip;\n" +
     "};\n" +
+    "bool clipped(float2 pos, float4 rect) {\n" +
+    "    return rect.z >= 0.0 && (rect.z <= 0.0 || rect.w <= 0.0 || pos.x < rect.x || pos.y < rect.y || pos.x >= rect.x + rect.z || pos.y >= rect.y + rect.w);\n" +
+    "}\n" +
     "vertex QuadOut quad_vs(\n" +
     "    uint vid [[vertex_id]],\n" +
     "    uint iid [[instance_id]],\n" +
@@ -284,9 +289,11 @@ private pure def msl_source :: string =
     "    out.border_col = q.border_col;\n" +
     "    out.radius = min(q.params.x, min(out.half_size.x, out.half_size.y));\n" +
     "    out.border_w = q.params.y;\n" +
+    "    out.clip = q.clip * float4(vp.pad.x, vp.pad.y, vp.pad.x, vp.pad.y);\n" +
     "    return out;\n" +
     "}\n" +
     "fragment float4 quad_fs(QuadOut in [[stage_in]]) {\n" +
+    "    if (clipped(in.position.xy, in.clip)) { discard_fragment(); }\n" +
     "    float2 q = abs(in.local_px) - (in.half_size - float2(in.radius));\n" +
     "    float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - in.radius;\n" +
     "    float outer_alpha = 1.0 - smoothstep(-0.5, 0.5, dist);\n" +
@@ -303,11 +310,13 @@ private pure def msl_source :: string =
     "    float4 bounds;\n" +
     "    float4 uv_rect;\n" +
     "    float4 color;\n" +
+    "    float4 clip;\n" +
     "};\n" +
     "struct SpriteOut {\n" +
     "    float4 position [[position]];\n" +
     "    float2 uv;\n" +
     "    float4 color;\n" +
+    "    float4 clip;\n" +
     "};\n" +
     "vertex SpriteOut sprite_vs(\n" +
     "    uint vid [[vertex_id]],\n" +
@@ -327,12 +336,14 @@ private pure def msl_source :: string =
     "    out.position = float4(ndc, 0.0, 1.0);\n" +
     "    out.uv = sp.uv_rect.xy + unit_uv * sp.uv_rect.zw;\n" +
     "    out.color = sp.color;\n" +
+    "    out.clip = sp.clip * float4(vp.pad.x, vp.pad.y, vp.pad.x, vp.pad.y);\n" +
     "    return out;\n" +
     "}\n" +
     "fragment float4 sprite_fs(\n" +
     "    SpriteOut in [[stage_in]],\n" +
     "    texture2d<float> atlas [[texture(0)]]\n" +
     ") {\n" +
+    "    if (clipped(in.position.xy, in.clip)) { discard_fragment(); }\n" +
     "    constexpr sampler samp(mag_filter::linear, min_filter::linear, address::clamp_to_edge);\n" +
     "    float4 tex = atlas.sample(samp, in.uv);\n" +
     "    if (tex.a <= 0.002) { discard_fragment(); }\n" +
@@ -433,7 +444,7 @@ private def upload_f32 :: ref MTLDevice -> ref [f32] -> Maybe<MTLBuffer> = \devi
 
 private pure def pack_quads :: ref [Primitive.QuadInstance] -> [f32] = \quads ->
     let n = quads.length
-    let mut out: Vec<f32> = Vec.with_cap (n * 16)
+    let mut out: Vec<f32> = Vec.with_cap (n * 20)
     for i in 0 ..< n do
         let q = quads[i]
         Vec.push q.x (ref mut out)
@@ -452,11 +463,15 @@ private pure def pack_quads :: ref [Primitive.QuadInstance] -> [f32] = \quads ->
         Vec.push q.border_width (ref mut out)
         Vec.push q.pad0 (ref mut out)
         Vec.push q.pad1 (ref mut out)
+        Vec.push q.clip.x (ref mut out)
+        Vec.push q.clip.y (ref mut out)
+        Vec.push q.clip.width (ref mut out)
+        Vec.push q.clip.height (ref mut out)
     Vec.to_array out
 
 private pure def pack_sprites :: ref [Primitive.SpriteInstance] -> [f32] = \sprites ->
     let n = sprites.length
-    let mut out: Vec<f32> = Vec.with_cap (n * 12)
+    let mut out: Vec<f32> = Vec.with_cap (n * 16)
     for i in 0 ..< n do
         let sp = sprites[i]
         Vec.push sp.x (ref mut out)
@@ -471,6 +486,10 @@ private pure def pack_sprites :: ref [Primitive.SpriteInstance] -> [f32] = \spri
         Vec.push sp.g (ref mut out)
         Vec.push sp.b (ref mut out)
         Vec.push sp.a (ref mut out)
+        Vec.push sp.clip.x (ref mut out)
+        Vec.push sp.clip.y (ref mut out)
+        Vec.push sp.clip.width (ref mut out)
+        Vec.push sp.clip.height (ref mut out)
     Vec.to_array out
 
 private def stage_bitmap :: ref MTLDevice -> f64 -> own string -> ref TextSystem.Bitmap -> own GlyphAtlas -> ref mut Vec<PendingUpload> -> (GlyphAtlas * Maybe<AtlasEntry>) = \device scale key bmp atlas_in uploads ->
@@ -546,6 +565,7 @@ private def prepare_sprites :: ref MTLDevice -> f64 -> ref [Primitive.TextDrawCm
                 g: cmd.color.g,
                 b: cmd.color.b,
                 a: cmd.color.a,
+                clip: cmd.clip,
             }
             Vec.push sp (ref mut sprites)
         | Maybe.None -> ()
@@ -615,6 +635,9 @@ private def make_render_pass :: ref MTLTexture -> Color -> MTLRenderPassDescript
     MTLRenderPassColorAttachmentDescriptor.set_clear_color (ref col0) cc
     pass
 
+private pure def ratio :: i64u -> f64 -> f64 = \pixels logical ->
+    if logical > 0.0 then (pixels as f64) / logical else 1.0
+
 /// コマンドバッファ上で対象 MTLTexture へ SceneBatch の Quad およびテキスト Sprite を描画します。
 def encode :: f64 -> ref MTLCommandBuffer -> ref MTLTexture -> ref Primitive.SceneBatch -> own Renderer -> (Renderer * bool) = \scale cmd_buf target_tex scene renderer_in ->
     let (next_atlas, sprites, uploads) =
@@ -625,7 +648,9 @@ def encode :: f64 -> ref MTLCommandBuffer -> ref MTLTexture -> ref Primitive.Sce
     match MTLCommandBuffer.render_encoder cmd_buf (ref pass) with
     | Maybe.None -> (renderer, false)
     | Maybe.Some enc ->
-        let vp = [scene.viewport.width as f32, scene.viewport.height as f32, scale as f32, 0.0f]
+        let sx = ratio (MTLTexture.width target_tex) scene.viewport.width
+        let sy = ratio (MTLTexture.height target_tex) scene.viewport.height
+        let vp = [scene.viewport.width as f32, scene.viewport.height as f32, sx as f32, sy as f32]
         match upload_f32 (ref renderer.device) (ref vp) with
         | Maybe.Some vbuf ->
             draw_quads (ref renderer) (ref enc) (ref vbuf) (ref scene.quads)
@@ -666,7 +691,10 @@ def offscreen :: i64 -> i64 -> ref Primitive.SceneBatch -> own Renderer -> (Rend
         let cmd_opt = MTLCommandQueue.commandBuffer (ref renderer_in.queue)
         match (tex_opt, buf_opt, cmd_opt) with
         | (Maybe.Some tex, Maybe.Some read_buf, Maybe.Some cmd_buf) ->
-            let (renderer, ok) = encode 1.0 (ref cmd_buf) (ref tex) scene renderer_in
+            let sx = ratio w_u scene.viewport.width
+            let sy = ratio h_u scene.viewport.height
+            let scale = if sx > sy then sx else sy
+            let (renderer, ok) = encode scale (ref cmd_buf) (ref tex) scene renderer_in
             if not ok then
                 (renderer, Maybe.None)
             else
@@ -762,6 +790,7 @@ test "metal sprite renders japanese text from coretext glyph atlas" =
             origin: Geom.point 8.0 8.0,
             font_size: 28.0,
             color: Color.rgba 1.0f 1.0f 0.0f 1.0f,
+            clip: Primitive.clear(),
         }
         let scene = Primitive.SceneBatch {
             viewport: Geom.size 200.0 64.0,
@@ -782,3 +811,96 @@ test "metal sprite renders japanese text from coretext glyph atlas" =
                     else
                         ()
             assert (yellow_lit > 40)
+
+test "Scroll Clip metal quad and sprite discard outside and empty masks" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some renderer0 ->
+        let red = Color.rgba 1.0f 0.0f 0.0f 1.0f
+        let blue = Color.rgba 0.0f 0.0f 1.0f 1.0f
+        let quad = Primitive.quad (Geom.bounds 8.0 8.0 80.0 30.0) red (Color.clear()) 0.0 0.0
+            |> Primitive.clip (Maybe.Some (Geom.bounds 20.0 12.0 24.0 20.0))
+        let empty = Primitive.quad (Geom.bounds 90.0 8.0 20.0 30.0) red (Color.clear()) 0.0 0.0
+            |> Primitive.clip (Maybe.Some (Geom.bounds 90.0 8.0 0.0 20.0))
+        let text = Primitive.TextDrawCmd {
+            text: "MMMMMMMM",
+            origin: Geom.point 8.0 52.0,
+            font_size: 28.0,
+            color: Color.rgba 1.0f 1.0f 0.0f 1.0f,
+            clip: Primitive.mask (Maybe.Some (Geom.bounds 30.0 55.0 28.0 25.0)),
+        }
+        let scene = Primitive.SceneBatch {
+            viewport: Geom.size 128.0 96.0,
+            clear_color: blue,
+            quads: [quad, empty],
+            texts: [text],
+        }
+        let (_renderer1, px_opt) = renderer0 |> offscreen 128 96 (ref scene)
+        match px_opt with
+        | Maybe.None -> assert false
+        | Maybe.Some pixels ->
+            let outside = (20 * 128 + 10) * 4
+            let inside = (20 * 128 + 25) * 4
+            let blank = (15 * 128 + 95) * 4
+            assert (pixels[outside] > 200uy && pixels[outside + 2] < 30uy)
+            assert (pixels[inside + 2] > 200uy && pixels[inside] < 30uy)
+            assert (pixels[blank] > 200uy && pixels[blank + 2] < 30uy)
+            let mut lit = 0
+            let mut outside_lit = 0
+            for y in 45 ..< 90 do
+                for x in 8 ..< 110 do
+                    let idx = (y * 128 + x) * 4
+                    if pixels[idx + 2] > 80uy && pixels[idx + 1] > 80uy && pixels[idx] < 20uy then
+                        if x >= 30 && x < 58 && y >= 55 && y < 80 then lit += 1 else outside_lit += 1
+                    else
+                        ()
+            assert (lit > 20)
+            assert (outside_lit == 0)
+
+test "Scroll Clip metal masks scale to offscreen target dimensions" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some renderer0 ->
+        let red = Color.rgba 1.0f 0.0f 0.0f 1.0f
+        let blue = Color.rgba 0.0f 0.0f 1.0f 1.0f
+        let quad = Primitive.quad (Geom.bounds 0.0 0.0 100.0 30.0) red (Color.clear()) 0.0 0.0
+            |> Primitive.clip (Maybe.Some (Geom.bounds 20.0 5.0 20.0 20.0))
+        let text = Primitive.TextDrawCmd {
+            text: "MMMMMM",
+            origin: Geom.point 0.0 30.0,
+            font_size: 16.0,
+            color: Color.rgba 1.0f 1.0f 0.0f 1.0f,
+            clip: Primitive.mask (Maybe.Some (Geom.bounds 20.0 30.0 20.0 20.0)),
+        }
+        let scene = Primitive.SceneBatch {
+            viewport: Geom.size 100.0 50.0,
+            clear_color: blue,
+            quads: [quad],
+            texts: [text],
+        }
+        let (renderer1, px_opt) = renderer0 |> offscreen 200 100 (ref scene)
+        match px_opt with
+        | Maybe.None -> assert false
+        | Maybe.Some pixels ->
+            let outside = (30 * 200 + 30) * 4
+            let inside = (30 * 200 + 50) * 4
+            assert (pixels[outside] > 200uy && pixels[outside + 2] < 30uy)
+            assert (pixels[inside + 2] > 200uy && pixels[inside] < 30uy)
+            let mut lit = 0
+            let mut outside_lit = 0
+            for y in 60 ..< 100 do
+                for x in 0 ..< 200 do
+                    let idx = (y * 200 + x) * 4
+                    if pixels[idx + 2] > 80uy && pixels[idx + 1] > 80uy && pixels[idx] < 20uy then
+                        if x >= 40 && x < 80 then lit += 1 else outside_lit += 1
+                    else
+                        ()
+            assert (lit > 10 && outside_lit == 0)
+        let (_renderer2, px_opt2) = renderer1 |> offscreen 200 50 (ref scene)
+        match px_opt2 with
+        | Maybe.None -> assert false
+        | Maybe.Some pixels ->
+            let inside = (15 * 200 + 50) * 4
+            let outside = (28 * 200 + 50) * 4
+            assert (pixels[inside + 2] > 200uy && pixels[inside] < 30uy)
+            assert (pixels[outside] > 200uy && pixels[outside + 2] < 30uy)

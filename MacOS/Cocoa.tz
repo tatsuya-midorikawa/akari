@@ -136,6 +136,7 @@ extern class main NSResponder : NSObject {
     acceptsFirstResponder :: unit -> bool
     "mouseDown:" mouse_down :: ref NSEvent -> unit
     "keyDown:" key_down :: ref NSEvent -> unit
+    "scrollWheel:" scroll_wheel :: ref NSEvent -> unit
 }
 
 @trusted

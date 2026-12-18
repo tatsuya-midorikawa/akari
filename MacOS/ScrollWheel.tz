@@ -1,0 +1,36 @@
+namespace Akari::MacOS
+
+using Akari
+
+@trusted
+@link(framework = "AppKit")
+private extern "NSEvent" class main WheelEvent : Cocoa.NSEvent {
+    scrollingDeltaX :: unit -> f64
+    scrollingDeltaY :: unit -> f64
+    hasPreciseScrollingDeltas :: unit -> bool
+}
+
+private const LINE: f64 = 16.0
+
+/// AppKit のウィンドウ下原点座標を論理上原点へ変換します。
+pure def point :: f64 -> Cocoa.NSPoint -> Geom.Point = \height pt ->
+    Geom.point pt.x (height - pt.y)
+
+/// ホイールの行単位またはトラックパッドの点単位をコンテンツ位置の差分へ変換します。
+pure def delta :: bool -> f64 -> f64 -> Geom.Point = \precise x y ->
+    let step = if precise then 1.0 else LINE
+    Geom.point (0.0 - x * step) (0.0 - y * step)
+
+/// AppKit のホイールイベントを論理ピクセルの差分へ変換します。
+def event :: ref Cocoa.NSEvent -> Geom.Point = \ev ->
+    let wheel: Maybe<WheelEvent> = ObjC.downcast ev
+    match wheel with
+    | Maybe.None -> Geom.point 0.0 0.0
+    | Maybe.Some e ->
+        let precise = WheelEvent.hasPreciseScrollingDeltas (ref e)
+        delta precise (WheelEvent.scrollingDeltaX (ref e)) (WheelEvent.scrollingDeltaY (ref e))
+
+test "Scroll Clip wheel converts AppKit coordinates and line deltas" =
+    assert (point 100.0 (Cocoa.point 12.0 20.0) == Geom.point 12.0 80.0)
+    assert (delta false 1.0 (- 2.0) == Geom.point (- 16.0) 32.0)
+    assert (delta true (- 3.5) 4.0 == Geom.point 3.5 (- 4.0))

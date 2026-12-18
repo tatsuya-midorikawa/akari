@@ -53,6 +53,37 @@ pure def contains :: Point -> Bounds -> bool = \pt b ->
     && pt.x <= b.origin.x + b.size.width
     && pt.y <= b.origin.y + b.size.height
 
+/// 矩形がピクセルを持たないかを返します。
+pure def is_empty :: ref Bounds -> bool = \b ->
+    b.size.width <= 0.0 || b.size.height <= 0.0
+
+/// 2 つの矩形の交差を返します。交差がない場合は空の矩形を返します。
+pure def intersect :: Bounds -> Bounds -> Bounds = \a b ->
+    let x = if a.origin.x > b.origin.x then a.origin.x else b.origin.x
+    let y = if a.origin.y > b.origin.y then a.origin.y else b.origin.y
+    let ar = a.origin.x + a.size.width
+    let br = b.origin.x + b.size.width
+    let ab = a.origin.y + a.size.height
+    let bb = b.origin.y + b.size.height
+    let right = if ar < br then ar else br
+    let bottom = if ab < bb then ab else bb
+    let w = if right > x then right - x else 0.0
+    let h = if bottom > y then bottom - y else 0.0
+    bounds x y w h
+
+/// 点が矩形の左上境界を含み、右下境界を含まないかを返します。
+pure def inside :: Point -> ref Bounds -> bool = \pt b ->
+    pt.x >= b.origin.x
+    && pt.y >= b.origin.y
+    && pt.x < b.origin.x + b.size.width
+    && pt.y < b.origin.y + b.size.height
+
+/// 既存のクリップがあれば矩形との交差を取り、なければ矩形をクリップにします。
+pure def clip :: Maybe<Bounds> -> Bounds -> Maybe<Bounds> = \current b ->
+    match current with
+    | Maybe.None -> Maybe.Some b
+    | Maybe.Some outer -> Maybe.Some (intersect outer b)
+
 /// 余白分だけ内側へ縮小した Bounds を返します。
 pure def inset :: Edges -> Bounds -> Bounds = \e b ->
     let nx = b.origin.x + e.left
@@ -68,3 +99,16 @@ test "bounds contains and inset" =
     assert (not (outer |> contains (point 5.0 25.0)))
     assert (inner.origin.x == 18.0 && inner.origin.y == 26.0)
     assert (inner.size.width == 84.0 && inner.size.height == 48.0)
+
+test "Scroll Clip geometry intersects nested and disjoint bounds" =
+    let outer = bounds 10.0 20.0 100.0 60.0
+    let inner = bounds 30.0 10.0 30.0 40.0
+    let crossed = intersect outer inner
+    assert (crossed == bounds 30.0 20.0 30.0 30.0)
+    assert (intersect inner outer == crossed)
+    assert (inside (point 30.0 20.0) (ref crossed))
+    assert (not (inside (point 60.0 30.0) (ref crossed)))
+    let disjoint = intersect outer (bounds 110.0 20.0 20.0 10.0)
+    assert (is_empty (ref disjoint))
+    assert (clip (Maybe.Some outer) inner == Maybe.Some crossed)
+    assert (clip Maybe.None outer == Maybe.Some outer)

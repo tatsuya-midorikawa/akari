@@ -1,0 +1,115 @@
+namespace Akari
+
+/// マウスおよびスクロールの背面要素への透過を制御します。
+union HitboxBehavior =
+    | Normal
+    | BlockMouse
+    | BlockMouseExceptScroll
+    deriving (Eq, Display)
+
+/// 要素 ID ごとのスクロール位置をフレーム間で保持します。
+record State {
+    offsets: HashMap<string, Geom.Point>,
+}
+
+/// 空のスクロール状態を返します。
+pure def empty :: State =
+    State { offsets: HashMap.empty() }
+
+/// スクロール状態を複製し、ホストとドライバで共有できる形にします。
+def clone :: ref State -> State = \state ->
+    let offsets = HashMap.fold (\acc key value ->
+        HashMap.insert $"{key}" (Geom.point value.x value.y) acc) (HashMap.empty()) (ref state.offsets)
+    State { offsets: offsets }
+
+private pure def axis :: f64 -> f64 -> f64 = \value max ->
+    if value < 0.0 then 0.0
+    elif value > max then max
+    else value
+
+/// 現在の位置をコンテンツ長の上下限へクランプします。
+pure def clamp :: Geom.Size -> Geom.Size -> Geom.Point -> Geom.Point = \viewport content offset ->
+    let max_x = if content.width > viewport.width then content.width - viewport.width else 0.0
+    let max_y = if content.height > viewport.height then content.height - viewport.height else 0.0
+    Geom.point (axis offset.x max_x) (axis offset.y max_y)
+
+/// 要素 ID の位置を返します。未記録なら原点を返します。
+pure def get :: ref string -> ref State -> Geom.Point = \id state ->
+    match HashMap.get $"{id}" (ref state.offsets) with
+    | Maybe.Some pt -> Geom.point pt.x pt.y
+    | Maybe.None -> Geom.point 0.0 0.0
+
+/// 要素 ID の位置を保存し、コンテンツ長の上下限へクランプします。
+pure def set :: own string -> Geom.Size -> Geom.Size -> Geom.Point -> own State -> State = \id viewport content offset state ->
+    if id == "" then state
+    else
+        let pt = clamp viewport content offset
+        { state with offsets = state.offsets |> HashMap.insert id pt }
+
+/// ホイール差分を適用し、位置が変わったかを返します。
+pure def wheel :: own string -> Geom.Size -> Geom.Size -> Geom.Point -> own State -> (State * bool) = \id viewport content delta state ->
+    let prev = get (ref id) (ref state)
+    let base = clamp viewport content prev
+    let pt = Geom.point (base.x + delta.x) (base.y + delta.y)
+    let clamped = clamp viewport content pt
+    let changed = id != "" && clamped != prev
+    (set id viewport content clamped state, changed)
+
+/// 現在のクリップと要素境界の両方に点が含まれるかを返します。
+pure def hit :: Geom.Point -> Maybe<Geom.Bounds> -> Geom.Bounds -> bool = \pt clip bounds ->
+    if not (bounds |> Geom.contains pt) then
+        false
+    else
+        match clip with
+        | Maybe.None -> true
+        | Maybe.Some rect -> Geom.inside pt (ref rect)
+
+/// マウスまたはスクロールの背面要素への透過を止めるかを返します。
+pure def blocks :: bool -> HitboxBehavior -> bool = \wheel_event behavior ->
+    match behavior with
+    | Normal -> false
+    | BlockMouse -> true
+    | BlockMouseExceptScroll -> not wheel_event
+
+test "Scroll Clip hitbox excludes outside and honors mouse and scroll blocking" =
+    let rect = Geom.bounds 10.0 20.0 30.0 40.0
+    assert (hit (Geom.point 15.0 25.0) (Maybe.Some rect) rect)
+    assert (not (hit (Geom.point 5.0 25.0) (Maybe.Some rect) rect))
+    assert (not (hit (Geom.point 40.0 25.0) (Maybe.Some rect) (Geom.bounds 0.0 0.0 100.0 100.0)))
+    assert (not (hit (Geom.point 10.0 20.0) (Maybe.Some (Geom.bounds 10.0 20.0 0.0 0.0)) rect))
+    assert (not (blocks false HitboxBehavior.Normal))
+    assert (not (blocks true HitboxBehavior.Normal))
+    assert (blocks false HitboxBehavior.BlockMouse)
+    assert (blocks true HitboxBehavior.BlockMouse)
+    assert (blocks false HitboxBehavior.BlockMouseExceptScroll)
+    assert (not (blocks true HitboxBehavior.BlockMouseExceptScroll))
+
+test "Scroll offsets clamp and persist across frames by element id" =
+    let viewport = Geom.size 100.0 50.0
+    let content = Geom.size 160.0 140.0
+    let state0 = empty()
+    let state1 = set "first" viewport content (Geom.point 80.0 120.0) state0
+    let state2 = set "second" viewport content (Geom.point (- 10.0) 30.0) state1
+    assert (get "first" (ref state2) == Geom.point 60.0 90.0)
+    assert (get "second" (ref state2) == Geom.point 0.0 30.0)
+    let (state3, changed) = wheel "first" viewport content (Geom.point (- 15.0) 20.0) state2
+    assert changed
+    assert (get "first" (ref state3) == Geom.point 45.0 90.0)
+    let (state4, changed_again) = wheel "first" viewport content (Geom.point 30.0 20.0) state3
+    assert changed_again
+    assert (get "first" (ref state4) == Geom.point 60.0 90.0)
+    let (state5, no_change) = wheel "first" viewport content (Geom.point 30.0 20.0) state4
+    assert (not no_change)
+    assert (get "first" (ref state5) == Geom.point 60.0 90.0)
+    assert (get "missing" (ref state5) == Geom.point 0.0 0.0)
+    assert (clamp viewport (Geom.size 20.0 10.0) (Geom.point 10.0 20.0) == Geom.point 0.0 0.0)
+    let (state6, anonymous) = wheel "" viewport content (Geom.point 10.0 10.0) state5
+    assert (not anonymous)
+    assert (get "first" (ref state6) == Geom.point 60.0 90.0)
+
+test "Scroll Clip wheel clamps stale offsets before applying deltas" =
+    let viewport = Geom.size 100.0 50.0
+    let initial = set "box" viewport (Geom.size 100.0 150.0) (Geom.point 0.0 80.0) (empty())
+    let (next, changed) = wheel "box" viewport (Geom.size 100.0 70.0) (Geom.point 0.0 (- 5.0)) initial
+    assert changed
+    assert (get "box" (ref next) == Geom.point 0.0 15.0)

@@ -1,6 +1,31 @@
 namespace Akari
 
-/// GPU 転送用の矩形・枠線・角丸インスタンス（64 バイト、16 バイト境界整合）です。
+/// GPU 転送用の矩形クリップです。負の幅はマスクなしを表します。
+@c_layout
+record ContentMask {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+} deriving (Eq, Display)
+
+/// クリップしないマスクを返します。
+pure def clear :: ContentMask =
+    ContentMask { x: 0.0, y: 0.0, width: -1.0, height: -1.0 }
+
+/// 論理矩形から GPU 用マスクを構築します。矩形がなければクリップしません。
+pure def mask :: Maybe<Geom.Bounds> -> ContentMask = \rect ->
+    match rect with
+    | Maybe.None -> clear()
+    | Maybe.Some b ->
+        ContentMask {
+            x: b.origin.x as f32,
+            y: b.origin.y as f32,
+            width: b.size.width as f32,
+            height: b.size.height as f32,
+        }
+
+/// GPU 転送用の矩形・枠線・角丸インスタンス（80 バイト、16 バイト境界整合）です。
 @c_layout
 record QuadInstance {
     x: f32,
@@ -19,9 +44,10 @@ record QuadInstance {
     border_width: f32,
     pad0: f32,
     pad1: f32,
+    clip: ContentMask,
 } deriving (Eq, Display)
 
-/// GPU 転送用のテクスチャアトラス・スプライトインスタンス（48 バイト、16 バイト境界整合）です。
+/// GPU 転送用のテクスチャアトラス・スプライトインスタンス（64 バイト、16 バイト境界整合）です。
 @c_layout
 record SpriteInstance {
     x: f32,
@@ -36,6 +62,7 @@ record SpriteInstance {
     g: f32,
     b: f32,
     a: f32,
+    clip: ContentMask,
 } deriving (Eq, Display)
 
 /// テキストレンダラへ渡す 1 行分の描画コマンドです。
@@ -44,6 +71,7 @@ record TextDrawCmd {
     origin: Geom.Point,
     font_size: f64,
     color: Color,
+    clip: ContentMask,
 } deriving (Eq, Display)
 
 /// 1 フレーム分の描画シーンデータです。
@@ -73,7 +101,12 @@ pure def quad :: Geom.Bounds -> Color -> Color -> f64 -> f64 -> QuadInstance = \
         border_width: bd_w as f32,
         pad0: 0.0,
         pad1: 0.0,
+        clip: clear(),
     }
+
+/// Quad に論理矩形のクリップを設定します。
+pure def clip :: Maybe<Geom.Bounds> -> QuadInstance -> QuadInstance = \rect q ->
+    { q with clip = mask rect }
 
 private def push_box_quad :: ref Focus.Id -> ref Flex.PlacedBox -> ref mut Vec<QuadInstance> -> unit = \focus b quads ->
     let focused = b.is_focused_input || (deref focus != "" && b.focus == deref focus)
@@ -84,7 +117,7 @@ private def push_box_quad :: ref Focus.Id -> ref Flex.PlacedBox -> ref mut Vec<Q
         else
             b.style.border_width
     if Color.is_visible b.style.background || (bd_w > 0.0 && Color.is_visible bd_col) then
-        let q = quad b.bounds b.style.background bd_col b.style.corner_radius bd_w
+        let q = quad b.bounds b.style.background bd_col b.style.corner_radius bd_w |> clip b.clip
         Vec.push q quads
     else
         ()
@@ -97,7 +130,7 @@ private def push_marked :: own (f64 -> i64 -> ref string -> f64) -> ref Flex.Pla
             let x1 = t.bounds.origin.x + adv t.font_size (mloc + mlen) (ref t.text)
             let uy = t.bounds.origin.y + t.font_size * 1.2
             let uw = if x1 - x0 < 2.0 then 2.0 else x1 - x0
-            let q = quad (Geom.bounds x0 uy uw 2.0) (Color.hex 0xfbbf24) (Color.clear()) 1.0 0.0
+            let q = quad (Geom.bounds x0 uy uw 2.0) (Color.hex 0xfbbf24) (Color.clear()) 1.0 0.0 |> clip t.clip
             Vec.push q quads
         else
             ()
@@ -112,7 +145,7 @@ private def push_caret :: own (f64 -> i64 -> ref string -> f64) -> ref Flex.Plac
             else
                 t.bounds.origin.x + adv t.font_size cidx (ref t.text)
         let crect = Geom.bounds cx t.bounds.origin.y 2.0 (t.font_size * 1.25)
-        let q = quad crect (Color.hex 0x38bdf8) (Color.clear()) 1.0 0.0
+        let q = quad crect (Color.hex 0x38bdf8) (Color.clear()) 1.0 0.0 |> clip t.clip
         Vec.push q quads
     | Maybe.None -> ()
 
@@ -130,6 +163,7 @@ def compile :: Color -> own (f64 -> i64 -> ref string -> f64) -> ref Flex.Layout
                 origin: t.bounds.origin,
                 font_size: t.font_size,
                 color: t.color,
+                clip: mask t.clip,
             }
             Vec.push cmd (ref mut texts)
         else
