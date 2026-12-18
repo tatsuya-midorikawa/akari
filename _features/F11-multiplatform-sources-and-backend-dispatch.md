@@ -5,6 +5,7 @@
 - **規模**: S
 - **フェーズ**: Phase 5
 - **依存**: F04（および Tsuzuri 本体の E31・E32）
+- **親**: [FW01](FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 1）
 - **状態**: todo
 - **影響範囲**: `Tsuzuri.toml`, `Akari.tz`, `Windows/.gitkeep`（またはスタブ）, `Linux/.gitkeep`（またはスタブ）, `_examples/counter_ime/Tsuzuri.toml`, `_examples/counter_ime/Main.tz`, `_scripts/run-e2e.sh`, `_scripts/run-e2e.ps1`
 

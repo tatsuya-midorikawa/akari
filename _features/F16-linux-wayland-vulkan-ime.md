@@ -5,6 +5,7 @@
 - **規模**: L
 - **フェーズ**: Phase 5
 - **依存**: F05, F06, F07, F08, F10, F11
+- **親**: [FW01](FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 4）
 - **状態**: todo
 - **影響範囲**: `Linux/*.tz`, `Runtime/*.tz`, `Akari.tz`, `_scripts/run-e2e.sh`
 

@@ -4,7 +4,16 @@
 
 - **状態**: `todo`（未着手）/ `doing`（実装中）/ `done`（完了）/ `blocked`（依存待ち）/ `rejected`（見送り）
 - **優先度**: `P0`（Phase 1 最小縦断スライス）/ `P1`（Phase 2 基本対話・並行処理）/ `P2`（Phase 3 実用ウィジェット）/ `P3`（Phase 5 他 OS バックエンド）
-- **規模**: `S`（1〜2 日）/ `M`（3〜5 日）/ `L`（1〜2 週）
+- **規模**: `S`（1〜2 日）/ `M`（3〜5 日）/ `L`（1〜2 週）/ `XL`（Wave の親チケットだけ。子チケットの規模の合計）
+- **ID**: `F`（機能）/ `FW`（Wave。実装単位の親チケット。その Wave の子チケットをすべて依存に持つ）
+
+## Wave（実装単位の親チケット）
+
+実装は Wave 単位で進めます。親チケットはその Wave の子チケットをすべて依存に持ち、次の Wave の子チケットは前の Wave の親チケットに依存させます。子チケットの行は下の Phase ごとの表と [_performances/README.md](../_performances/README.md) にあります。
+
+| ID | チケット | 優先度 | 規模 | 依存 | 状態 |
+| --- | --- | --- | --- | --- | --- |
+| FW01 | [Wave 1: Phase 2・3 の機能を macOS で実装し、Windows・Linux のバックエンドへ広げる（`PX01`・`F05`〜`F16` の一括実装）](FW01-wave1-phase2-3-features-and-windows-linux-backends.md) | P1 | XL | PX01, F05〜F16 | todo |
 
 ## Phase 1: 最小縦断スライス（macOS カウンター＋日本語単行入力）
 

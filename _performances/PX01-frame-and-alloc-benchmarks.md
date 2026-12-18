@@ -4,6 +4,7 @@
 - **優先度**: P1
 - **規模**: S
 - **依存**: F04
+- **親**: [FW01](../_features/FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 1）
 - **状態**: todo
 - **影響範囲**: `_bench/*.tz`, `_scripts/run-e2e.sh`
 
