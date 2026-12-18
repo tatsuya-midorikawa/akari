@@ -36,4 +36,10 @@ tsuzuri build . --emit tzlib -o target/akari.tzlib
 
 # サンプルアプリの対話ウィンドウ起動 (macOS Apple Silicon)
 tsuzuri run _examples/counter_ime
+
+# コンソールを開かずに起動する macOS アプリバンドル
+tsuzuri build _examples/counter_ime --emit app -o target/counter_ime.app
+open target/counter_ime.app
 ```
+
+通常の `tsuzuri build` は単体の実行ファイルを出力します。Finder で `Main` を開くとターミナルが起動し、そのウィンドウを閉じるとアプリも終了します。GUI だけで起動するには、`--emit app` で作成した `.app` を Finder または `open` で開いてください。`--emit app` に対応する Tsuzuri が必要です。

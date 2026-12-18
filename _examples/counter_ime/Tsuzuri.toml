@@ -8,3 +8,7 @@ akari = { path = "../..", capabilities = ["ffi"] }
 
 [capabilities]
 allow = ["env", "ffi"]
+
+[macos]
+bundle_id = "io.github.tatsuya-midorikawa.akari.counter-ime"
+name = "akari Counter & Japanese IME"
