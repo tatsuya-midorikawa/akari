@@ -12,6 +12,7 @@ else
     echo "error: tsuzuri compiler binary not found" >&2
     exit 1
 fi
+export TSUZURI_BIN
 
 echo "[1/6] Formatting & API style check (all .tz files)"
 sh "$ROOT_DIR/_scripts/check-api-style.sh"
@@ -34,5 +35,6 @@ mkdir -p "$ROOT_DIR/target"
 "$TSUZURI_BIN" build "$ROOT_DIR/_examples/counter_ime" -O3 -o "$ROOT_DIR/target/counter_ime_e2e"
 "$ROOT_DIR/target/counter_ime_e2e" --e2e-smoke
 rm -f "$ROOT_DIR/target/counter_ime_e2e"
+node "$ROOT_DIR/_scripts/slot.mjs" -- node "$ROOT_DIR/_scripts/test-effect.mjs"
 
 echo "All checks and E2E regression tests passed."

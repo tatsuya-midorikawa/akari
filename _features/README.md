@@ -28,9 +28,9 @@
 
 | ID | チケット | 優先度 | 規模 | 依存 | 状態 |
 | --- | --- | --- | --- | --- | --- |
-| F05 | [FocusId フォーカス遷移・Capture/Bubble 伝播・キーバインド解決](F05-focus-and-key-dispatch.md) | P1 | M | F04 | todo |
-| F06 | [ContentMask 矩形クリップとマウスホイールスクロール](F06-clip-and-scroll.md) | P1 | M | F04 | todo |
-| F07 | [Effect.after タイマーと Effect.spawn バックグラウンド処理](F07-timers-and-worker-effects.md) | P1 | M | F04 | todo |
+| F05 | [FocusId フォーカス遷移・Capture/Bubble 伝播・キーバインド解決](_completed/F05-focus-and-key-dispatch.md) | P1 | M | F04 | done |
+| F06 | [ContentMask 矩形クリップとマウスホイールスクロール](_completed/F06-clip-and-scroll.md) | P1 | M | F04 | done |
+| F07 | [Effect.after タイマーと Effect.spawn バックグラウンド処理](_completed/F07-timers-and-worker-effects.md) | P1 | M | F04 | done |
 
 ## Phase 3: 実用ウィジェットと描画プリミティブの拡張
 

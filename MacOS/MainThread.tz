@@ -1,0 +1,23 @@
+namespace Akari::MacOS
+
+using Akari
+
+/// 処理を macOS のメインディスパッチキューへ配送します。
+def post :: own Owned.Function<unit, unit> -> unit = \f ->
+    std::MainThread.post f
+
+/// 指定ミリ秒後に処理を macOS のメインディスパッチキューへ配送します。
+def after :: i64 -> own Owned.Function<unit, unit> -> unit = \ms f ->
+    if ms <= 0 then
+        std::MainThread.post f
+    elif ms > 9223372036854775807 / 1000000 then
+        std::MainThread.after 9223372036854775807 f
+    else
+        std::MainThread.after (ms * 1000000) f
+
+/// macOS のメインスレッドへ配送する Effect 用スケジューラを返します。
+def scheduler :: unit -> PlatformScheduler = \() ->
+    PlatformScheduler {
+        post: Owned.function post,
+        after: Owned.function (\(ms, f) -> after ms f),
+    }

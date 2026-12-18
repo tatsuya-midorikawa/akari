@@ -8,13 +8,15 @@
 - **C ラッパー不要のネイティブ GPU / OS 連携**: Tsuzuri の `extern class`・`extern class export`・`@c_layout` を用いて、AppKit・Metal・CoreText・`NSTextInputClient` を Tsuzuri コードのみで接続しています。
 - **日本語 IME 対応**: UTF-16 ベースの `string` と `NSTextInputClient` の同期プロトコルにより、かな漢字変換の未確定下線・変換候補ウィンドウ位置決め・絵文字サロゲートペア編集を処理します。
 - **ヘッドレス検証と実 GPU E2E テスト**: OS ウィンドウを開かない決定論的シミュレータ `Sim` と、実 Metal テクスチャ読み戻しおよび実 `NSWindow` 上での E2E スモーク検証を備えています。
+- **フォーカス・キー・スクロール**: `FocusId` によるフォーカス保持、Tab 移動、Capture / Bubble キー伝播、矩形クリップ、スクロール位置の保持を提供します。
+- **タイマーとバックグラウンド処理**: `Effect.after` と `Effect.spawn` で遅延メッセージとバックグラウンド処理結果をメインスレッドへ配送します。
 
 ## ディレクトリ構成
 
 - `Akari.tz` / `Core/`: 幾何型・色・`Style`・宣言的 UI ツリー `Node<'msg>`（`Node.map` 対応）
 - `Layout/`: 純粋 Flexbox レイアウト計算
 - `Scene/`: GPU 転送用 `@c_layout` インスタンス（`QuadInstance` / `SpriteInstance`）生成
-- `Runtime/`: UTF-16 `ImeState` と MVU セッション管理
+- `Runtime/`: UTF-16 `ImeState`、MVU セッション管理、フォーカス・スクロール・副作用
 - `MacOS/`: AppKit ウィンドウ・Metal シェーダ / グリフアトラス・CoreText・`NSTextInputClient` 実装
 - `Sim/`: ヘッドレス UI シミュレータ
 - `_examples/counter_ime/`: カウンターと日本語単行入力のサンプルアプリケーション

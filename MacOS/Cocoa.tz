@@ -203,6 +203,7 @@ extern class main NSWindow : NSResponder {
 @link(framework = "AppKit")
 extern class main NSApplication : NSResponder {
     class sharedApplication :: unit -> Self
+    keyWindow :: unit -> Maybe<NSWindow>
     "setActivationPolicy:" set_activation_policy :: i64 -> bool
     "setDelegate:" set_delegate :: Maybe<ref ObjC.Object> -> unit
     "activateIgnoringOtherApps:" activate_ignoring_other_apps :: bool -> unit

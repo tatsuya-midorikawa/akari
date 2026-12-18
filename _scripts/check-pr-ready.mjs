@@ -14,7 +14,8 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const USAGE = 'usage: node scripts/check-pr-ready.mjs [--base REF] [--list]';
 const node = (...args) => ({ command: process.execPath, args });
-const slot = (...args) => node('scripts/slot.mjs', '--', ...args);
+const script = path => existsSync(resolve(root, '_scripts', path)) ? `_scripts/${path}` : `scripts/${path}`;
+const slot = (...args) => node(script('slot.mjs'), '--', ...args);
 // On Windows `npm` is a batch file, which only a shell can start.
 const npm = (...args) => ({ command: 'npm', args, cwd: 'vsc', shell: process.platform === 'win32' });
 
@@ -44,6 +45,7 @@ export function areas(files) {
         // The unit tests of `vsc/` also compare its keyword and module lists with these two files.
         vsc: any(/^vsc\/|^src\/lexer\.rs$|^crates\/tsuzuri-stdlib\/src\/lib\.rs$/),
         platforms: any(/^(?:\.github\/workflows|scripts\/toolchain|vsc\/scripts)\/|^vsc\/package\.json$|^tests\/(?:platforms|features)\.mjs$/),
+        akari: any(/\.tz$|^Tsuzuri\.toml$/),
     };
 }
 
@@ -54,22 +56,23 @@ export function areas(files) {
 export function selectChecks({ files, removed = [], compiler = null }) {
     const touched = areas([...files, ...removed]);
     const checks = [
-        { name: 'repo-kb build', ...node('scripts/repo-kb.mjs', 'build') },
+        { name: 'repo-kb build', ...node(script('repo-kb.mjs'), 'build') },
         { name: 'repo-kb warnings', manifest: 'target/repo-kb/manifest.json' },
-        { name: 'repo-kb verify', ...node('scripts/repo-kb.mjs', 'verify') },
-        { name: 'GUIDE-LITE references', ...node('scripts/check-guide-lite.mjs') },
+        { name: 'repo-kb verify', ...node(script('repo-kb.mjs'), 'verify') },
     ];
+    if (existsSync(resolve(root, '_features/GUIDE-LITE.md'))) checks.push({ name: 'GUIDE-LITE references', ...node(script('check-guide-lite.mjs')) });
     // Links into `docs/benchmarks.md` (the check of `docs.yml`) and into every Markdown file that the change edits,
     // moves or deletes: a link to a moved ticket or to a renamed heading is reported here.
-    const pages = [...new Set(['docs/benchmarks.md', ...[...files, ...removed].filter(file => file.endsWith('.md'))])];
-    checks.push({ name: 'links', ...node('scripts/check-links.mjs', ...pages.flatMap(page => ['--into', page])) });
+    const pages = [...new Set([...(existsSync(resolve(root, 'docs/benchmarks.md')) ? ['docs/benchmarks.md'] : []), ...[...files, ...removed].filter(file => file.endsWith('.md'))])];
+    if (pages.length) checks.push({ name: 'links', ...node(script('check-links.mjs'), ...pages.flatMap(page => ['--into', page])) });
+    if (touched.akari) checks.push({ name: 'akari API style', command: 'sh', args: [script('check-api-style.sh')] });
     if (touched.rust) {
         checks.push({ name: 'cargo fmt', command: 'cargo', args: ['fmt', '--all', '--', '--check'] });
         checks.push({ name: 'cargo clippy', ...slot('cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--', '-D', 'warnings') });
     }
     if (touched.runtime) checks.push({ name: 'runtime includes', command: 'sh', args: ['scripts/check-runtime-includes.sh'] });
     if (touched.tensor) checks.push({ name: 'tensor operators', ...node('scripts/gen-tensor-operators.mjs', '--check') });
-    if (touched.docs) {
+    if (touched.docs && existsSync(resolve(root, 'Cargo.toml'))) {
         // The generated blocks come from the compiler: build the dev binary so that a stale one is never read.
         if (!compiler) checks.push({ name: 'dev binary', ...slot('cargo', 'build', '--locked') });
         const env = { TSUZURI_BIN: compiler ?? resolve(root, 'target/debug', process.platform === 'win32' ? 'tsuzuri.exe' : 'tsuzuri') };
@@ -79,7 +82,7 @@ export function selectChecks({ files, removed = [], compiler = null }) {
     if (touched.vsc) {
         for (const script of ['check-types', 'lint', 'test:unit']) checks.push({ name: `vsc ${script}`, ...npm('run', script) });
     }
-    if (touched.platforms) checks.push({ name: 'platform contracts', ...node('tests/platforms.mjs') });
+    if (touched.platforms && existsSync(resolve(root, 'tests/platforms.mjs'))) checks.push({ name: 'platform contracts', ...node('tests/platforms.mjs') });
     for (const [pattern, suite] of SCRIPT_SUITES) {
         if ([...files, ...removed].some(file => pattern.test(file))) checks.push({ name: suite.args.at(-1), ...suite });
     }

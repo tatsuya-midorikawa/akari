@@ -1,0 +1,92 @@
+namespace Akari
+
+private def call_fx :: i64 -> own 'fx -> ref Effect.RuntimeSink<'msg> -> unit = \token fx sink ->
+    let mut args = Vec.of_array [fx]
+    let args_ref = ref mut args
+    let result = token |> Anchor.read_shared (\(store: ref Mutex<Vec<Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit>>>) ->
+        Mutex.with_lock store (\fns ->
+            if Vec.len fns > 0 then
+                match Vec.pop_mut args_ref with
+                | Maybe.Some value -> Owned.call (Vec.at 0 fns) (value, sink)
+                | Maybe.None -> ()
+            else
+                ()))
+    match result with
+    | Result.Ok () -> ()
+    | Result.Error _ -> assert false
+
+private def call_update :: i64 -> own 'msg -> own 'state -> ('state * ['fx]) = \token msg state ->
+    let mut args = Vec.of_array [(msg, state)]
+    let args_ref = ref mut args
+    let result = token |> Anchor.read_shared (\(store: ref Mutex<Vec<Owned.Function<('msg * 'state), ('state * ['fx])>>>) ->
+        Mutex.with_lock store (\fns ->
+            if Vec.len fns > 0 then
+                match Vec.pop_mut args_ref with
+                | Maybe.Some pair -> Maybe.Some (Owned.call (Vec.at 0 fns) pair)
+                | Maybe.None -> Maybe.None
+            else
+                Maybe.None))
+    match result with
+    | Result.Ok (Maybe.Some out) -> out
+    | _ ->
+        assert false
+        match Vec.pop_mut (ref mut args) with
+        | Maybe.Some (_, st) -> (st, [])
+        | Maybe.None -> unreachable ()
+
+private def apply_msg :: i64 -> ref Owned.Function<('msg * 'state), ('state * ['fx])> -> ref Owned.Function<'fx, unit> -> own 'msg -> unit = \state_tok upd_ref fx_ref msg ->
+    let mut args = Vec.of_array [msg]
+    let args_ref = ref mut args
+    let mut fxs: Vec<'fx> = Vec.empty()
+    let fxs_ref = ref mut fxs
+    let _ = state_tok |> Anchor.update (\(st: 'state) ->
+        match Vec.pop_mut args_ref with
+        | Maybe.Some m ->
+            let (next, effects) = Owned.call upd_ref (m, st)
+            deref fxs_ref = Vec.of_array effects
+            next
+        | Maybe.None -> st)
+    while not (Vec.is_empty (ref fxs)) do
+        match Vec.pop_mut (ref mut fxs) with
+        | Maybe.Some fx -> Owned.call fx_ref fx
+        | Maybe.None -> ()
+
+private def apply_msgs :: i64 -> ref Owned.Function<('msg * 'state), ('state * ['fx])> -> ref Owned.Function<'fx, unit> -> own Vec<'msg> -> unit = \state_tok upd_ref fx_ref messages ->
+    let mut src = messages
+    let mut rev: Vec<'msg> = Vec.empty()
+    while not (Vec.is_empty (ref src)) do
+        match Vec.pop_mut (ref mut src) with
+        | Maybe.Some msg -> Vec.push msg (ref mut rev)
+        | Maybe.None -> ()
+    while not (Vec.is_empty (ref rev)) do
+        match Vec.pop_mut (ref mut rev) with
+        | Maybe.Some msg -> apply_msg state_tok upd_ref fx_ref msg
+        | Maybe.None -> ()
+
+/// 副作用ハンドラへ共有配送先を注入し、配送済みメッセージを処理するドライバを生成します。
+def create :: own Effect.RuntimeSink<'msg> -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Owned.Function<(f64 * string), Geom.Size> -> own Owned.Function<(f64 * i64 * string), f64> -> own Owned.Function<(f64 * f64 * string), i64> -> own Program<'state, 'msg, 'fx> -> (Anchor<'state> * Owned.Function<SessionDriver.Command, SessionDriver.Response> * Owned.Function<unit, i64>) = \sink fx_fn measure_fn advance_fn index_fn prog ->
+    let handler_sink = Effect.share (ref sink)
+    let pump_sink = Effect.share (ref sink)
+    let drain_sink = Effect.share (ref sink)
+    let fx_store = Anchor.create_shared (Mutex.create (Vec.of_array [fx_fn]))
+    let fx_tok = Anchor.shared_token (ref fx_store)
+    let upd_store = Anchor.create_shared (Mutex.create (Vec.of_array [prog.update]))
+    let upd_tok = Anchor.shared_token (ref upd_store)
+    let handler = Owned.function (\fx -> call_fx fx_tok fx (ref handler_sink))
+    let effects: Owned.Function<'fx, unit> = Owned.function (\fx -> call_fx fx_tok fx (ref pump_sink))
+    let pump_update: Owned.Function<('msg * 'state), ('state * ['fx])> = Owned.function (\(msg, st) -> call_update upd_tok msg st)
+    let base_prog = Program {
+        initial: prog.initial,
+        update: Owned.function (\(msg, st) -> call_update upd_tok msg st),
+        view: prog.view,
+    }
+    let (state_anchor, base) = SessionDriver.create handler measure_fn advance_fn index_fn base_prog
+    let state_tok = Anchor.token (ref state_anchor)
+    let pump = Owned.function (\() ->
+        let _ = Anchor.shared_token (ref fx_store)
+        let _ = Anchor.shared_token (ref upd_store)
+        let messages = Vec.of_array (Effect.drain (ref drain_sink))
+        let count = Vec.len (ref messages)
+        apply_msgs state_tok (ref pump_update) (ref effects) messages
+        count)
+    (state_anchor, base, pump)

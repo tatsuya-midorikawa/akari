@@ -8,6 +8,7 @@ export const DEFERRED_HOTSPOTS = [
     '_features/GUIDE.md',
     '_features/README.md',
     '_perfs/README.md',
+    '_performances/README.md',
     'docs/architecture.md',
     'docs/benchmarks.md',
     'docs/language.md',
@@ -149,7 +150,7 @@ export function ticketCodeFiles(ticket) {
         .map(normalizeSpec)
         .filter(path => {
             const plain = stripTrailingSlash(path);
-            return plain && !HOTSPOT_SET.has(plain) && !plain.startsWith('_features/') && !plain.startsWith('_perfs/');
+            return plain && !HOTSPOT_SET.has(plain) && !plain.startsWith('_features/') && !plain.startsWith('_perfs/') && !plain.startsWith('_performances/');
         });
     return [...new Set(raw)].sort(cmp);
 }
@@ -159,6 +160,7 @@ export function ticketHotspotFiles(ticket) {
     const hotspots = new Set(raw.filter(path => HOTSPOT_SET.has(path)));
     if (ticket.path.startsWith('_features/')) hotspots.add('_features/README.md');
     if (ticket.path.startsWith('_perfs/')) hotspots.add('_perfs/README.md');
+    if (ticket.path.startsWith('_performances/')) hotspots.add('_performances/README.md');
     if (raw.some(path => path.startsWith('docs/language/') || path === 'docs/language')) hotspots.add('docs/language.md');
     if (raw.some(path => path.startsWith('docs/architecture/') || path === 'docs/architecture')) hotspots.add('docs/architecture.md');
     return [...hotspots].sort(cmp);

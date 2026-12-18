@@ -7,7 +7,7 @@
 | 優先度 | P1（子チケットは P1 が 4 件、P2 が 4 件、P3 が 5 件。最初に実装する `PX01` と Phase 2 の 3 件が P1） |
 | 規模 | XL（子チケット 13 件：`PX01` S・`F05` M・`F06` M・`F07` M・`F08` M・`F09` M・`F10` L・`F11` S・`F12` M・`F13` M・`F14` M・`F15` M・`F16` L。macOS・Windows・Linux の 3 つの環境を使い、トレインは 4 本） |
 | フェーズ | Phase 2・Phase 3・Phase 5（`PX01` は Phase 4 のキャッシュ最適化の要否を決める計測） |
-| 依存 | [F04](_completed/F04-macos-ime-and-counter-app.md)（done）, [PX01](../_performances/PX01-frame-and-alloc-benchmarks.md), [F05](F05-focus-and-key-dispatch.md), [F06](F06-clip-and-scroll.md), [F07](F07-timers-and-worker-effects.md), [F08](F08-multiline-text-input-and-clipboard.md), [F09](F09-uniform-list-and-anchored-overlay.md), [F10](F10-extended-scene-primitives-and-animation.md), [F11](F11-multiplatform-sources-and-backend-dispatch.md), [F12](F12-windows-win32-window-and-d3d11-quad.md), [F13](F13-windows-directwrite-glyph-atlas-and-sprite.md), [F14](F14-windows-imm32-ime-and-clipboard.md), [F15](F15-windows-extended-primitives-and-animation.md), [F16](F16-linux-wayland-vulkan-ime.md) |
+| 依存 | [F04](_completed/F04-macos-ime-and-counter-app.md)（done）, [PX01](../_performances/PX01-frame-and-alloc-benchmarks.md), [F05](_completed/F05-focus-and-key-dispatch.md), [F06](_completed/F06-clip-and-scroll.md), [F07](_completed/F07-timers-and-worker-effects.md), [F08](F08-multiline-text-input-and-clipboard.md), [F09](F09-uniform-list-and-anchored-overlay.md), [F10](F10-extended-scene-primitives-and-animation.md), [F11](F11-multiplatform-sources-and-backend-dispatch.md), [F12](F12-windows-win32-window-and-d3d11-quad.md), [F13](F13-windows-directwrite-glyph-atlas-and-sprite.md), [F14](F14-windows-imm32-ime-and-clipboard.md), [F15](F15-windows-extended-primitives-and-animation.md), [F16](F16-linux-wayland-vulkan-ime.md) |
 | 後続 | – |
 | 関連 | Tsuzuri の `PW05`（Wave 5。`[sources]`（`E31`）と `@cfg`（`E32`）を入れた。`F11` の前提）, Tsuzuri の `GA43`（ホストと違うターゲットの `-O0` の `build`・`test` が知識グラフを書き換える。未完了。D5 で `--no-kg` を付ける理由）, Tsuzuri の `G70`（バッチトレイン） |
 | 子チケット | PX01・F05・F06・F07・F08・F09・F10・F11・F12・F13・F14・F15・F16（`PX01` は `_performances/`、ほかの 12 件は `_features/` にある） |
@@ -62,9 +62,9 @@
 | ID | 内容 | Phase | 優先 | 規模 | 依存 | 検証する環境 |
 | --- | --- | --- | --- | --- | --- | --- |
 | [PX01](../_performances/PX01-frame-and-alloc-benchmarks.md) | フレーム処理・レイアウト・確保の計測基盤 | 4 の判断 | P1 | S | F04 | macOS |
-| [F05](F05-focus-and-key-dispatch.md) | フォーカス遷移・Capture／Bubble 伝播・キーバインド | 2 | P1 | M | F04 | macOS |
-| [F06](F06-clip-and-scroll.md) | `ContentMask` のクリップとホイールスクロール | 2 | P1 | M | F04 | macOS |
-| [F07](F07-timers-and-worker-effects.md) | `Effect.after` タイマーと `Effect.spawn` | 2 | P1 | M | F04 | macOS |
+| [F05](_completed/F05-focus-and-key-dispatch.md) | フォーカス遷移・Capture／Bubble 伝播・キーバインド | 2 | P1 | M | F04 | macOS |
+| [F06](_completed/F06-clip-and-scroll.md) | `ContentMask` のクリップとホイールスクロール | 2 | P1 | M | F04 | macOS |
+| [F07](_completed/F07-timers-and-worker-effects.md) | `Effect.after` タイマーと `Effect.spawn` | 2 | P1 | M | F04 | macOS |
 | [F08](F08-multiline-text-input-and-clipboard.md) | 複数行 `TextInput`・範囲選択・クリップボード | 3 | P2 | M | F05, F06 | macOS |
 | [F09](F09-uniform-list-and-anchored-overlay.md) | `UniformList` と `Anchored` | 3 | P2 | M | F06 | macOS |
 | [F10](F10-extended-scene-primitives-and-animation.md) | `Shadow`・`Underline`・`Path`・画像 Sprite・アニメーション | 3 | P2 | L | F03, F07 | macOS |
@@ -179,9 +179,9 @@ SHA-256 `979d5f6b…` のビルドで、`03ae9bf` の akari を検査しまし�
 | --- | --- | --- | --- | --- | --- |
 | 1 | 1 | [PX01](../_performances/PX01-frame-and-alloc-benchmarks.md) | 計測基盤 | S | `tsuzuri bench . --samples 21 --allocs` で、100・1,000 ノードのツリーの構築・`Flex.compute`・`Primitive.compile` を測れる |
 | 1 | 2 | [F11](F11-multiplatform-sources-and-backend-dispatch.md) | `[sources]` と `@cfg` | S | `Tsuzuri.toml` の `[sources]`、`Windows/`・`Linux/`、`Akari.run`・`Akari.run_fx` の OS ごとの切り替え、`_scripts/run-e2e.ps1` |
-| 1 | 3 | [F05](F05-focus-and-key-dispatch.md) | フォーカス・キー | M | `FocusId`・`KeyContext`、Tab／Shift+Tab、Capture／Bubble、ショートカット |
-| 1 | 4 | [F06](F06-clip-and-scroll.md) | クリップ・スクロール | M | `ContentMask`、`HitboxBehavior`、ホイールスクロール、`Sim.scroll` |
-| 1 | 5 | [F07](F07-timers-and-worker-effects.md) | タイマー・ワーカー | M | `Effect.after`・`Effect.spawn`、`PlatformScheduler`、`Sim.advance` |
+| 1 | 3 | [F05](_completed/F05-focus-and-key-dispatch.md) | フォーカス・キー | M | `FocusId`・`KeyContext`、Tab／Shift+Tab、Capture／Bubble、ショートカット |
+| 1 | 4 | [F06](_completed/F06-clip-and-scroll.md) | クリップ・スクロール | M | `ContentMask`、`HitboxBehavior`、ホイールスクロール、`Sim.scroll` |
+| 1 | 5 | [F07](_completed/F07-timers-and-worker-effects.md) | タイマー・ワーカー | M | `Effect.after`・`Effect.spawn`、`PlatformScheduler`、`Sim.advance` |
 | 2 | 6 | [F08](F08-multiline-text-input-and-clipboard.md) | 複数行入力 | M | 複数行 `TextInput`、範囲選択、Copy／Cut／Paste |
 | 2 | 7 | [F09](F09-uniform-list-and-anchored-overlay.md) | 仮想リスト | M | `UniformList`、`Anchored` |
 | 2 | 8 | [F10](F10-extended-scene-primitives-and-animation.md) | 拡張描画 | L | `Shadow`・`Underline`・`Path`・`PolychromeSprite`、`Animation` |

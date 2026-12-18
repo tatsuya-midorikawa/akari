@@ -4,6 +4,7 @@ using Akari
 
 private record DriverBox {
     driver: Owned.Function<SessionDriver.Command, SessionDriver.Response>,
+    pump: Vec<Owned.Function<unit, i64>>,
 }
 
 private record HostState {
@@ -33,6 +34,12 @@ private def invoke_driver :: i64 -> own SessionDriver.Command -> Maybe<SessionDr
         | Maybe.None -> Maybe.None) with
     | Result.Ok res -> res
     | Result.Error _ -> Maybe.None
+
+private def invoke_pump :: i64 -> i64 = \driver_tok ->
+    match driver_tok |> Anchor.read (\(b: ref DriverBox) ->
+        if Vec.len (ref b.pump) > 0 then Owned.call (Vec.at 0 (ref b.pump)) () else 0) with
+    | Result.Ok count -> count
+    | Result.Error _ -> 0
 
 @trusted
 extern "NSTextInputClient" protocol NSTextInputClient {
@@ -490,10 +497,37 @@ private def make_macos_driver :: own Owned.Function<'fx, unit> -> own Program<'s
     let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> TextSystem.index_at sz x (ref s))
     prog |> SessionDriver.create fx_fn mfn afn ifn
 
+private def make_effect_driver :: Send<'msg> => own Effect.RuntimeSink<'msg> -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Program<'state, 'msg, 'fx> -> (Anchor<'state> * Owned.Function<SessionDriver.Command, SessionDriver.Response> * Owned.Function<unit, i64>) = \sink fx_fn prog ->
+    let mfn = Owned.function (\((sz: f64), (s: string)) -> TextSystem.measure sz (ref s))
+    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> TextSystem.advance sz idx (ref s))
+    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> TextSystem.index_at sz x (ref s))
+    prog |> EffectDriver.create sink fx_fn mfn afn ifn
+
+private def set_holder :: i64 -> i64 -> i64 -> i64 -> unit = \host driver view holder ->
+    let _ = holder |> Anchor.read_shared (\(shared: ref Mutex<(i64 * i64 * i64)>) ->
+        Mutex.with_lock shared (\tokens -> deref tokens = (host, driver, view)))
+
+private def pump_redraw :: i64 -> unit = \holder ->
+    let tokens =
+        match holder |> Anchor.read_shared (\(shared: ref Mutex<(i64 * i64 * i64)>) ->
+            Mutex.with_lock shared (\value -> deref value)) with
+        | Result.Ok pair -> pair
+        | Result.Error _ -> (0, 0, 0)
+    match tokens with
+    | (host, driver, view) ->
+        if host == 0 || driver == 0 || view == 0 then
+            ()
+        else
+            let count = invoke_pump driver
+            if count > 0 then
+                let _ = view |> Anchor.read (\(current: ref AkariView) -> redraw current host)
+            else
+                ()
+
 /// macOS デスクトップウィンドウを開き、クローズされるまでイベントループを駆動します。
 def run :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> i32 = \opts fx_fn prog ->
     let (state_anchor, driver) = make_macos_driver fx_fn prog
-    let driver_anchor = Anchor.create (DriverBox { driver: driver })
+    let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.empty() })
     let driver_tok = Anchor.token (ref driver_anchor)
     match init_window_parts (ref opts) 0 driver_tok with
     | Maybe.None -> 1
@@ -506,6 +540,39 @@ def run :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state,
         teardown_window (ref win) (ref view) (ref delegate)
         let _ = Anchor.token (ref driver_anchor)
         let _ = Anchor.token (ref state_anchor)
+        0
+
+/// 副作用ハンドラへ配送先を注入し、バックグラウンド結果で UI を再描画します。
+def run_effect :: Send<'msg> => WindowOptions -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Program<'state, 'msg, 'fx> -> i32 = \opts fx_fn prog ->
+    let holder: Anchor.Shared<Mutex<(i64 * i64 * i64)>> = Anchor.create_shared (Mutex.create (0, 0, 0))
+    let holder_tok = Anchor.shared_token (ref holder)
+    let notify = Owned.function (\() ->
+        std::MainThread.post (Owned.function (\() -> pump_redraw holder_tok)))
+    let sink = Effect.sink_notify notify (MainThread.scheduler ())
+    let (state_anchor, driver, pump) = make_effect_driver (Effect.share (ref sink)) fx_fn prog
+    let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.of_array [pump] })
+    let driver_tok = Anchor.token (ref driver_anchor)
+    match init_window_parts (ref opts) 0 driver_tok with
+    | Maybe.None ->
+        Effect.close (ref sink)
+        1
+    | Maybe.Some (app, win, view, delegate, host_anchor) ->
+        let tok = Anchor.token (ref host_anchor)
+        let view_anchor = Anchor.create (ObjC.retain (ref view))
+        let view_tok = Anchor.token (ref view_anchor)
+        set_holder tok driver_tok view_tok holder_tok
+        Cocoa.NSWindow.make_key_and_order_front (ref win) Maybe.None
+        Cocoa.NSApplication.activate_ignoring_other_apps (ref app) true
+        pump_redraw holder_tok
+        let _ = redraw (ref view) tok
+        Cocoa.NSApplication.run (ref app)
+        set_holder 0 0 0 holder_tok
+        Effect.close (ref sink)
+        teardown_window (ref win) (ref view) (ref delegate)
+        let _ = Anchor.token (ref driver_anchor)
+        let _ = Anchor.token (ref state_anchor)
+        let _ = Anchor.token (ref view_anchor)
+        let _ = Anchor.shared_token (ref holder)
         0
 
 private def locate_element :: i64 -> own string -> Maybe<Geom.Point> = \tok target_id ->
@@ -561,7 +628,7 @@ private def read_focus :: i64 -> Focus.Id = \token ->
 /// 実 NSWindow・Metal・NSTextInputClient を駆動する自動 E2E スモーク検証を実行します。
 def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> own string -> own string -> own string -> own string -> own (ref 'state -> bool) -> bool = \opts fx_fn prog btn_id input_id marked commit verify ->
     let (state_anchor, driver) = make_macos_driver fx_fn prog
-    let driver_anchor = Anchor.create (DriverBox { driver: driver })
+    let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.empty() })
     let driver_tok = Anchor.token (ref driver_anchor)
     match init_window_parts (ref opts) 2 driver_tok with
     | Maybe.None -> false

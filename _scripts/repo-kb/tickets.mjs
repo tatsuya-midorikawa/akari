@@ -12,7 +12,7 @@ export const ROLES = {
     spec: ['仕様', '確定した仕様', '確定した API と意味', '実装仕様', '現在の構文', '結果を消す・出さない判定', '現行の判定'],
     design: ['設計', '解決方針', '直し方', '修正方針', '仮説', '推定される原因'],
     steps: ['実装手順', '進め方', '調査と修正の手順'], tests: ['テスト計画'], docs: ['ドキュメント'],
-    accept: ['受け入れ条件'], pitfalls: ['落とし穴'], nongoals: ['対象外'],
+    accept: ['受け入れ条件', '完了条件'], pitfalls: ['落とし穴'], nongoals: ['対象外'],
     decisions: ['決定事項', '未決事項', '決定事項の結果'], needs: ['前提とする他チケットのインターフェース'],
     gives: ['他チケットへの提供インターフェース', '他チケットへ提供するインターフェース', '後続に提供するインターフェース'],
 };
@@ -69,11 +69,12 @@ export function parseTicket(ctx, path, completed) {
     if (!heading || heading[1] !== id) warn(`ticket_id_mismatch ${path}`);
     const table = tables(md).find(t => t.header.join('|') === '項目|内容');
     const meta = new Map();
+    if (!table) for (const m of text.matchAll(/^- \*\*([^*]+)\*\*:\s*(.+)$/gm)) meta.set(m[1], m[2]);
     for (const row of table?.rows ?? []) {
         const name = row[0].replace(/（実装時）$/, '');
         if (!meta.has(name)) meta.set(name, row.slice(1).join('|'));
     }
-    if (!table) warn(`ticket_table_missing ${path}`);
+    if (!table && !meta.size) warn(`ticket_table_missing ${path}`);
     if (table) for (const field of ['ID', '優先度', '規模', '依存', '状態']) {
         if (!meta.has(field)) warn(`ticket_field_missing ${id}: ${field}`);
     }
@@ -82,7 +83,7 @@ export function parseTicket(ctx, path, completed) {
     const size = /(?<![A-Za-z])(XL|S|M|L)(?![A-Za-z])/.exec(sizeRaw)?.[1] ?? null;
     const stateRaw = meta.get('状態') ?? '';
     const stateCell = /^(todo|doing|done|blocked|rejected)/.exec(stateRaw)?.[1] ?? 'unknown';
-    if (table) {
+    if (table || meta.size) {
         if (!priority) warn(`ticket_field_invalid ${id}: priority`);
         if (!size) warn(`ticket_field_invalid ${id}: size`);
         if (stateCell === 'unknown') warn(`ticket_field_invalid ${id}: state`);
@@ -98,7 +99,7 @@ export function parseTicket(ctx, path, completed) {
         state_cell: stateCell, state_raw: take(stateRaw, 160),
         deps: parseDeps(depsRaw, ctx.ticketIds, dep => warn(`dep_unknown ${id}: ${dep}`)),
         deps_raw: take(depsRaw, 600), followers_raw: take(meta.get('後続') ?? '', 600),
-        files: parseFilesCell(meta.get('主な影響ファイル') ?? '', ctx),
+        files: parseFilesCell(meta.get('主な影響ファイル') ?? meta.get('影響範囲') ?? '', ctx),
         refs: mentions(text, ctx, id), appendices: [], chars: cp(text),
         headings: md.headings.filter(h => h.level === 2 || h.level === 3).slice(0, 300),
     };
