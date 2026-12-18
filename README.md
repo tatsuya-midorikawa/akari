@@ -31,6 +31,9 @@ sh _scripts/check-api-style.sh
 # フォーマット・API 規約検査・静的検査・単体テスト(-O0/-O3)・E2E スモーク検証の一括実行
 sh _scripts/run-e2e.sh
 
+# ライブラリを .tzlib として出力
+tsuzuri build . --emit tzlib -o target/akari.tzlib
+
 # サンプルアプリの対話ウィンドウ起動 (macOS Apple Silicon)
 tsuzuri run _examples/counter_ime
 ```

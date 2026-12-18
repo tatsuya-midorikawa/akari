@@ -3,5 +3,11 @@ name = "akari"
 version = "0.1.0"
 namespace = "Akari"
 
+# Build: tsuzuri build . --emit tzlib
+[sources]
+common = ["*"]
+excludes = ["_examples", "_features", "_performances", "_scripts", "target"]
+macos = ["MacOS"]
+
 [capabilities]
 allow = ["ffi"]

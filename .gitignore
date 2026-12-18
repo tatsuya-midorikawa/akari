@@ -6,3 +6,5 @@
 *.dll
 *.app/
 .DS_Store
+_examples/counter_ime/.tsuzuri/bin/Main
+**/.tsuzuri
