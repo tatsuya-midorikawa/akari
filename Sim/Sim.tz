@@ -4,6 +4,7 @@ namespace Akari
 record Session<'state, 'fx> {
     state: 'state,
     ime: ImeState,
+    focus: Focus.Id,
     viewport: Geom.Size,
     pending_effects: Vec<'fx>,
 }
@@ -14,14 +15,20 @@ def boot :: Geom.Size -> own ('state * ['fx]) -> Session<'state, 'fx> = \vp init
     Session {
         state: st,
         ime: ImeState.empty(),
+        focus: "",
         viewport: vp,
         pending_effects: Vec.of_array fxs,
     }
 
+private def frame :: own (ref 'state -> Node<'msg>) -> ref Session<'state, 'fx> -> (Flex.Layout<'msg> * Focus.Registry) = \view_fn sim ->
+    let (node, registry) = Focus.scan (view_fn (ref sim.state))
+    let layout = node |> Flex.compute Flex.measure (ref sim.ime) sim.viewport |> Flex.focus $"{sim.focus}"
+    (layout, registry)
+
 /// 現在の状態から GPU 描画用 SceneBatch を構築します。
 def scene :: own (ref 'state -> Node<'msg>) -> ref Session<'state, 'fx> -> Primitive.SceneBatch = \view_fn sim ->
-    let tree = view_fn (ref sim.state)
-    let layout = tree |> Flex.compute Flex.measure (ref sim.ime) sim.viewport
+    let (layout, registry) = frame view_fn sim
+    let _ = registry
     Primitive.compile (Color.hex 0x0f172a) Flex.advance (ref layout)
 
 /// 指定 ID の要素の中心座標を返します。
@@ -86,6 +93,20 @@ private def step_msg :: own ('msg -> 'state -> ('state * ['fx])) -> own 'msg -> 
         Vec.push fx (ref mut pending)
     { sim with state = next_state, pending_effects = pending }
 
+private def step_msgs :: own ('msg -> 'state -> ('state * ['fx])) -> own Vec<'msg> -> own Session<'state, 'fx> -> Session<'state, 'fx> = \update_fn messages sim ->
+    let mut src = messages
+    let mut rev: Vec<'msg> = Vec.empty()
+    while not (Vec.is_empty (ref src)) do
+        match Vec.pop_mut (ref mut src) with
+        | Maybe.Some msg -> Vec.push msg (ref mut rev)
+        | Maybe.None -> ()
+    let mut next = sim
+    while not (Vec.is_empty (ref rev)) do
+        match Vec.pop_mut (ref mut rev) with
+        | Maybe.Some msg -> next = step_msg update_fn msg next
+        | Maybe.None -> ()
+    next
+
 private def apply_committed :: own (ref 'state -> Node<'msg>) -> own ('msg -> 'state -> ('state * ['fx])) -> ref string -> own string -> own Session<'state, 'fx> -> Session<'state, 'fx> = \view_fn update_fn focused committed sim ->
     let tree = view_fn (ref sim.state)
     let layout = tree |> Flex.compute Flex.measure (ref sim.ime) sim.viewport
@@ -93,23 +114,50 @@ private def apply_committed :: own (ref 'state -> Node<'msg>) -> own ('msg -> 's
     | Maybe.Some msg -> step_msg update_fn msg sim
     | Maybe.None -> sim
 
+private def sync_focus :: own Node<'msg> -> ref Session<'state, 'fx> -> (Focus.Id * ImeState) = \node sim ->
+    if ImeState.is_marked (ref sim.ime) then
+        ($"{sim.focus}", ImeState.clone (ref sim.ime))
+    else
+        let (_, tree) = Focus.scan node
+        Focus.sync (ref tree) $"{sim.focus}" (ImeState.clone (ref sim.ime))
+
 /// 指定座標をクリックし、前面優先ヒットテストでフォーカス変更および Click イベントを発火します。
 def click :: own (ref 'state -> Node<'msg>) -> own ('msg -> 'state -> ('state * ['fx])) -> Geom.Point -> own Session<'state, 'fx> -> Session<'state, 'fx> = \view_fn update_fn pt sim ->
-    let tree = view_fn (ref sim.state)
-    let layout = tree |> Flex.compute Flex.measure (ref sim.ime) sim.viewport
-    let (click_msg, focus_tgt) = hit_slots pt layout.slots
+    let (layout, registry) = frame view_fn (ref sim)
+    let boxes = layout.boxes
+    let (click_msg, _) = hit_slots pt layout.slots
+    let target = Focus.hit pt (\i ->
+        if i < boxes.length then Maybe.Some boxes[i].bounds else Maybe.None) (ref registry)
     let sim1 =
-        match focus_tgt with
-        | Maybe.Some (fid, cur_val) -> { sim with ime = sim.ime |> ImeState.focus fid cur_val }
+        match target with
+        | Maybe.Some t ->
+            let (fid, ime) = Focus.select (ref t) sim.ime
+            { sim with focus = fid, ime = ime }
         | Maybe.None -> sim
     match click_msg with
     | Maybe.Some msg -> step_msg update_fn msg sim1
     | Maybe.None -> sim1
 
+/// キーを送信し、Tab・Shift+Tab とコンテキスト付きショートカットを処理します。
+def key :: own (ref 'state -> Node<'msg>) -> own ('msg -> 'state -> ('state * ['fx])) -> Focus.Key -> own Session<'state, 'fx> -> Session<'state, 'fx> = \view_fn update_fn k sim ->
+    let node = view_fn (ref sim.state)
+    let result = Focus.press k $"{sim.focus}" sim.ime node
+    let next = { sim with focus = result.focus, ime = result.ime }
+    let updated = step_msgs update_fn result.outcome.messages next
+    let updated_node = view_fn (ref updated.state)
+    let (fid, ime) = sync_focus updated_node (ref updated)
+    { updated with focus = fid, ime = ime }
+
+/// Tab または Shift+Tab を送信し、宣言順の対話対象へ移動します。
+def tab :: own (ref 'state -> Node<'msg>) -> own ('msg -> 'state -> ('state * ['fx])) -> bool -> own Session<'state, 'fx> -> Session<'state, 'fx> = \view_fn update_fn back sim ->
+    let k = if back then Focus.shift (Focus.key Focus.TAB) else Focus.key Focus.TAB
+    key view_fn update_fn k sim
+
 /// フォーカス中の入力欄へ IME 未確定文字列を設定します。
 def mark :: own string -> own Session<'state, 'fx> -> Session<'state, 'fx> = \marked sim ->
     let n = marked.length
-    { sim with ime = sim.ime |> ImeState.mark marked n 0 ImeState.NOT_FOUND 0ul }
+    if sim.ime.focused_id == "" then sim
+    else { sim with ime = sim.ime |> ImeState.mark marked n 0 ImeState.NOT_FOUND 0ul }
 
 /// フォーカス中の入力欄へ確定文字列を挿入し、Input ハンドラ経由で状態を更新します。
 def commit :: own (ref 'state -> Node<'msg>) -> own ('msg -> 'state -> ('state * ['fx])) -> own string -> own Session<'state, 'fx> -> Session<'state, 'fx> = \view_fn update_fn text sim ->
@@ -133,3 +181,51 @@ def range_bounds :: own (ref 'state -> Node<'msg>) -> i64 -> i64 -> ref Session<
     let tree = view_fn (ref sim.state)
     let layout = tree |> Flex.compute Flex.measure (ref sim.ime) sim.viewport
     Primitive.range_bounds Flex.advance (ref sim.ime.focused_id) loc len (ref layout)
+
+private pure def button_view :: ref i64 -> Node<i64> = \_ ->
+    Node.col [Node.button "go" "Go" 1]
+
+private pure def button_update :: i64 -> i64 -> (i64 * [unit]) = \msg state ->
+    (state + msg, [])
+
+private pure def distinct_view :: ref i64 -> Node<i64> = \_ ->
+    Node.col [
+        Node.button "layout" "Go" 1 |> Node.focus "keyboard",
+        Node.col [] |> Node.id "keyboard",
+    ]
+
+private union KeyMsg = Clear
+
+private pure def key_view :: ref string -> Node<KeyMsg> = \state ->
+    Node.col [Node.input "in" "" $"{state}"]
+    |> Node.bind Focus.Phase.Bubble "" (Focus.key Focus.K |> Focus.cmd) Clear
+
+private pure def key_update :: KeyMsg -> string -> (string * [unit]) = \msg _ ->
+    match msg with
+    | Clear -> ("", [])
+
+test "focus Sim renders a visible indicator for keyboard-focused buttons" =
+    let sim0: Session<i64, unit> = boot (Geom.size 100.0 100.0) (0, [])
+    let sim1 = sim0 |> tab button_view button_update false
+    assert (sim1.focus == "go")
+    let batch = scene button_view (ref sim1)
+    assert (batch.quads.length == 1)
+    let quad = ref batch.quads[0]
+    let cyan = Color.hex 0x38bdf8
+    assert (quad.border_width == 2.0 && quad.border_r == cyan.r && quad.border_g == cyan.g && quad.border_b == cyan.b)
+
+test "focus Sim renders the focus ID independently of layout IDs" =
+    let sim0: Session<i64, unit> = boot (Geom.size 100.0 100.0) (0, [])
+    let sim1 = sim0 |> tab distinct_view button_update false
+    assert (sim1.focus == "keyboard")
+    let batch = scene distinct_view (ref sim1)
+    assert (batch.quads.length == 1)
+    let quad = ref batch.quads[0]
+    assert (quad.border_width == 2.0)
+
+test "focus Sim synchronizes IME after key handlers update the model" =
+    let sim0: Session<string, unit> = boot (Geom.size 100.0 100.0) ("old", [])
+    let sim1 = sim0 |> click key_view key_update (Geom.point 10.0 10.0)
+    assert (sim1.ime.buffer == "old")
+    let sim2 = sim1 |> key key_view key_update (Focus.key Focus.K |> Focus.cmd)
+    assert (sim2.state == "" && sim2.ime.buffer == "")

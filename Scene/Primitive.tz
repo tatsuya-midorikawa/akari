@@ -75,10 +75,11 @@ pure def quad :: Geom.Bounds -> Color -> Color -> f64 -> f64 -> QuadInstance = \
         pad1: 0.0,
     }
 
-private def push_box_quad :: ref Flex.PlacedBox -> ref mut Vec<QuadInstance> -> unit = \b quads ->
-    let bd_col = if b.is_focused_input then Color.hex 0x38bdf8 else b.style.border_color
+private def push_box_quad :: ref Focus.Id -> ref Flex.PlacedBox -> ref mut Vec<QuadInstance> -> unit = \focus b quads ->
+    let focused = b.is_focused_input || (deref focus != "" && b.focus == deref focus)
+    let bd_col = if focused then Color.hex 0x38bdf8 else b.style.border_color
     let bd_w =
-        if b.is_focused_input && b.style.border_width < 2.0 then
+        if focused && b.style.border_width < 2.0 then
             2.0
         else
             b.style.border_width
@@ -120,7 +121,7 @@ def compile :: Color -> own (f64 -> i64 -> ref string -> f64) -> ref Flex.Layout
     let mut quads: Vec<QuadInstance> = Vec.empty()
     let mut texts: Vec<TextDrawCmd> = Vec.empty()
     for bi in 0 ..< layout.boxes.length do
-        push_box_quad (ref layout.boxes[bi]) (ref mut quads)
+        push_box_quad (ref layout.focus) (ref layout.boxes[bi]) (ref mut quads)
     for ti in 0 ..< layout.texts.length do
         let t = ref layout.texts[ti]
         if t.text != "" then

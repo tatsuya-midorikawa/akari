@@ -3,6 +3,7 @@ namespace Akari
 /// レイアウト計算後の矩形要素です。
 record PlacedBox {
     id: string,
+    focus: Focus.Id,
     bounds: Geom.Bounds,
     style: Style,
     is_focused_input: bool,
@@ -34,6 +35,7 @@ record Layout<'msg> {
     boxes: [PlacedBox],
     texts: [PlacedText],
     slots: Vec<Slot<'msg>>,
+    focus: Focus.Id,
 }
 
 private pure def char_advance :: i16u -> f64 -> f64 = \unit sz ->
@@ -65,21 +67,25 @@ private union MeasuredNode<'msg> =
     | MEmpty of Geom.Size
     | MText of (Geom.Size * Node.TextData)
     | MInput of (Geom.Size * Node.InputData<'msg>)
-    | MBox of (Geom.Size * Style * string * Vec<Node.Event<'msg>> * Vec<MeasuredNode<'msg>>)
+    | MBox of (Geom.Size * Style * string * Vec<Node.Event<'msg>> * Vec<MeasuredNode<'msg>> * BoxMeta)
+
+private record BoxMeta {
+    focus: Focus.Id,
+}
 
 private pure def measured_size_grow :: ref MeasuredNode<'msg> -> (Geom.Size * f64) = \mnode ->
     match mnode with
     | MEmpty sz -> (sz, 0.0)
     | MText (sz, d) -> (sz, d.style.flex_grow)
     | MInput (sz, { style = st }) -> (sz, st.flex_grow)
-    | MBox (sz, st, _, _, _) -> (sz, st.flex_grow)
+    | MBox (sz, st, _, _, _, _) -> (sz, st.flex_grow)
 
 private pure def measured_explicit :: ref MeasuredNode<'msg> -> (Maybe<f64> * Maybe<f64> * bool) = \mnode ->
     match mnode with
     | MEmpty _ -> (Maybe.None, Maybe.None, false)
     | MText (_, d) -> (d.style.width, d.style.height, false)
     | MInput (_, { style = st }) -> (st.width, st.height, true)
-    | MBox (_, st, _, _, _) -> (st.width, st.height, true)
+    | MBox (_, st, _, _, _, _) -> (st.width, st.height, true)
 
 private def reverse_nodes :: own Vec<Node<'msg>> -> Vec<Node<'msg>> = \src_in ->
     let mut src = src_in
@@ -157,7 +163,7 @@ private def rec measure_box :: own (f64 -> ref string -> Geom.Size) -> ref ImeSt
             (cross_max + pad.left + pad.right, main_sum + gaps + pad.top + pad.bottom)
     let w = Maybe.or auto_w st.width
     let h = Maybe.or auto_h st.height
-    MBox (Geom.size w h, st, d.id, d.events, kids)
+    MBox (Geom.size w h, st, d.id, d.events, kids, BoxMeta { focus: d.focus })
 
 private def push_events :: own string -> bool -> own string -> Geom.Bounds -> own Vec<Node.Event<'msg>> -> own Vec<Slot<'msg>> -> Vec<Slot<'msg>> = \slot_id is_input cur_val b evs slots ->
     let mut src = evs
@@ -185,6 +191,7 @@ private def place_input :: ref ImeState -> Geom.Bounds -> own Node.InputData<'ms
     let val = if active then $"{ime.buffer}" else d.value
     let pb = PlacedBox {
         id: $"{d.id}",
+        focus: if d.focus == "" then $"{d.id}" else $"{d.focus}",
         bounds: rect,
         style: d.style,
         is_focused_input: active,
@@ -261,11 +268,12 @@ private def rec place_measured :: ref ImeState -> Geom.Bounds -> own MeasuredNod
             }
             { acc_in with texts = acc_in.texts |> Vec.add pt }
     | MInput (_, d) -> place_input ime rect d acc_in
-    | MBox (_, st, node_id, evs, kids) -> place_box ime rect st node_id evs kids acc_in
+    | MBox (_, st, node_id, evs, kids, meta) -> place_box ime rect st node_id evs kids $"{meta.focus}" acc_in
 
-private def rec place_box :: ref ImeState -> Geom.Bounds -> Style -> own string -> own Vec<Node.Event<'msg>> -> own Vec<MeasuredNode<'msg>> -> own LayoutAcc<'msg> -> LayoutAcc<'msg> = \ime rect st node_id evs kids acc_in ->
+private def rec place_box :: ref ImeState -> Geom.Bounds -> Style -> own string -> own Vec<Node.Event<'msg>> -> own Vec<MeasuredNode<'msg>> -> own Focus.Id -> own LayoutAcc<'msg> -> LayoutAcc<'msg> = \ime rect st node_id evs kids fid acc_in ->
     let pb = PlacedBox {
         id: $"{node_id}",
+        focus: fid,
         bounds: rect,
         style: st,
         is_focused_input: false,
@@ -315,7 +323,12 @@ def compute :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> Geom.Size
         boxes: Vec.to_array fin.boxes,
         texts: Vec.to_array fin.texts,
         slots: fin.slots,
+        focus: "",
     }
+
+/// 現在の一般フォーカス ID をレイアウトへ設定します。
+def focus :: own Focus.Id -> own Layout<'msg> -> Layout<'msg> = \fid layout ->
+    { layout with focus = fid }
 
 test "flexbox row column padding gap and grow" =
     let tree: Node<i64> =

@@ -1,0 +1,528 @@
+namespace Akari
+
+/// フレームをまたいで同一要素を識別する文字列です。
+type Id = string
+
+/// キーバインドの適用範囲を表す文字列です。空文字列は全コンテキストです。
+type KeyContext = string
+
+/// ルートから対象へ進む Capture と、対象からルートへ戻る Bubble です。
+union Phase =
+    | Capture
+    | Bubble
+    deriving (Eq, Display)
+
+/// キーイベントを次へ伝播するか、停止するかを表します。
+union Action =
+    | Pass
+    | Stop
+    deriving (Eq, Display)
+
+/// キーコードと Cmd・Ctrl・Alt・Shift の修飾状態です。
+record Key {
+    code: i64,
+    cmd: bool,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+} deriving (Eq, Display)
+
+/// キーコンテキストと一致させるキーバインドです。
+record Binding {
+    context: KeyContext,
+    key: Key,
+} deriving (Eq, Display)
+
+/// 対象 ID と、ルートから対象までのキーコンテキストを持つイベントです。
+record Event {
+    key: Key,
+    target: Id,
+    context: KeyContext,
+    contexts: Vec<KeyContext>,
+}
+
+/// 対話対象または祖先のレイアウト位置と入力値です。
+record Target {
+    id: Id,
+    input_id: string,
+    value: string,
+    context: KeyContext,
+    parent: i64,
+    box: i64,
+    is_input: bool,
+} deriving (Eq, Display)
+
+/// 宣言順の対話対象と祖先経路です。
+record Registry {
+    nodes: Vec<Target>,
+}
+
+/// 伝播停止・処理済み状態と、ハンドラが返したメッセージです。
+record Outcome<'msg> {
+    stopped: bool,
+    handled: bool,
+    messages: Vec<'msg>,
+}
+
+/// キー処理後のフォーカス・IME 状態と、ハンドラの結果です。
+record KeyResult<'msg> {
+    focus: Id,
+    ime: ImeState,
+    outcome: Outcome<'msg>,
+}
+
+/// macOS の Tab キーコードです。
+const TAB: i64 = 48
+
+/// macOS の Return キーコードです。
+const ENTER: i64 = 36
+
+/// macOS の Escape キーコードです。
+const ESCAPE: i64 = 53
+
+/// macOS の Space キーコードです。
+const SPACE: i64 = 49
+
+/// macOS の Backspace キーコードです。
+const BACKSPACE: i64 = 51
+
+/// macOS の A キーコードです。
+const A: i64 = 0
+
+/// macOS の C キーコードです。
+const C: i64 = 8
+
+/// macOS の K キーコードです。
+const K: i64 = 40
+
+/// macOS の V キーコードです。
+const V: i64 = 9
+
+/// macOS の X キーコードです。
+const X: i64 = 7
+
+/// macOS の Z キーコードです。
+const Z: i64 = 6
+
+/// 修飾なしのキーを構築します。
+pure def key :: i64 -> Key = \code ->
+    Key { code: code, cmd: false, ctrl: false, alt: false, shift: false }
+
+/// Cmd・Ctrl・Alt・Shift の順で修飾状態を設定します。
+pure def mods :: bool -> bool -> bool -> bool -> Key -> Key = \cmd ctrl alt shift k ->
+    { k with cmd = cmd, ctrl = ctrl, alt = alt, shift = shift }
+
+/// Cmd 修飾を加えます。
+pure def cmd :: Key -> Key = \k ->
+    { k with cmd = true }
+
+/// Ctrl 修飾を加えます。
+pure def ctrl :: Key -> Key = \k ->
+    { k with ctrl = true }
+
+/// Alt 修飾を加えます。
+pure def alt :: Key -> Key = \k ->
+    { k with alt = true }
+
+/// Shift 修飾を加えます。
+pure def shift :: Key -> Key = \k ->
+    { k with shift = true }
+
+/// Tab または Shift+Tab かを返します。Cmd・Ctrl・Alt との組み合わせは除外します。
+pure def is_tab :: ref Key -> bool = \k ->
+    k.code == TAB && not k.cmd && not k.ctrl && not k.alt
+
+/// キーと適用コンテキストからバインドを構築します。
+pure def binding :: own KeyContext -> Key -> Binding = \ctx k ->
+    Binding { context: ctx, key: k }
+
+/// キーコードと 4 つの修飾状態が完全に一致するかを返します。
+pure def matches :: ref Key -> ref Key -> bool = \actual expected ->
+    actual.code == expected.code
+    && actual.cmd == expected.cmd
+    && actual.ctrl == expected.ctrl
+    && actual.alt == expected.alt
+    && actual.shift == expected.shift
+
+/// イベントがバインドのキーと祖先コンテキストに一致するかを返します。
+pure def bound :: ref Event -> ref Binding -> bool = \ev b ->
+    if not (matches (ref ev.key) (ref b.key)) then
+        false
+    elif b.context == "" then
+        true
+    else
+        let mut found = false
+        for i in 0 ..< Vec.len (ref ev.contexts) do
+            if deref (Vec.at i (ref ev.contexts)) == b.context then found = true else ()
+        found
+
+private pure def target :: own Id -> own string -> own string -> own KeyContext -> i64 -> i64 -> bool -> Target = \fid input_id val ctx parent box is_input ->
+    Target { id: fid, input_id: input_id, value: val, context: ctx, parent: parent, box: box, is_input: is_input }
+
+private pure def input_focus :: ref Node.InputData<'msg> -> Id = \d ->
+    if d.focus == "" then $"{d.id}" else $"{d.focus}"
+
+private def reverse :: own Vec<'a> -> Vec<'a> = \src ->
+    let mut input = src
+    let mut out: Vec<'a> = Vec.empty()
+    while not (Vec.is_empty (ref input)) do
+        match Vec.pop_mut (ref mut input) with
+        | Maybe.Some v -> Vec.push v (ref mut out)
+        | Maybe.None -> ()
+    out
+
+private def rec scan_node :: i64 -> own Node<'msg> -> own Registry -> (Node<'msg> * Registry) = \parent node tree ->
+    match node with
+    | Node.Box d ->
+        let idx = Vec.len (ref tree.nodes)
+        let entry = target $"{d.focus}" "" "" $"{d.context}" parent idx false
+        let mut registry = { tree with nodes = tree.nodes |> Vec.add entry }
+        let mut kids = reverse d.children
+        let mut children: Vec<Node<'msg>> = Vec.with_cap (Vec.len (ref kids))
+        while not (Vec.is_empty (ref kids)) do
+            match Vec.pop_mut (ref mut kids) with
+            | Maybe.Some child ->
+                let (rebuilt, next) = scan_node idx child registry
+                Vec.push rebuilt (ref mut children)
+                registry = next
+            | Maybe.None -> ()
+        let rebuilt = Node.Box (Node.BoxData {
+            id: d.id,
+            focus: d.focus,
+            context: d.context,
+            style: d.style,
+            events: d.events,
+            children: children,
+        })
+        (rebuilt, registry)
+    | Node.TextInput d ->
+        let idx = Vec.len (ref tree.nodes)
+        let entry = target (input_focus (ref d)) $"{d.id}" $"{d.value}" $"{d.context}" parent idx true
+        (Node.TextInput d, { tree with nodes = tree.nodes |> Vec.add entry })
+    | Node.Empty -> (Node.Empty, tree)
+    | Node.Text d -> (Node.Text d, tree)
+
+/// ノードから宣言順の対話対象と祖先経路を取得し、ノードを再利用できる形で返します。
+def scan :: own Node<'msg> -> (Node<'msg> * Registry) = \node ->
+    scan_node (- 1) node (Registry { nodes: Vec.empty() })
+
+private pure def copy_target :: ref Target -> Target = \t ->
+    target $"{t.id}" $"{t.input_id}" $"{t.value}" $"{t.context}" t.parent t.box t.is_input
+
+/// 指定 ID の対象を返します。入力欄の既存 ID もフォーカス ID として使えます。
+pure def get :: ref Id -> ref Registry -> Maybe<Target> = \fid tree ->
+    let mut found: Maybe<Target> = Maybe.None
+    for i in 0 ..< Vec.len (ref tree.nodes) do
+        let t = Vec.at i (ref tree.nodes)
+        if t.id != "" && t.id == deref fid then found = Maybe.Some (copy_target t) else ()
+    found
+
+/// 前後の Tab 対象を宣言順で巡回します。対象がない場合は先頭または末尾を返します。
+pure def tab :: bool -> ref Id -> ref Registry -> Maybe<Target> = \back fid tree ->
+    let mut count = 0
+    let mut current = -1
+    let mut first = -1
+    let mut last = -1
+    for i in 0 ..< Vec.len (ref tree.nodes) do
+        let t = Vec.at i (ref tree.nodes)
+        if t.id != "" then
+            if first < 0 then first = i else ()
+            if t.id == deref fid then current = count else ()
+            last = i
+            count += 1
+        else
+            ()
+    if count == 0 then
+        Maybe.None
+    elif current < 0 then
+        let idx = if back then last else first
+        Maybe.Some (copy_target (Vec.at idx (ref tree.nodes)))
+    else
+        let mut ordinal = 0
+        let wanted = if back then (current + count - 1) % count else (current + 1) % count
+        let mut found: Maybe<Target> = Maybe.None
+        for i in 0 ..< Vec.len (ref tree.nodes) do
+            let t = Vec.at i (ref tree.nodes)
+            if t.id != "" then
+                if ordinal == wanted then found = Maybe.Some (copy_target t) else ()
+                ordinal += 1
+            else
+                ()
+        found
+
+/// 座標にある最前面の対話対象を返します。レイアウト矩形は宣言順で照会します。
+def hit :: Geom.Point -> own (i64 -> Maybe<Geom.Bounds>) -> ref Registry -> Maybe<Target> = \pt bounds tree ->
+    let mut i = Vec.len (ref tree.nodes)
+    let mut found: Maybe<Target> = Maybe.None
+    while i > 0 do
+        i -= 1
+        let t = Vec.at i (ref tree.nodes)
+        if t.id != "" && found == Maybe.None then
+            match bounds t.box with
+            | Maybe.Some b ->
+                if b |> Geom.contains pt then found = Maybe.Some (copy_target t) else ()
+            | Maybe.None -> ()
+        else
+            ()
+    found
+
+/// 対象へフォーカスを移し、入力欄以外では IME 状態を空にします。
+pure def select :: ref Target -> own ImeState -> (Id * ImeState) = \t ime ->
+    if t.is_input then
+        ($"{t.id}", ime |> ImeState.focus $"{t.input_id}" $"{t.value}")
+    else
+        ($"{t.id}", ImeState.empty())
+
+/// 再構築後も同一 ID を保持し、入力欄の外部値を未確定中以外で同期します。
+pure def sync :: ref Registry -> own Id -> own ImeState -> (Id * ImeState) = \tree fid ime ->
+    if fid == "" then
+        ("", ime)
+    else
+        match get (ref fid) tree with
+        | Maybe.Some t -> select (ref t) ime
+        | Maybe.None -> ("", ImeState.empty())
+
+private pure def root :: ref Id -> ref Registry -> i64 = \fid tree ->
+    let mut idx = if Vec.len (ref tree.nodes) == 0 then -1 else 0
+    if deref fid != "" then
+        for i in 0 ..< Vec.len (ref tree.nodes) do
+            let t = Vec.at i (ref tree.nodes)
+            if t.id == deref fid then idx = i else ()
+    else
+        ()
+    idx
+
+private pure def path :: ref Id -> ref Registry -> Vec<i64> = \fid tree ->
+    let mut idx = root fid tree
+    let mut rev: Vec<i64> = Vec.empty()
+    while idx >= 0 do
+        Vec.push idx (ref mut rev)
+        idx = (Vec.at idx (ref tree.nodes)).parent
+    let mut out: Vec<i64> = Vec.empty()
+    while not (Vec.is_empty (ref rev)) do
+        match Vec.pop_mut (ref mut rev) with
+        | Maybe.Some i -> Vec.push i (ref mut out)
+        | Maybe.None -> ()
+    out
+
+private pure def event :: Key -> ref Id -> ref Registry -> ref Vec<i64> -> Event = \k fid tree indices ->
+    let mut contexts: Vec<KeyContext> = Vec.empty()
+    let mut ctx = ""
+    for i in 0 ..< Vec.len indices do
+        let idx = deref (Vec.at i indices)
+        let t = Vec.at idx (ref tree.nodes)
+        if t.context != "" then
+            ctx = $"{t.context}"
+            Vec.push $"{t.context}" (ref mut contexts)
+        else
+            ()
+    let actual = if root fid tree >= 0 && deref fid != "" then $"{fid}" else ""
+    Event { key: k, target: actual, context: ctx, contexts: contexts }
+
+private pure def in_path :: i64 -> ref Vec<i64> -> bool = \idx indices ->
+    let mut found = false
+    for i in 0 ..< Vec.len indices do
+        if deref (Vec.at i indices) == idx then found = true else ()
+    found
+
+private union Handler<'msg> =
+    | KeyHandler of pure (ref Event -> (Action * Maybe<'msg>))
+    | BindHandler of (Binding * 'msg)
+    | ClickHandler of (Id * 'msg)
+
+private pure def is_activate :: ref Key -> bool = \k ->
+    (k.code == SPACE || k.code == ENTER) && not k.cmd && not k.ctrl && not k.alt && not k.shift
+
+private def split :: own Id -> own Vec<Node.Event<'msg>> -> (Vec<Handler<'msg>> * Vec<Handler<'msg>>) = \fid evs ->
+    let mut capture: Vec<Handler<'msg>> = Vec.empty()
+    let mut bubble: Vec<Handler<'msg>> = Vec.empty()
+    let mut clicks: Vec<Handler<'msg>> = Vec.empty()
+    let mut src = reverse evs
+    while not (Vec.is_empty (ref src)) do
+        match Vec.pop_mut (ref mut src) with
+        | Maybe.Some (Node.Event.Key (phase, cb)) ->
+            match phase with
+            | Capture -> Vec.push (KeyHandler cb) (ref mut capture)
+            | Bubble -> Vec.push (KeyHandler cb) (ref mut bubble)
+        | Maybe.Some (Node.Event.Bind (phase, b, msg)) ->
+            match phase with
+            | Capture -> Vec.push (BindHandler (b, msg)) (ref mut capture)
+            | Bubble -> Vec.push (BindHandler (b, msg)) (ref mut bubble)
+        | Maybe.Some (Node.Event.Click msg) ->
+            if fid != "" then Vec.push (ClickHandler ($"{fid}", msg)) (ref mut clicks) else ()
+        | _ -> ()
+    let mut pending = reverse clicks
+    while not (Vec.is_empty (ref pending)) do
+        match Vec.pop_mut (ref mut pending) with
+        | Maybe.Some click -> Vec.push click (ref mut bubble)
+        | Maybe.None -> ()
+    (capture, bubble)
+
+private def fire :: ref Event -> own Vec<Handler<'msg>> -> ref mut bool -> ref mut bool -> ref mut Vec<'msg> -> unit = \ev handlers stopped handled messages ->
+    let mut src = reverse handlers
+    while not (Vec.is_empty (ref src)) do
+        match Vec.pop_mut (ref mut src) with
+        | Maybe.Some h ->
+            if not (deref stopped) then
+                match h with
+                | KeyHandler cb ->
+                    let (action, msg) = cb ev
+                    if action == Stop then deref stopped = true else ()
+                    match msg with
+                    | Maybe.Some m ->
+                        deref handled = true
+                        Vec.push m messages
+                    | Maybe.None -> ()
+                | BindHandler (b, m) ->
+                    if bound ev (ref b) then
+                        deref stopped = true
+                        deref handled = true
+                        Vec.push m messages
+                    else
+                        ()
+                | ClickHandler (fid, m) ->
+                    if ev.target == fid && is_activate (ref ev.key) then
+                        deref stopped = true
+                        deref handled = true
+                        Vec.push m messages
+                    else
+                        ()
+            else
+                ()
+        | Maybe.None -> ()
+
+private def rec route :: ref Vec<i64> -> ref Event -> ref mut i64 -> ref mut bool -> ref mut bool -> ref mut Vec<'msg> -> own Node<'msg> -> unit = \indices ev idx stopped handled messages node ->
+    match node with
+    | Node.Box d ->
+        let current = deref idx
+        deref idx = current + 1
+        let active = in_path current indices
+        let (capture, bubble) = split $"{d.focus}" d.events
+        if active then fire ev capture stopped handled messages else ()
+        let mut kids = reverse d.children
+        while not (Vec.is_empty (ref kids)) do
+            match Vec.pop_mut (ref mut kids) with
+            | Maybe.Some child -> route indices ev idx stopped handled messages child
+            | Maybe.None -> ()
+        if active then fire ev bubble stopped handled messages else ()
+    | Node.TextInput d ->
+        let current = deref idx
+        deref idx = current + 1
+        if in_path current indices then
+            let (capture, bubble) = split "" d.events
+            fire ev capture stopped handled messages
+            fire ev bubble stopped handled messages
+        else
+            ()
+    | _ -> ()
+
+private def route_key :: bool -> Key -> ref Id -> ref Registry -> own Node<'msg> -> Outcome<'msg> = \marked k fid tree node ->
+    let mut messages: Vec<'msg> = Vec.empty()
+    let mut stopped = false
+    let mut handled = false
+    if marked then
+        Outcome { stopped: false, handled: false, messages: messages }
+    else
+        let indices = path fid tree
+        let ev = event k fid tree (ref indices)
+        let mut idx = 0
+        route (ref indices) (ref ev) (ref mut idx) (ref mut stopped) (ref mut handled) (ref mut messages) node
+        Outcome { stopped: stopped, handled: handled, messages: messages }
+
+/// IME 未確定中は抑止し、それ以外では祖先 Capture・対象・祖先 Bubble の順で送ります。
+def dispatch :: bool -> Key -> ref Id -> own Node<'msg> -> Outcome<'msg> = \marked k fid node ->
+    let (rebuilt, tree) = scan node
+    route_key marked k fid (ref tree) rebuilt
+
+/// キーを送信し、未処理の Tab は宣言順へ移動します。IME 未確定中は両方を抑止します。
+def press :: Key -> own Id -> own ImeState -> own Node<'msg> -> KeyResult<'msg> = \k fid ime node ->
+    let (rebuilt, tree) = scan node
+    let marked = ImeState.is_marked (ref ime)
+    let (current, synced) = if marked then (fid, ime) else sync (ref tree) fid ime
+    let out = route_key marked k (ref current) (ref tree) rebuilt
+    let (next, next_ime, traversed) =
+        if is_tab (ref k) && not marked && not out.handled && not out.stopped then
+            match tab k.shift (ref current) (ref tree) with
+            | Maybe.Some t ->
+                let (next, next_ime) = select (ref t) synced
+                (next, next_ime, true)
+            | Maybe.None -> (current, synced, false)
+        else
+            (current, synced, false)
+    let outcome = if traversed then { out with handled = true } else out
+    KeyResult { focus: next, ime: next_ime, outcome: outcome }
+
+private pure def sample :: Node<i64> =
+    Node.col [
+        Node.row [
+            Node.input "first" "" "one",
+            Node.input "second" "" "two" |> Node.focus "two",
+        ] |> Node.context "editor",
+        Node.button "go" "Go" 3,
+    ] |> Node.context "app"
+
+test "focus scan tab order and stable explicit ids" =
+    let (_, tree) = scan (sample())
+    let first = get (ref "first") (ref tree)
+    let second = get (ref "two") (ref tree)
+    assert (first != Maybe.None && second != Maybe.None)
+    match second with
+    | Maybe.Some t -> assert (t.input_id == "second" && t.value == "two")
+    | Maybe.None -> assert false
+    match tab false (ref "") (ref tree) with
+    | Maybe.Some t -> assert (t.id == "first")
+    | Maybe.None -> assert false
+    match tab true (ref "first") (ref tree) with
+    | Maybe.Some t -> assert (t.id == "go")
+    | Maybe.None -> assert false
+    match tab false (ref "go") (ref tree) with
+    | Maybe.Some t -> assert (t.id == "first")
+    | Maybe.None -> assert false
+    let (fid, ime) = sync (ref tree) "two" (ImeState.empty())
+    assert (fid == "two" && ime.focused_id == "second")
+
+test "focus key capture bubble stop and context matching" =
+    let node: Node<i64> =
+        Node.col [
+            Node.input "in" "" "" |> Node.context "editor"
+                |> Node.on_key Bubble (\_ -> (Pass, Maybe.Some 3))
+                |> Node.on_key Capture (\_ -> (Pass, Maybe.Some 2)),
+        ] |> Node.context "app"
+        |> Node.on_key Capture (\_ -> (Pass, Maybe.Some 1))
+        |> Node.on_key Bubble (\_ -> (Pass, Maybe.Some 4))
+    let out = dispatch false (key K |> cmd) (ref "in") node
+    assert (out.handled && not out.stopped && Vec.len (ref out.messages) == 4)
+    let arr = Vec.to_array out.messages
+    assert (arr[0] == 1 && arr[1] == 2 && arr[2] == 3 && arr[3] == 4)
+    let stopped: Node<i64> =
+        Node.col [Node.input "in" "" "" |> Node.on_key Bubble (\_ -> (Pass, Maybe.Some 2))]
+        |> Node.on_key Capture (\_ -> (Stop, Maybe.Some 1))
+    let stop = dispatch false (key K) (ref "in") stopped
+    assert (stop.stopped && Vec.len (ref stop.messages) == 1)
+    let guarded = dispatch true (key K) (ref "in") (sample())
+    assert (not guarded.handled && Vec.is_empty (ref guarded.messages))
+
+test "focus key bindings require exact modifiers and ancestor context" =
+    let node: Node<i64> =
+        Node.col [Node.input "in" "" "" |> Node.context "editor"]
+        |> Node.context "app"
+        |> Node.bind Bubble "editor" (key K |> cmd) 7
+    let hit = dispatch false (key K |> cmd) (ref "in") node
+    assert (hit.stopped && Vec.len (ref hit.messages) == 1)
+    let miss = dispatch false (key K |> ctrl) (ref "in") (sample())
+    assert (not miss.handled)
+    assert (not (matches (ref (key K |> cmd)) (ref (key K |> ctrl))))
+    assert (matches (ref (key K |> mods true true true true)) (ref (key K |> shift |> alt |> ctrl |> cmd)))
+
+test "focus button Space and Return activate and Tab consumes traversal" =
+    let button: Node<i64> = Node.button "go" "Go" 3
+    let space = press (key SPACE) "go" (ImeState.empty()) button
+    assert (space.outcome.handled && space.outcome.stopped)
+    assert (Vec.to_array space.outcome.messages == [3])
+    let enter = press (key ENTER) "go" (ImeState.empty()) (Node.button "go" "Go" 3)
+    assert (Vec.to_array enter.outcome.messages == [3])
+    let tabbed = press (key TAB) "go" (ImeState.empty()) (Node.button "go" "Go" 3)
+    assert (tabbed.focus == "go" && tabbed.outcome.handled)
+    let ime = ImeState.focus "in" "" (ImeState.empty()) |> ImeState.mark "あ" 1 0 ImeState.NOT_FOUND 0ul
+    let guarded = press (key SPACE) "go" ime (Node.button "go" "Go" 3)
+    assert (not guarded.outcome.handled && ImeState.is_marked (ref guarded.ime))

@@ -5,8 +5,8 @@
 - **規模**: M
 - **フェーズ**: Phase 2
 - **依存**: F04
-- **親**: [FW01](FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 1）
-- **状態**: todo
+- **親**: [FW01](../FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 1）
+- **状態**: done
 - **影響範囲**: `Core/*.tz`, `Runtime/*.tz`, `Sim/*.tz`, `MacOS/*.tz`, `_examples/counter_ime/Main.tz`
 
 ## 目的
@@ -18,6 +18,11 @@
 - 各対話ノードに識別子 `FocusId` と `KeyContext` タグを付与できるパイプライン関数を追加する。
 - フレーム再構築後も同一 `FocusId` のフォーカスを維持し、Tab / Shift+Tab で宣言順にフォーカスを移動させる。
 - IME の未確定文字列が存在する間（`hasMarkedText == true`）は、ショートカットキーおよび Tab フォーカス移動を抑止して IME 側のキー処理を優先する。
+- `Focus.Id`・`Focus.KeyContext` は文字列型の別名とし、`Node.focus`・`Node.context`・`Node.on_key`・`Node.bind` で宣言する。`Focus.scan` は `Flex.Layout` のボックス順と一致する祖先経路を構築する。
+- `Sim.key`・`Sim.tab` と macOS の `keyDown:` を同じ `Focus.press` 経路へ接続し、`Focus.Action.Stop` または一致したバインドで伝播を停止する。
+- フォーカス中のボタンは Space または Return でクリックと同じメッセージを発火し、Tab の移動は処理済みとして IME へ転送しない。
+- `Flex.focus` で一般フォーカス ID を描画へ渡し、ボタンの可視インジケータを表示する。キー処理がモデルを更新した後は、最新ビューへフォーカスと IME を同期する。
+- レイアウト ID と `FocusId` が異なる場合も、配置済みボックスへ実際の `FocusId` を保持して描画する。サンプルの二つ目の入力値もモデルへ保存する。
 
 ## 実装手順
 
@@ -39,8 +44,8 @@
 
 ## 完了条件
 
-- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
-- [ ] `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
-- [ ] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
-- [ ] `sh _scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。
-- [ ] [README.md](../README.md) およびチケット一覧の記載が実装状態と一致している。
+- [x] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
+- [x] `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
+- [x] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
+- [x] `sh _scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。
+- [x] [README.md](../../README.md) および[チケット一覧](../README.md)の記載が実装状態と一致している。

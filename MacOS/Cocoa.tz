@@ -145,6 +145,8 @@ extern class main NSEvent : NSObject {
     keyCode :: unit -> i16u
     modifierFlags :: unit -> i64u
     characters :: unit -> Maybe<NSString>
+    class "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:" key_event ::
+        i64u -> NSPoint -> i64u -> f64 -> i64 -> Maybe<ref ObjC.Object> -> ref NSString -> ref NSString -> bool -> i16u -> Maybe<NSEvent>
     class "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:" other_event ::
         i64u -> NSPoint -> i64u -> f64 -> i64 -> Maybe<ref NSObject> -> i16 -> i64 -> i64 -> Maybe<NSEvent>
 }
