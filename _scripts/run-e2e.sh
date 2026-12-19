@@ -14,27 +14,39 @@ else
 fi
 export TSUZURI_BIN
 
-echo "[1/6] Formatting & API style check (all .tz files)"
+echo "[1/7] Formatting & API style check (all .tz files)"
 sh "$ROOT_DIR/_scripts/check-api-style.sh"
 
-echo "[2/6] Static analysis & capability check (--deny-warnings)"
+echo "[2/7] Static analysis & capability check (--deny-warnings)"
 "$TSUZURI_BIN" check "$ROOT_DIR/Akari.tz" --deny-warnings
 "$TSUZURI_BIN" check "$ROOT_DIR/_examples/counter_ime" --deny-warnings
 
-echo "[3/6] Unit & integration tests (-O0)"
+echo "[3/7] Unit & integration tests (-O0)"
 "$TSUZURI_BIN" test "$ROOT_DIR" -O0
 
-echo "[4/6] Unit & integration tests (-O3)"
+echo "[4/7] Unit & integration tests (-O3)"
 "$TSUZURI_BIN" test "$ROOT_DIR" -O3
 
-echo "[5/6] Consumer package tests (_examples/counter_ime -O3)"
+echo "[5/7] Consumer package tests (_examples/counter_ime -O3)"
 "$TSUZURI_BIN" test "$ROOT_DIR/_examples/counter_ime" -O3
 
-echo "[6/6] End-to-end executable smoke run (_examples/counter_ime --e2e-smoke)"
+echo "[6/7] End-to-end executable smoke run (_examples/counter_ime --e2e-smoke)"
 mkdir -p "$ROOT_DIR/target"
 "$TSUZURI_BIN" build "$ROOT_DIR/_examples/counter_ime" -O3 -o "$ROOT_DIR/target/counter_ime_e2e"
 "$ROOT_DIR/target/counter_ime_e2e" --e2e-smoke
 rm -f "$ROOT_DIR/target/counter_ime_e2e"
 node "$ROOT_DIR/_scripts/slot.mjs" -- node "$ROOT_DIR/_scripts/test-effect.mjs"
+
+echo "[7/7] Cross-target static checks and LLVM emission (Windows/Linux)"
+for target in x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
+    case "$target" in
+        *windows*) os=windows ;;
+        *linux*) os=linux ;;
+    esac
+    "$TSUZURI_BIN" check "$ROOT_DIR/Akari.tz" --target "$target" --deny-warnings
+    "$TSUZURI_BIN" check "$ROOT_DIR/_examples/counter_ime" --target "$target" --deny-warnings
+    "$TSUZURI_BIN" build "$ROOT_DIR/_examples/counter_ime" --target "$target" --emit llvm -O0 --no-kg -o "$ROOT_DIR/target/counter_ime_$os.ll"
+    test -s "$ROOT_DIR/target/counter_ime_$os.ll"
+done
 
 echo "All checks and E2E regression tests passed."
