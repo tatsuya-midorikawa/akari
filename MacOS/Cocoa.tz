@@ -108,6 +108,33 @@ extern class NSAttributedString : NSObject {
     string :: unit -> NSString
 }
 
+@trusted
+@link(framework = "AppKit")
+private extern class sync NSPasteboard : NSObject {
+    class generalPasteboard :: unit -> Self
+    "stringForType:" string_for_type :: ref NSString -> Maybe<NSString>
+    "clearContents" clear_contents :: unit -> i64
+    "setString:forType:" set_string :: ref NSString -> ref NSString -> bool
+}
+
+/// macOS の一般ペーストボードへ UTF-16 文字列を読み書きします。
+def clipboard :: unit -> Clipboard = \() ->
+    Clipboard {
+        read: Owned.function (\() ->
+            let board = NSPasteboard.generalPasteboard ()
+            let kind = ObjC.literal "public.utf8-plain-text"
+            match NSPasteboard.string_for_type (ref board) (ref kind) with
+            | Maybe.Some text -> to_str (ref text)
+            | Maybe.None -> ""),
+        write: Owned.function (\text ->
+            let board = NSPasteboard.generalPasteboard ()
+            let kind = ObjC.literal "public.utf8-plain-text"
+            let ns = of_str (ref text)
+            let _ = NSPasteboard.clear_contents (ref board)
+            if NSPasteboard.set_string (ref board) (ref ns) (ref kind) then () else unreachable ()),
+        store: Maybe.None,
+    }
+
 /// NSString または NSAttributedString の ObjC.Object から string を取り出します。
 def obj_str :: ref ObjC.Object -> string = \obj ->
     let as_str: Maybe<NSString> = ObjC.downcast obj
@@ -135,6 +162,8 @@ extern class CALayer : NSObject {
 extern class main NSResponder : NSObject {
     acceptsFirstResponder :: unit -> bool
     "mouseDown:" mouse_down :: ref NSEvent -> unit
+    "mouseDragged:" mouse_dragged :: ref NSEvent -> unit
+    "mouseUp:" mouse_up :: ref NSEvent -> unit
     "keyDown:" key_down :: ref NSEvent -> unit
     "scrollWheel:" scroll_wheel :: ref NSEvent -> unit
 }

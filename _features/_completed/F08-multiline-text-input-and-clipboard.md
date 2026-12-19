@@ -5,8 +5,8 @@
 - **規模**: M
 - **フェーズ**: Phase 3
 - **依存**: F05, F06
-- **親**: [FW01](FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 2）
-- **状態**: todo
+- **親**: [FW01](../FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 2）
+- **状態**: done
 - **影響範囲**: `Core/*.tz`, `Layout/*.tz`, `Runtime/*.tz`, `MacOS/*.tz`, `Sim/*.tz`
 
 ## 目的
@@ -35,12 +35,12 @@
 
 ## 対象外
 
-- 1MB 超の巨大テキスト向けロープ / `SumTree` バッファ（[_performances/PX01](../_performances/PX01-frame-and-alloc-benchmarks.md) で必要性が確認された場合のみ追加）
+- 1MB 超の巨大テキスト向けロープ / `SumTree` バッファ（[_performances/PX01](../../_performances/_completed/PX01-frame-and-alloc-benchmarks.md) で必要性が確認された場合のみ追加）
 
 ## 完了条件
 
-- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
-- [ ] `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
-- [ ] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
-- [ ] `sh _scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。
-- [ ] [README.md](../README.md) およびチケット一覧の記載が実装状態と一致している。
+- [x] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
+- [x] `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
+- [x] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
+- [x] `sh _scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。
+- [x] [README.md](../../README.md) および[チケット一覧](../README.md)の記載が実装状態と一致している。

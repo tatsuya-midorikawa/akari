@@ -12,6 +12,7 @@ private record HostState {
     ime: ImeState,
     focus: Focus.Id,
     scroll: Scroll.State,
+    drag: Maybe<i64>,
     renderer: MetalRenderer.Renderer,
     background: Color,
     viewport: Geom.Size,
@@ -62,6 +63,8 @@ extern "NSTextInputClient" protocol NSTextInputClient {
 extern "TzAkariView" class export main AkariView : Cocoa.NSView with NSTextInputClient {
     override acceptsFirstResponder :: unit -> bool = on_first_responder
     override "mouseDown:" mouse_down :: ref Cocoa.NSEvent -> unit = on_mouse_down
+    override "mouseDragged:" mouse_dragged :: ref Cocoa.NSEvent -> unit = on_mouse_dragged
+    override "mouseUp:" mouse_up :: ref Cocoa.NSEvent -> unit = on_mouse_up
     override "keyDown:" key_down :: ref Cocoa.NSEvent -> unit = on_key_down
     override "scrollWheel:" scroll_wheel :: ref Cocoa.NSEvent -> unit = on_scroll
     "insertText:replacementRange:" insert_text :: ref ObjC.Object -> Cocoa.NSRange -> unit = on_insert
@@ -197,7 +200,32 @@ def on_first_responder :: ref AkariView -> i64 -> bool = \_self _tok ->
 def on_mouse_down :: ref AkariView -> i64 -> ref Cocoa.NSEvent -> unit = \self token event ->
     let vp = view_logical_size self
     let pt = Cocoa.NSEvent.locationInWindow event
-    click_point self token (Geom.point pt.x (vp.height - pt.y))
+    let logical = Geom.point pt.x (vp.height - pt.y)
+    click_point self token logical
+    let current = read_focused_id token
+    if current != "" then
+        let (idx, _) = point_bias self token logical
+        let _ = token |> Anchor.update (\(host: HostState) ->
+            { host with drag = Maybe.Some idx })
+        let _ = redraw self token
+    else
+        ()
+
+def on_mouse_dragged :: ref AkariView -> i64 -> ref Cocoa.NSEvent -> unit = \self token event ->
+    let vp = view_logical_size self
+    let pt = Cocoa.NSEvent.locationInWindow event
+    let logical = Geom.point pt.x (vp.height - pt.y)
+    let (idx, trailing) = point_bias self token logical
+    let _ = token |> Anchor.update (\(host: HostState) ->
+        match host.drag with
+        | Maybe.Some start ->
+            let ime = host.ime |> ImeState.move start false |> ImeState.move idx true |> ImeState.bias trailing
+            { host with ime = ime }
+        | Maybe.None -> host)
+    let _ = redraw self token
+
+def on_mouse_up :: ref AkariView -> i64 -> ref Cocoa.NSEvent -> unit = \_self token _event ->
+    let _ = token |> Anchor.update (\(host: HostState) -> { host with drag = Maybe.None })
 
 def on_scroll :: ref AkariView -> i64 -> ref Cocoa.NSEvent -> unit = \self token event ->
     let vp = view_logical_size self
@@ -228,7 +256,7 @@ private def key_event :: ref Cocoa.NSEvent -> Focus.Key = \event ->
 private def key_point :: i64 -> Geom.Size -> Focus.Key -> bool = \token vp k ->
     let result =
         token |> Anchor.read (\(host: ref HostState) ->
-            let cmd = SessionDriver.Command.KeyDown (k, vp, $"{host.focus}", ImeState.clone (ref host.ime))
+            let cmd = SessionDriver.Command.ClipKey (k, vp, $"{host.focus}", ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll), Cocoa.clipboard ())
             invoke_driver host.driver_tok cmd)
     match result with
     | Result.Ok (Maybe.Some (SessionDriver.Response.KeyResult (fid, ime, handled))) ->
@@ -277,12 +305,15 @@ private def apply_backspace :: Geom.Size -> own HostState -> HostState = \vp hos
         { host with ime = next_ime, viewport = vp }
 
 def on_command :: ref AkariView -> i64 -> ObjC.Sel -> unit = \self token selector ->
-    if not (Cocoa.sel_eq selector (ObjC.sel "deleteBackward:")) then
-        ()
-    else
+    if Cocoa.sel_eq selector (ObjC.sel "deleteBackward:") then
         let vp = view_logical_size self
         let _ = token |> Anchor.update (\(host: HostState) -> apply_backspace vp host)
         let _ = redraw self token
+    elif Cocoa.sel_eq selector (ObjC.sel "insertNewline:") || Cocoa.sel_eq selector (ObjC.sel "insertLineBreak:") then
+        let _ = key_point token (view_logical_size self) (Focus.key Focus.ENTER)
+        let _ = redraw self token
+    else
+        ()
 
 def on_mark :: ref AkariView -> i64 -> ref ObjC.Object -> Cocoa.NSRange -> Cocoa.NSRange -> unit = \self token str_obj sel rep ->
     let marked = Cocoa.obj_str str_obj
@@ -369,15 +400,17 @@ def on_first_rect :: ref AkariView -> i64 -> Cocoa.NSRange -> i64 -> Cocoa.NSRec
     let b =
         match token |> Anchor.read (\(host: ref HostState) ->
             let (loc, len) = clamp_range host.ime.buffer.length char_range
+            let cmd = SessionDriver.Command.ScrollRect (loc, len, vp, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+            match invoke_driver host.driver_tok cmd with
+            | Maybe.Some (SessionDriver.Response.CandidateBounds bounds) -> (bounds, loc, len)
+            | Maybe.Some (SessionDriver.Response.CandidateRange r) -> (r.bounds, r.loc, r.len)
+            | _ -> (fallback, loc, len)) with
+        | Result.Ok (bounds, loc, len) ->
             let actual = Cocoa.NSRange { location: loc as i64u, length: len as i64u }
             match ExternAddr.of_i64 actual_ptr with
             | Maybe.Some addr -> Cocoa.write_range addr (ref actual)
             | Maybe.None -> ()
-            let cmd = SessionDriver.Command.ScrollRect (loc, len, vp, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
-            match invoke_driver host.driver_tok cmd with
-            | Maybe.Some (SessionDriver.Response.CandidateBounds bounds) -> bounds
-            | _ -> fallback) with
-        | Result.Ok bounds -> bounds
+            bounds
         | Result.Error _ -> fallback
     let win_y = vp.height - (b.origin.y + b.size.height)
     let local = Cocoa.rect b.origin.x win_y b.size.width b.size.height
@@ -406,6 +439,16 @@ def on_char_index :: ref AkariView -> i64 -> Cocoa.NSPoint -> i64u = \self token
         | Result.Ok n -> n
         | Result.Error _ -> 0
     if idx < 0 then 0ul else (idx as i64u)
+
+private def point_bias :: ref AkariView -> i64 -> Geom.Point -> (i64 * bool) = \self token pt ->
+    let vp = view_logical_size self
+    match token |> Anchor.read (\(host: ref HostState) ->
+        let cmd = SessionDriver.Command.ScrollBias (pt, vp, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+        match invoke_driver host.driver_tok cmd with
+        | Maybe.Some (SessionDriver.Response.CharBias pair) -> pair
+        | _ -> (0, false)) with
+    | Result.Ok pair -> pair
+    | Result.Error _ -> (0, false)
 
 def on_close :: ref AkariWindowDelegate -> i64 -> ref Cocoa.NSNotification -> unit = \_self _token _notif ->
     let app = Cocoa.NSApplication.sharedApplication ()
@@ -467,6 +510,7 @@ private def init_window_parts :: ref WindowOptions -> i64 -> i64 -> Maybe<(Cocoa
                 ime: ImeState.empty(),
                 focus: "",
                 scroll: Scroll.empty(),
+                drag: Maybe.None,
                 renderer: renderer,
                 background: opts.background,
                 viewport: Geom.size w h,
@@ -625,6 +669,51 @@ private def read_focus :: i64 -> Focus.Id = \token ->
     | Result.Ok fid -> fid
     | Result.Error _ -> ""
 
+private def read_ime :: i64 -> ImeState = \token ->
+    match token |> Anchor.read (\(host: ref HostState) -> ImeState.clone (ref host.ime)) with
+    | Result.Ok ime -> ime
+    | Result.Error _ -> ImeState.empty()
+
+private def multiline_checks :: ref AkariView -> i64 -> bool = \view token ->
+    let board = Cocoa.clipboard ()
+    let saved = Clipboard.read (ref board)
+    let ime = read_ime token
+    let before = $"{ime.buffer}"
+    let start = ImeState.caret (ref ime)
+    let client: ref NSTextInputClient = ObjC.upcast view
+    let marked = "一\n二"
+    let ns = Cocoa.of_str (ref marked)
+    let not_found = Cocoa.NSRange { location: ImeState.NOT_FOUND, length: 0 }
+    NSTextInputClient.set_marked_text client (ObjC.upcast (ref ns)) (Cocoa.NSRange { location: 3, length: 0 }) not_found
+    let m_range = NSTextInputClient.marked_range client
+    let cand = NSTextInputClient.first_rect client m_range 0
+    let vp = view_logical_size view
+    let fragment =
+        match token |> Anchor.read (\(host: ref HostState) ->
+            let cmd = SessionDriver.Command.ScrollRect (start, 3, vp, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+            match invoke_driver host.driver_tok cmd with
+            | Maybe.Some (SessionDriver.Response.CandidateRange r) -> r.len
+            | _ -> 0) with
+        | Result.Ok len -> len
+        | Result.Error _ -> 0
+    let empty = Cocoa.of_str (ref "")
+    NSTextInputClient.set_marked_text client (ObjC.upcast (ref empty)) (Cocoa.NSRange { location: 0, length: 0 }) not_found
+    Clipboard.write "行\n灯" (ref board)
+    send_key token view 9 MOD_CMD
+    let pasted = read_ime token
+    let paste_ok = pasted.buffer == $"{before}行\n灯"
+    let clear = Cocoa.of_str (ref "")
+    NSTextInputClient.insert_text client (ObjC.upcast (ref clear)) (Cocoa.NSRange { location: start as i64u, length: 3 })
+    let restored = read_ime token
+    NSTextInputClient.do_command client (ObjC.sel "insertNewline:")
+    let newline = read_ime token
+    let newline_ok = newline.buffer == $"{before}\n"
+    NSTextInputClient.insert_text client (ObjC.upcast (ref clear)) (Cocoa.NSRange { location: start as i64u, length: 1 })
+    let final = read_ime token
+    Clipboard.write saved (ref board)
+    m_range.length == 3ul && cand.size.height > 0.0 && fragment == 1
+    && paste_ok && restored.buffer == before && newline_ok && final.buffer == before
+
 /// 実 NSWindow・Metal・NSTextInputClient を駆動する自動 E2E スモーク検証を実行します。
 def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> own string -> own string -> own string -> own string -> own (ref 'state -> bool) -> bool = \opts fx_fn prog btn_id input_id marked commit verify ->
     let (state_anchor, driver) = make_macos_driver fx_fn prog
@@ -641,7 +730,10 @@ def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'stat
             click_point (ref view) tok pt
         | Maybe.None -> ()
         match locate_element tok input_id with
-        | Maybe.Some pt -> click_point (ref view) tok pt
+        | Maybe.Some pt ->
+            click_point (ref view) tok pt
+            let _ = tok |> Anchor.update (\(host: HostState) ->
+                { host with ime = ImeState.move host.ime.buffer.length false host.ime })
         | Maybe.None -> ()
         let before = read_focus tok
         send_key tok (ref view) 48 0ul
@@ -650,6 +742,7 @@ def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'stat
         let back = read_focus tok == before
         send_key tok (ref view) 40 MOD_CMD
         let ime_ok = run_ime_checks (ref view) (ref marked) (ref commit)
+        let multiline_ok = multiline_checks (ref view) tok
         let frames =
             match tok |> Anchor.read (\(h: ref HostState) -> h.frames_drawn) with
             | Result.Ok n -> n
@@ -660,4 +753,4 @@ def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'stat
             match Anchor.token (ref state_anchor) |> Anchor.read (\(st: ref 'state) -> verify st) with
             | Result.Ok ok -> ok
             | Result.Error _ -> false
-        drew0 && tabbed && back && ime_ok && frames >= 5 && state_ok
+        drew0 && tabbed && back && ime_ok && multiline_ok && frames >= 5 && state_ok
