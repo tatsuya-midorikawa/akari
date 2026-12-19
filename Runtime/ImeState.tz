@@ -3,12 +3,13 @@ namespace Akari
 /// 範囲指定が存在しないことを表すセンチネル値（NSNotFound / NSIntegerMax 相当）です。
 const NOT_FOUND: i64u = 9223372036854775807
 
-/// 単行入力欄の UTF-16 テキスト・選択範囲・IME 未確定範囲を保持します。
+/// 入力欄の UTF-16 テキスト・選択範囲・IME 未確定範囲を保持します。
 record ImeState {
     focused_id: string,
     buffer: string,
     selected_loc: i64,
     selected_len: i64,
+    anchor: i64,
     marked: Maybe<(i64 * i64)>,
 } deriving (Eq, Display)
 
@@ -19,6 +20,7 @@ pure def empty :: ImeState =
         buffer: "",
         selected_loc: 0,
         selected_len: 0,
+        anchor: -1,
         marked: Maybe.None,
     }
 
@@ -29,6 +31,7 @@ pure def clone :: ref ImeState -> ImeState = \state ->
         buffer: $"{state.buffer}",
         selected_loc: state.selected_loc,
         selected_len: state.selected_len,
+        anchor: state.anchor,
         marked: state.marked,
     }
 
@@ -59,7 +62,7 @@ pure def sync :: own string -> own string -> own ImeState -> ImeState = \input_i
                 state
             else
                 let n = ext_val.length
-                { state with buffer = ext_val, selected_loc = n, selected_len = 0 }
+                { state with buffer = ext_val, selected_loc = n, selected_len = 0, anchor = -1 }
 
 /// 入力欄にフォーカスを設定し、末尾にキャレットを置きます。
 pure def focus :: own string -> own string -> own ImeState -> ImeState = \input_id cur_val state ->
@@ -72,6 +75,7 @@ pure def focus :: own string -> own string -> own ImeState -> ImeState = \input_
             buffer: cur_val,
             selected_loc: n,
             selected_len: 0,
+            anchor: -1,
             marked: Maybe.None,
         }
 
@@ -84,9 +88,12 @@ pure def is_marked :: ref ImeState -> bool = \state ->
 private pure def target_range :: i64u -> i64u -> ref ImeState -> (i64 * i64) = \rep_loc rep_len state ->
     if rep_loc != NOT_FOUND then
         let max_len = state.buffer.length
-        let loc = if rep_loc > (max_len as i64u) then max_len else (rep_loc as i64)
+        let raw = if rep_loc > (max_len as i64u) then max_len else (rep_loc as i64)
+        let loc = boundary raw (ref state.buffer)
         let rem = max_len - loc
-        let len = if rep_len > (rem as i64u) then rem else (rep_len as i64)
+        let raw_len = if rep_len > (rem as i64u) then rem else (rep_len as i64)
+        let end = boundary (loc + raw_len) (ref state.buffer)
+        let len = if end > loc then end - loc else 0
         (loc, len)
     else
         match state.marked with
@@ -99,15 +106,17 @@ pure def mark :: own string -> i64 -> i64 -> i64u -> i64u -> own ImeState -> Ime
     let mlen = marked_str.length
     let buf = splice tloc tlen (ref marked_str) (ref state.buffer)
     if mlen == 0 then
-        { state with buffer = buf, selected_loc = tloc, selected_len = 0, marked = Maybe.None }
+        { state with buffer = buf, selected_loc = tloc, selected_len = 0, anchor = -1, marked = Maybe.None }
     else
-        let rel_loc = Int.clamp sel_loc 0 mlen
-        let rel_len = Int.clamp sel_len 0 (mlen - rel_loc)
+        let rel_loc = boundary sel_loc (ref marked_str)
+        let end = boundary (rel_loc + Int.clamp sel_len 0 (mlen - rel_loc)) (ref marked_str)
+        let rel_len = if end > rel_loc then end - rel_loc else 0
         {
             state with
             buffer = buf,
             selected_loc = tloc + rel_loc,
             selected_len = rel_len,
+            anchor = -1,
             marked = Maybe.Some (tloc, mlen),
         }
 
@@ -122,6 +131,7 @@ pure def insert :: own string -> i64u -> i64u -> own ImeState -> (ImeState * str
         buffer = buf,
         selected_loc = tloc + n,
         selected_len = 0,
+        anchor = -1,
         marked = Maybe.None,
     }
     (next, committed)
@@ -134,7 +144,7 @@ pure def unmark :: own ImeState -> (ImeState * string) = \state ->
         | Maybe.Some (mloc, mlen) -> mloc + mlen
         | Maybe.None -> state.selected_loc + state.selected_len
     let clamped = Int.clamp cursor 0 state.buffer.length
-    let next = { state with selected_loc = clamped, selected_len = 0, marked = Maybe.None }
+    let next = { state with selected_loc = clamped, selected_len = 0, anchor = -1, marked = Maybe.None }
     (next, committed)
 
 private pure def is_high_surrogate :: i16u -> bool = \u ->
@@ -143,28 +153,175 @@ private pure def is_high_surrogate :: i16u -> bool = \u ->
 private pure def is_low_surrogate :: i16u -> bool = \u ->
     u >= 0xdc00us && u <= 0xdfffus
 
-/// 直前の 1 文字（サロゲートペアの場合は 2 UTF-16 コード単位）または選択範囲を削除します。
+private pure def mark_unit :: i16u -> bool = \u ->
+    (u >= 0x0300us && u <= 0x036fus) || (u >= 0x1ab0us && u <= 0x1affus)
+    || (u >= 0x1dc0us && u <= 0x1dffus) || (u >= 0x20d0us && u <= 0x20ffus)
+    || (u >= 0xfe20us && u <= 0xfe2fus) || (u >= 0xfe00us && u <= 0xfe0fus)
+    || u == 0x200cus || u == 0x200dus || u == 0x20e3us
+    || u == 0x3099us || u == 0x309aus
+    || (u >= 0xff9eus && u <= 0xff9fus)
+
+private pure def modifier :: ref string -> i64 -> bool = \text i ->
+    i + 1 < text.length && text[i] == 0xd83cus
+    && text[i + 1] >= 0xdffbus && text[i + 1] <= 0xdfffus
+
+private pure def regional :: ref string -> i64 -> bool = \text i ->
+    i + 1 < text.length && text[i] == 0xd83cus
+    && text[i + 1] >= 0xdde6us && text[i + 1] <= 0xddffus
+
+private pure def regional_pair :: ref string -> i64 -> bool = \text i ->
+    if i < 2 || not (regional text (i - 2)) || not (regional text i) then false
+    else
+        let mut pos = i - 2
+        let mut count = 0
+        while pos >= 0 && regional text pos do
+            count += 1
+            pos -= 2
+        count % 2 == 1
+
+private pure def joins :: ref string -> i64 -> bool = \text i ->
+    if i <= 0 || i >= text.length then false
+    elif text[i - 1] == 0x000dus && text[i] == 0x000aus then true
+    elif is_low_surrogate text[i] && is_high_surrogate text[i - 1] then true
+    elif mark_unit text[i] || modifier text i then true
+    elif i + 1 < text.length && text[i] == 0xdb40us && text[i + 1] >= 0xdd00us && text[i + 1] <= 0xddefus then true
+    elif regional_pair text i then true
+    elif text[i - 1] == 0x200dus then true
+    else false
+
+/// UTF-16 の指定位置を、書記素クラスタを分割しない境界へ後方へ丸めます。
+pure def boundary :: i64 -> ref string -> i64 = \idx text ->
+    let mut i = Int.clamp idx 0 text.length
+    while i > 0 && i < text.length && joins text i do
+        i -= 1
+    i
+
+/// 指定位置から直前または直後の書記素境界を返します。
+pure def next :: i64 -> i64 -> ref string -> i64 = \delta idx text ->
+    let mut i = boundary idx text
+    if delta < 0 && i > 0 then
+        i -= 1
+        while i > 0 && joins text i do i -= 1
+    elif delta > 0 && i < text.length then
+        i += 1
+        while i < text.length && joins text i do i += 1
+    else
+        ()
+    i
+
+/// 選択方向に応じた現在のキャレット位置を返します。
+pure def caret :: ref ImeState -> i64 = \state ->
+    if state.selected_len > 0 && state.anchor > state.selected_loc then state.selected_loc
+    else state.selected_loc + state.selected_len
+
+/// キャレットを移動し、extend が真なら元の位置から範囲選択します。
+pure def move :: i64 -> bool -> own ImeState -> ImeState = \idx extend state ->
+    let pos = boundary idx (ref state.buffer)
+    let old = caret (ref state)
+    let anchor = if extend && state.anchor >= 0 then state.anchor
+                 elif extend then old else -1
+    let lo = if anchor < 0 || pos >= anchor then (if anchor < 0 then pos else anchor) else pos
+    let hi = if anchor < 0 || pos <= anchor then (if anchor < 0 then pos else anchor) else pos
+    { state with selected_loc = lo, selected_len = hi - lo, anchor = anchor }
+
+/// 1 書記素前後へ移動し、指定時は選択を拡張します。
+pure def step :: i64 -> bool -> own ImeState -> ImeState = \delta extend state ->
+    if state.selected_len > 0 && not extend then
+        let pos = if delta < 0 then state.selected_loc else state.selected_loc + state.selected_len
+        move pos false state
+    else
+        move (next delta (caret (ref state)) (ref state.buffer)) extend state
+
+private pure def row_start :: i64 -> ref string -> i64 = \idx text ->
+    let mut i = Int.clamp idx 0 text.length
+    while i > 0 && text[i - 1] != 0x000aus && text[i - 1] != 0x000dus do i -= 1
+    i
+
+private pure def row_end :: i64 -> ref string -> i64 = \idx text ->
+    let mut i = Int.clamp idx 0 text.length
+    while i < text.length && text[i] != 0x000aus && text[i] != 0x000dus do i += 1
+    i
+
+/// 上下キーで改行のある入力欄を移動し、必要なら選択を拡張します。
+pure def vertical :: i64 -> bool -> own ImeState -> (ImeState * bool) = \delta extend state ->
+    if state.focused_id == "" || is_marked (ref state) then (state, false)
+    else
+        let cursor = caret (ref state)
+        let start = row_start cursor (ref state.buffer)
+        let end = row_end cursor (ref state.buffer)
+        let target =
+            if delta < 0 && start > 0 then
+                let prev = if start >= 2 && state.buffer[start - 2] == 0x000dus then start - 2 else start - 1
+                (row_start prev (ref state.buffer), prev)
+            elif delta > 0 && end < state.buffer.length then
+                let next = if end + 1 < state.buffer.length && state.buffer[end] == 0x000dus && state.buffer[end + 1] == 0x000aus then end + 2 else end + 1
+                (next, row_end next (ref state.buffer))
+            else
+                (start, end)
+        let (lo, hi) = target
+        if lo == start && hi == end then (state, false)
+        else
+            let from = slice start cursor (ref state.buffer)
+            let dst = slice lo hi (ref state.buffer)
+            let x = Flex.advance 16.0 from.length (ref from)
+            let idx = lo + Flex.index_at 16.0 x (ref dst)
+            (move idx extend state, true)
+
+/// 入力欄の全文を選択します。
+pure def all :: own ImeState -> ImeState = \state ->
+    { state with selected_loc = 0, selected_len = state.buffer.length, anchor = 0 }
+
+/// 現在の選択文字列を返します。
+pure def copy :: ref ImeState -> string = \state ->
+    slice state.selected_loc (state.selected_loc + state.selected_len) (ref state.buffer)
+
+/// 選択範囲を削除し、更新後の状態とコミットする文字列を返します。
+pure def cut :: own ImeState -> (ImeState * Maybe<string>) = \state ->
+    if is_marked (ref state) || state.selected_len <= 0 then (state, Maybe.None)
+    else
+        let empty_s = ""
+        let buf = splice state.selected_loc state.selected_len (ref empty_s) (ref state.buffer)
+        let out = $"{buf}"
+        ({ state with buffer = buf, selected_len = 0, anchor = -1 }, Maybe.Some out)
+
+/// 選択範囲を置換して文字列を挿入し、コミットする文字列を返します。
+pure def paste :: own string -> own ImeState -> (ImeState * string) = \text state ->
+    insert text (state.selected_loc as i64u) (state.selected_len as i64u) state
+
+/// Cmd+C・X・V・A を処理し、状態とモデルへコミットする文字列を返します。
+def clip :: Focus.Key -> ref Clipboard -> own ImeState -> (ImeState * Maybe<string> * bool) = \k board state ->
+    if not k.cmd || k.ctrl || k.alt || k.shift || state.focused_id == "" || is_marked (ref state) then
+        (state, Maybe.None, false)
+    elif k.code == Focus.A then
+        (all state, Maybe.None, true)
+    elif k.code == Focus.C then
+        if state.selected_len > 0 then Clipboard.write (copy (ref state)) board else ()
+        (state, Maybe.None, true)
+    elif k.code == Focus.X then
+        if state.selected_len > 0 then Clipboard.write (copy (ref state)) board else ()
+        let (next, committed) = cut state
+        (next, committed, true)
+    elif k.code == Focus.V then
+        let (next, committed) = paste (Clipboard.read board) state
+        (next, Maybe.Some committed, true)
+    else
+        (state, Maybe.None, false)
+
+/// 直前の書記素または選択範囲を削除します。
 pure def backspace :: own ImeState -> (ImeState * Maybe<string>) = \state ->
     let empty_s = ""
     if is_marked (ref state) then
         (state, Maybe.None)
     elif state.selected_len > 0 then
-        let buf = splice state.selected_loc state.selected_len (ref empty_s) (ref state.buffer)
-        let out = $"{buf}"
-        ({ state with buffer = buf, selected_len = 0 }, Maybe.Some out)
+        cut state
     elif state.selected_loc <= 0 then
         (state, Maybe.None)
     else
         let pos = Int.clamp state.selected_loc 0 state.buffer.length
-        let is_pair =
-            pos >= 2
-            && is_low_surrogate state.buffer[pos - 1]
-            && is_high_surrogate state.buffer[pos - 2]
-        let step = if is_pair then 2 else 1
-        let start = pos - step
-        let buf = splice start step (ref empty_s) (ref state.buffer)
+        let start = next (- 1) pos (ref state.buffer)
+        let buf = splice start (pos - start) (ref empty_s) (ref state.buffer)
         let out = $"{buf}"
-        ({ state with buffer = buf, selected_loc = start, selected_len = 0 }, Maybe.Some out)
+        ({ state with buffer = buf, selected_loc = start, selected_len = 0, anchor = -1 }, Maybe.Some out)
 
 test "japanese ime composition commit and emoji surrogate backspace" =
     let s0 = empty() |> focus "name" "東京"
@@ -187,3 +344,41 @@ test "japanese ime composition commit and emoji surrogate backspace" =
     let (s4, after_bs) = backspace s3
     assert (after_bs == Maybe.Some "東京灯り")
     assert (s4.selected_loc == 4)
+
+test "TextInput grapheme boundaries and clipboard selection replacement" =
+    let s0 = empty() |> focus "in" "😀é\n灯"
+    let s1 = s0 |> move 0 false |> step 1 true
+    assert (s1.selected_loc == 0 && s1.selected_len == 2)
+    assert (copy (ref s1) == "😀")
+    let s2 = s1 |> step 1 true
+    assert (s2.selected_loc == 0 && s2.selected_len == 4)
+    assert (copy (ref s2) == "😀é")
+    let collapsed = clone (ref s2) |> step (- 1) false
+    assert (collapsed.selected_len == 0 && caret (ref collapsed) == 0)
+    let s3 = s2 |> move 4 false |> step 1 false
+    assert (caret (ref s3) == 5)
+    let (s4, pasted) = s3 |> paste "新\n行"
+    assert (pasted == "😀é\n新\n行灯")
+    assert (caret (ref s4) == 8)
+    let s5 = s4 |> all
+    let (s6, cut_text) = cut s5
+    assert (cut_text == Maybe.Some "")
+    assert (s6.buffer == "" && caret (ref s6) == 0)
+    let flags = empty() |> focus "flags" "🇯🇵🇺🇸"
+    assert (next 1 0 (ref flags.buffer) == 4)
+    assert (next 1 4 (ref flags.buffer) == 8)
+    let joined = empty() |> focus "joined" "👩‍👩‍👧"
+    assert (next 1 0 (ref joined.buffer) == joined.buffer.length)
+    let (_, deleted) = backspace joined
+    assert (deleted == Maybe.Some "")
+
+test "TextInput Japanese dakuten and handakuten stay in their grapheme" =
+    let text = String.of_u16 [0x304bus, 0x3099us, 0x306fus, 0x309aus]
+    let state = empty() |> focus "in" $"{text}"
+    assert (next 1 0 (ref state.buffer) == 2)
+    assert (next 1 2 (ref state.buffer) == 4)
+    assert (boundary 1 (ref state.buffer) == 0)
+    assert (boundary 3 (ref state.buffer) == 2)
+    let (after, edited) = backspace state
+    let prefix = String.of_u16 [0x304bus, 0x3099us]
+    assert (after.buffer == prefix && edited == Maybe.Some $"{prefix}")

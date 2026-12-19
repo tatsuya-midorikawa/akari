@@ -48,6 +48,7 @@ private pure def view_owned :: own State -> Node<Msg> = \st ->
                 |> Node.fg (Color.hex 0x38bdf8),
         ] |> Node.gap 12.0,
         Node.input "note-input" "日本語を入力..." $"{note}"
+            |> Node.multiline
             |> Node.on_input (\text -> NoteChanged $"{text}"),
         Node.input "second-input" "別の入力..." $"{second}"
             |> Node.focus "second"
@@ -104,12 +105,69 @@ private def native :: ref Primitive.SceneBatch -> bool = \_ime_scene ->
     Akari::Linux::WindowApp.smoke opts noop_fx (program ()) "btn-inc" "note-input" "あかり" "日本語😀" (\fin ->
         fin.count == 2 && fin.note == "灯り日本語" && fin.shortcuts == 1)
 
+private def metric :: f64 -> ref string -> Geom.Size = \sz s ->
+    let mut width = 0.0
+    for i in 0 ..< s.length do
+        width += if s[i] == 0x0057us then 20.0 else 5.0
+    Geom.size width (sz * 1.35)
+
+private def metric_advance :: f64 -> i64 -> ref string -> f64 = \_ idx s ->
+    let mut width = 0.0
+    for i in 0 ..< idx do
+        width += if s[i] == 0x0057us then 20.0 else 5.0
+    width
+
+private def metric_index :: f64 -> f64 -> ref string -> i64 = \_ x s ->
+    let mut i = 0
+    let mut width = 0.0
+    while i < s.length && width < x do
+        width += if s[i] == 0x0057us then 20.0 else 5.0
+        i += 1
+    i
+
+private def driver_smoke :: unit -> bool = \() ->
+    let prog = Akari.Program {
+        initial: ("iiiiWWWW", []),
+        update: Owned.function (\(msg, _) -> (msg, [])),
+        view: Owned.function (\st ->
+            let copy = $"{st}"
+            (st, Node.input "in" "" copy |> Node.multiline |> Node.font_size 10.0 |> Node.width 50.0 |> Node.on_input (\s -> $"{s}"))),
+    }
+    let mfn = Owned.function (\((sz: f64), (s: string)) -> metric sz (ref s))
+    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> metric_advance sz idx (ref s))
+    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> metric_index sz x (ref s))
+    let fx = Owned.function (\(_: unit) -> ())
+    let (state, driver) = SessionDriver.create fx mfn afn ifn prog
+    let ime = ImeState.empty() |> ImeState.focus "in" "iiiiWWWW" |> ImeState.move 4 false
+    let board = Clipboard.memory ()
+    let pointer =
+        match Owned.call (ref driver) (SessionDriver.Command.PointerDown (Geom.point 12.0 10.0, Geom.size 50.0 100.0, ImeState.empty())) with
+        | SessionDriver.Response.PointerResult (next, _) -> next.focused_id == "in" && ImeState.caret (ref next) == 0
+        | _ -> false
+    let result =
+        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.DOWN, Geom.size 50.0 100.0, "in", ImeState.clone (ref ime), Scroll.empty(), Clipboard.memory ())) with
+        | SessionDriver.Response.KeyResult (_, next, handled) -> handled && ImeState.caret (ref next) == 5
+        | _ -> false
+    let modified = ImeState.clone (ref ime) |> ImeState.move 1 false |> ImeState.move 3 true
+    let guarded =
+        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.UP |> Focus.cmd, Geom.size 50.0 100.0, "in", ImeState.clone (ref modified), Scroll.empty(), board)) with
+        | SessionDriver.Response.KeyResult (_, next, handled) -> not handled && next == modified
+        | _ -> false
+    let marked = ImeState.mark "仮" 0 0 ImeState.NOT_FOUND 0ul (ImeState.clone (ref ime))
+    let marked_ok =
+        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.UP, Geom.size 50.0 100.0, "in", ImeState.clone (ref marked), Scroll.empty(), Clipboard.memory ())) with
+        | SessionDriver.Response.KeyResult (_, next, handled) -> not handled && next == marked
+        | _ -> false
+    let _ = Anchor.token (ref state)
+    pointer && result && guarded && marked_ok
+
 private def smoke :: unit -> bool = \() ->
     let mut sim = Sim.boot (Geom.size 640.0 400.0) (init())
     let inc_pt = Maybe.or (Geom.point 0.0 0.0) (Sim.center view "btn-inc" (ref sim))
     sim = sim |> Sim.click view update inc_pt |> Sim.click view update inc_pt
     let input_pt = Maybe.or (Geom.point 0.0 0.0) (Sim.center view "note-input" (ref sim))
-    sim = sim |> Sim.click view update input_pt |> Sim.mark "にほんご"
+    sim = sim |> Sim.click view update input_pt
+    sim = sim |> Sim.select view (Geom.point 640.0 input_pt.y) false |> Sim.mark "にほんご"
     let cand_rect = Sim.range_bounds view 2 4 (ref sim)
     let ime_scene = Sim.scene view (ref sim)
     sim = sim |> Sim.commit view update "日本語😀" |> Sim.backspace view update
@@ -128,9 +186,13 @@ private def smoke :: unit -> bool = \() ->
     && cand_rect.size.width > 0.0
     && ime_scene.quads.length >= 6
     && native_ok
+    && driver_smoke ()
 
 test "counter_ime headless mvu and macos metal ime e2e" =
     assert (smoke ())
+
+test "TextInput native driver uses injected metrics for soft-wrap vertical movement" =
+    assert (driver_smoke ())
 
 def main :: [string] -> i32 = \args ->
     let mut is_smoke = false

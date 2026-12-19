@@ -126,25 +126,34 @@ private def push_marked :: own (f64 -> i64 -> ref string -> f64) -> ref Flex.Pla
     match t.marked with
     | Maybe.Some (mloc, mlen) ->
         if mlen > 0 then
-            let x0 = t.bounds.origin.x + adv t.font_size mloc (ref t.text)
-            let x1 = t.bounds.origin.x + adv t.font_size (mloc + mlen) (ref t.text)
-            let uy = t.bounds.origin.y + t.font_size * 1.2
-            let uw = if x1 - x0 < 2.0 then 2.0 else x1 - x0
-            let q = quad (Geom.bounds x0 uy uw 2.0) (Color.hex 0xfbbf24) (Color.clear()) 1.0 0.0 |> clip t.clip
-            Vec.push q quads
+            let rects = Flex.rects adv t.font_size mloc mlen (ref t.lines) (ref t.text)
+            for rect in rects do
+                let x = t.bounds.origin.x + rect.origin.x
+                let y = t.bounds.origin.y + rect.origin.y + t.font_size * 1.2
+                let w = if rect.size.width < 2.0 then 2.0 else rect.size.width
+                let q = quad (Geom.bounds x y w 2.0) (Color.hex 0xfbbf24) (Color.clear()) 1.0 0.0 |> clip t.clip
+                Vec.push q quads
         else
             ()
+    | Maybe.None -> ()
+
+private def push_selection :: own (f64 -> i64 -> ref string -> f64) -> ref Flex.PlacedText -> ref mut Vec<QuadInstance> -> unit = \adv t quads ->
+    match t.selection with
+    | Maybe.Some (loc, len) ->
+        let rects = Flex.rects adv t.font_size loc len (ref t.lines) (ref t.text)
+        for rect in rects do
+            let b = Geom.bounds (t.bounds.origin.x + rect.origin.x) (t.bounds.origin.y + rect.origin.y) rect.size.width rect.size.height
+            let q = quad b (Color.rgba 0.2f 0.5f 0.9f 0.45f) (Color.clear()) 0.0 0.0 |> clip t.clip
+            Vec.push q quads
     | Maybe.None -> ()
 
 private def push_caret :: own (f64 -> i64 -> ref string -> f64) -> ref Flex.PlacedText -> ref mut Vec<QuadInstance> -> unit = \adv t quads ->
     match t.caret_index with
     | Maybe.Some cidx ->
-        let cx =
-            if t.input_id != "" && cidx == 0 then
-                t.bounds.origin.x
-            else
-                t.bounds.origin.x + adv t.font_size cidx (ref t.text)
-        let crect = Geom.bounds cx t.bounds.origin.y 2.0 (t.font_size * 1.25)
+        let pt = Flex.point adv t.font_size cidx (ref t.lines) (ref t.text)
+        let cx = t.bounds.origin.x + pt.x
+        let cy = t.bounds.origin.y + pt.y
+        let crect = Geom.bounds cx cy 2.0 (t.font_size * 1.25)
         let q = quad crect (Color.hex 0x38bdf8) (Color.clear()) 1.0 0.0 |> clip t.clip
         Vec.push q quads
     | Maybe.None -> ()
@@ -157,17 +166,20 @@ def compile :: Color -> own (f64 -> i64 -> ref string -> f64) -> ref Flex.Layout
         push_box_quad (ref layout.focus) (ref layout.boxes[bi]) (ref mut quads)
     for ti in 0 ..< layout.texts.length do
         let t = ref layout.texts[ti]
-        if t.text != "" then
-            let cmd = TextDrawCmd {
-                text: $"{t.text}",
-                origin: t.bounds.origin,
-                font_size: t.font_size,
-                color: t.color,
-                clip: mask t.clip,
-            }
-            Vec.push cmd (ref mut texts)
-        else
-            ()
+        push_selection adv t (ref mut quads)
+        for line in t.lines do
+            if line.end > line.start then
+                let part = ImeState.slice line.start line.end (ref t.text)
+                let cmd = TextDrawCmd {
+                    text: part,
+                    origin: Geom.point (t.bounds.origin.x + line.bounds.origin.x) (t.bounds.origin.y + line.bounds.origin.y),
+                    font_size: t.font_size,
+                    color: t.color,
+                    clip: mask t.clip,
+                }
+                Vec.push cmd (ref mut texts)
+            else
+                ()
         push_marked adv t (ref mut quads)
         push_caret adv t (ref mut quads)
     SceneBatch {
@@ -178,21 +190,24 @@ def compile :: Color -> own (f64 -> i64 -> ref string -> f64) -> ref Flex.Layout
     }
 
 private def text_range_bounds :: own (f64 -> i64 -> ref string -> f64) -> i64 -> i64 -> ref Flex.PlacedText -> Geom.Bounds = \adv loc len t ->
-    let empty_s = ""
-    let use_empty = t.caret_index == Maybe.Some 0 && loc == 0 && len == 0
-    let x0 =
-        if use_empty then
-            t.bounds.origin.x
+    let r = Flex.range adv t.font_size loc len (ref t.lines) (ref t.text)
+    Geom.bounds (t.bounds.origin.x + r.bounds.origin.x) (t.bounds.origin.y + r.bounds.origin.y) r.bounds.size.width r.bounds.size.height
+
+/// フォーカス中の入力欄における最初の行フラグメントと調整済み UTF-16 範囲を返します。
+def range :: own (f64 -> i64 -> ref string -> f64) -> ref string -> i64 -> i64 -> ref Flex.Layout<'msg> -> Flex.Range = \adv focused_id loc len layout ->
+    let mut found = Flex.Range { bounds: Geom.bounds 0.0 0.0 0.0 16.0, loc: 0, len: 0 }
+    for ti in 0 ..< layout.texts.length do
+        let t = ref layout.texts[ti]
+        if t.input_id != "" && t.input_id == deref focused_id then
+            let r = Flex.range adv t.font_size loc len (ref t.lines) (ref t.text)
+            found = Flex.Range {
+                bounds: Geom.bounds (t.bounds.origin.x + r.bounds.origin.x) (t.bounds.origin.y + r.bounds.origin.y) r.bounds.size.width r.bounds.size.height,
+                loc: r.loc,
+                len: r.len,
+            }
         else
-            t.bounds.origin.x + adv t.font_size loc (ref t.text)
-    let x1 =
-        if len <= 0 then
-            x0
-        elif use_empty then
-            t.bounds.origin.x + adv t.font_size len (ref empty_s)
-        else
-            t.bounds.origin.x + adv t.font_size (loc + len) (ref t.text)
-    Geom.bounds x0 t.bounds.origin.y (if x1 > x0 then x1 - x0 else 0.0) (t.font_size * 1.3)
+            ()
+    found
 
 /// フォーカス中の入力欄における指定 UTF-16 範囲の論理ピクセル矩形（ウィンドウ左上原点）を返します。
 def range_bounds :: own (f64 -> i64 -> ref string -> f64) -> ref string -> i64 -> i64 -> ref Flex.Layout<'msg> -> Geom.Bounds = \adv focused_id loc len layout ->

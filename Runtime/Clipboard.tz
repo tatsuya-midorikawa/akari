@@ -1,0 +1,46 @@
+namespace Akari
+
+/// UTF-16 文字列を読み書きする、OS またはシミュレータから注入するクリップボードです。
+record Clipboard {
+    read: Owned.Function<unit, string>,
+    write: Owned.Function<string, unit>,
+    store: Maybe<Arc<Anchor.Shared<Mutex<string>>>>,
+}
+
+/// 現在のクリップボード文字列を読み取ります。
+def read :: ref Clipboard -> string = \board ->
+    Owned.call (ref board.read) ()
+
+/// UTF-16 文字列をクリップボードへ書き込みます。
+def write :: own string -> ref Clipboard -> unit = \text board ->
+    Owned.call (ref board.write) text
+
+/// セッション内で共有する、独立したインメモリクリップボードを生成します。
+def memory :: unit -> Clipboard = \() ->
+    let shared = Arc.new (Anchor.create_shared (Mutex.create ""))
+    let token = Anchor.shared_token (Arc.get (ref shared))
+    Clipboard {
+        read: Owned.function (\() ->
+            match token |> Anchor.read_shared (\(store: ref Mutex<string>) ->
+                Mutex.with_lock store (\s -> $"{s}")) with
+            | Result.Ok text -> text
+            | Result.Error _ -> unreachable ()),
+        write: Owned.function (\text ->
+            let mut values = Vec.of_array [text]
+            let values_ref = ref mut values
+            match token |> Anchor.read_shared (\(store: ref Mutex<string>) ->
+                Mutex.with_lock store (\s ->
+                    match Vec.pop_mut values_ref with
+                    | Maybe.Some value -> deref s = value
+                    | Maybe.None -> unreachable ())) with
+            | Result.Ok () -> ()
+            | Result.Error _ -> unreachable ()),
+        store: Maybe.Some shared,
+    }
+
+test "TextInput clipboard memory keeps UTF-16 and independent sessions" =
+    let a = memory ()
+    let b = memory ()
+    write "灯😀\nり" (ref a)
+    assert (read (ref a) == "灯😀\nり")
+    assert (read (ref b) == "")

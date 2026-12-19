@@ -8,6 +8,7 @@ union Command =
     | PointerDown of (Geom.Point * Geom.Size * ImeState)
     | FocusDown of (Geom.Point * Geom.Size * Focus.Id * ImeState)
     | KeyDown of (Focus.Key * Geom.Size * Focus.Id * ImeState)
+    | ClipKey of (Focus.Key * Geom.Size * Focus.Id * ImeState * Scroll.State * Clipboard)
     | SyncFocus of (Geom.Size * Focus.Id * ImeState)
     | BuildScroll of (Color * Geom.Size * Focus.Id * ImeState * Scroll.State)
     | ScrollDown of (Geom.Point * Geom.Size * Focus.Id * ImeState * Scroll.State)
@@ -31,6 +32,7 @@ union Response =
     | WheelResult of (Scroll.State * bool)
     | CommitResult of bool
     | CandidateBounds of Geom.Bounds
+    | CandidateRange of Flex.Range
     | CharIndex of i64
 
 private def eval_tree :: i64 -> ref Owned.Function<'state, ('state * Node<'msg>)> -> Node<'msg> = \state_tok view_ref ->
@@ -100,12 +102,16 @@ private def focus_target :: Geom.Point -> ref Flex.Layout<'msg> -> ref Focus.Reg
         else
             Maybe.None) tree
 
-private def handle_pointer :: i64 -> ref Owned.Function<('msg * 'state), ('state * ['fx])> -> ref Owned.Function<'fx, unit> -> own (Maybe<'msg> * Maybe<(string * string)> * bool * bool) -> own ImeState -> Response = \state_tok u_ref e_ref hit ime_in ->
+private def handle_pointer :: i64 -> ref Owned.Function<('msg * 'state), ('state * ['fx])> -> ref Owned.Function<'fx, unit> -> own (Maybe<'msg> * Maybe<(string * string)> * bool * bool) -> Maybe<i64> -> own ImeState -> Response = \state_tok u_ref e_ref hit caret ime_in ->
     let (click, focus_tgt, hit_input, handled) = hit
     let prev_focus = $"{ime_in.focused_id}"
     let next_ime =
         match focus_tgt with
-        | Maybe.Some (fid, cur_val) -> ime_in |> ImeState.focus fid cur_val
+        | Maybe.Some (fid, cur_val) ->
+            let focused = ime_in |> ImeState.focus fid cur_val
+            match caret with
+            | Maybe.Some idx -> ImeState.move idx false focused
+            | Maybe.None -> focused
         | Maybe.None ->
             if not hit_input && not handled then ImeState.empty() else ime_in
     let changed = next_ime.focused_id != prev_focus
@@ -115,13 +121,17 @@ private def handle_pointer :: i64 -> ref Owned.Function<('msg * 'state), ('state
         PointerResult (next_ime, true)
     | Maybe.None -> PointerResult (next_ime, changed)
 
-private def handle_focus_pointer :: i64 -> ref Owned.Function<('msg * 'state), ('state * ['fx])> -> ref Owned.Function<'fx, unit> -> own (Maybe<'msg> * bool * bool) -> Maybe<Focus.Target> -> own Focus.Id -> own ImeState -> Response = \state_tok u_ref e_ref hit target fid ime ->
+private def handle_focus_pointer :: i64 -> ref Owned.Function<('msg * 'state), ('state * ['fx])> -> ref Owned.Function<'fx, unit> -> own (Maybe<'msg> * bool * bool) -> Maybe<Focus.Target> -> Maybe<i64> -> own Focus.Id -> own ImeState -> Response = \state_tok u_ref e_ref hit target caret fid ime ->
     let (click, hit_input, handled) = hit
     let prev_fid = $"{fid}"
     let prev_input = $"{ime.focused_id}"
     let (next_fid, next_ime) =
         match target with
-        | Maybe.Some t -> Focus.select (ref t) ime
+        | Maybe.Some t ->
+            let (next, focused) = Focus.select (ref t) ime
+            match caret with
+            | Maybe.Some idx -> (next, ImeState.move idx false focused)
+            | Maybe.None -> (next, focused)
         | Maybe.None ->
             if not hit_input && not handled then ("", ImeState.empty()) else (fid, ime)
     let changed = next_fid != prev_fid || next_ime.focused_id != prev_input
@@ -131,31 +141,106 @@ private def handle_focus_pointer :: i64 -> ref Owned.Function<('msg * 'state), (
         FocusPointer (next_fid, next_ime, true)
     | Maybe.None -> FocusPointer (next_fid, next_ime, changed)
 
-private def find_input_msg :: ref string -> ref string -> own Vec<Flex.Slot<'msg>> -> Maybe<'msg> = \focused_id committed slots_in ->
-    let mut slots = slots_in
+private def find_input_msg :: ref string -> ref string -> ref Vec<Flex.Slot<'msg>> -> Maybe<'msg> = \focused_id committed slots ->
     let mut matched: Maybe<'msg> = Maybe.None
-    while not (Vec.is_empty (ref slots)) do
-        match Vec.pop_mut (ref mut slots) with
-        | Maybe.Some slot ->
-            if slot.id == deref focused_id then
-                match slot.event with
-                | Maybe.Some (Node.Event.Input handler) ->
-                    matched = Maybe.Some (handler $"{committed}")
-                | _ -> ()
-            else
-                ()
-        | Maybe.None -> ()
+    for i in 0 ..< Vec.len slots do
+        let slot = Vec.at i slots
+        if slot.id == deref focused_id then
+            match slot.event with
+            | Maybe.Some (Node.Event.Input handler) ->
+                matched = Maybe.Some (handler $"{committed}")
+            | _ -> ()
+        else
+            ()
     matched
+
+private def rec find_node_input :: own string -> own string -> own Node<'msg> -> Maybe<'msg> = \focused_id committed node ->
+    match node with
+    | Node.TextInput d ->
+        if d.id == focused_id then
+            let mut found: Maybe<'msg> = Maybe.None
+            let mut events = d.events
+            while not (Vec.is_empty (ref events)) do
+                match Vec.pop_mut (ref mut events) with
+                | Maybe.Some (Node.Event.Input handler) -> found = Maybe.Some (handler $"{committed}")
+                | _ -> ()
+            found
+        else
+            Maybe.None
+    | Node.Box d ->
+        let mut found: Maybe<'msg> = Maybe.None
+        let mut children = d.children
+        while not (Vec.is_empty (ref children)) do
+            match Vec.pop_mut (ref mut children) with
+            | Maybe.Some child ->
+                match found with
+                | Maybe.None -> found = find_node_input $"{focused_id}" $"{committed}" child
+                | Maybe.Some _ -> ()
+            | Maybe.None -> ()
+        found
+    | _ -> Maybe.None
+
+private def rec input_mode :: own string -> own Node<'msg> -> bool = \focused_id node ->
+    match node with
+    | Node.TextInput d -> d.id == focused_id && d.multiline
+    | Node.Box d ->
+        let mut children = d.children
+        let mut found = false
+        while not found && not (Vec.is_empty (ref children)) do
+            match Vec.pop_mut (ref mut children) with
+            | Maybe.Some child -> found = input_mode $"{focused_id}" child
+            | Maybe.None -> ()
+        found
+    | _ -> false
 
 private def find_char_index :: ref Owned.Function<(f64 * f64 * string), i64> -> Geom.Point -> ref string -> ref Flex.Layout<'msg> -> i64 = \i_ref pt focused_id layout ->
     let mut idx = 0
     for i in 0 ..< layout.texts.length do
         let t = ref layout.texts[i]
         if t.input_id != "" && t.input_id == deref focused_id then
-            idx = Owned.call i_ref (t.font_size, pt.x - t.bounds.origin.x, $"{t.text}")
+            idx = Flex.index (\sz x s -> Owned.call i_ref (sz, x, $"{s}")) t.font_size (Geom.point (pt.x - t.bounds.origin.x) (pt.y - t.bounds.origin.y)) (ref t.lines) (ref t.text)
         else
             ()
     idx
+
+private def pointer_caret :: ref Owned.Function<(f64 * f64 * string), i64> -> Geom.Point -> ref string -> ref [Flex.PlacedText] -> i64 = \i_ref pt focused_id texts ->
+    let mut found = -1
+    for i in 0 ..< texts.length do
+        let t = ref texts[i]
+        if t.input_id != "" && t.input_id == deref focused_id then
+            let rel = Geom.point (pt.x - t.bounds.origin.x) (pt.y - t.bounds.origin.y)
+            found = Flex.index (\sz x s -> Owned.call i_ref (sz, x, $"{s}")) t.font_size rel (ref t.lines) (ref t.text)
+        else
+            ()
+    found
+
+private def key_cmd :: i64 -> ref Owned.Function<('msg * 'state), ('state * ['fx])> -> ref Owned.Function<'fx, unit> -> ref Owned.Function<'state, ('state * Node<'msg>)> -> Focus.Key -> own Focus.KeyResult<'msg> -> bool -> own Maybe<Clipboard> -> Response = \state_tok u_ref e_ref v_ref k result moved board ->
+    let vertical = result.ime
+    let (edited, committed, clipped) =
+        match board with
+        | Maybe.Some b ->
+            if result.outcome.handled || result.outcome.stopped || moved then (vertical, Maybe.None, false)
+            else ImeState.clip k (ref b) vertical
+        | Maybe.None -> (vertical, Maybe.None, false)
+    let (next_ime, committed, newline) =
+        if not clipped && not moved && not result.outcome.handled && not result.outcome.stopped
+            && k.code == Focus.ENTER && not k.cmd && not k.ctrl && not k.alt
+            && edited.focused_id != "" && not (ImeState.is_marked (ref edited))
+            && input_mode $"{edited.focused_id}" (eval_tree state_tok v_ref) then
+            let (next, text) = ImeState.insert "\n" ImeState.NOT_FOUND 0ul edited
+            (next, Maybe.Some text, true)
+        else
+            (edited, committed, false)
+    match committed with
+    | Maybe.Some text ->
+        let tree = eval_tree state_tok v_ref
+        match find_node_input $"{next_ime.focused_id}" text tree with
+        | Maybe.Some msg -> apply_msg state_tok u_ref e_ref msg
+        | Maybe.None -> ()
+    | Maybe.None -> ()
+    let handled = result.outcome.handled || result.outcome.stopped || moved || clipped || newline
+    apply_msgs state_tok u_ref e_ref result.outcome.messages
+    KeyResult (result.focus, next_ime, handled)
 
 /// MVU プログラムから状態アンカーと型消去済み Command ドライバを生成します。
 def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string), Geom.Size> -> own Owned.Function<(f64 * i64 * string), f64> -> own Owned.Function<(f64 * f64 * string), i64> -> own Program<'state, 'msg, 'fx> -> (Anchor<'state> * Owned.Function<Command, Response>) = \fx_fn measure_fn advance_fn index_fn prog ->
@@ -193,13 +278,26 @@ def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string)
             | PointerDown (pt, vp, ime) ->
                 let layout = eval_layout state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (ref ime)
                 let hit = Flex.hit pt layout.slots
-                handle_pointer state_tok u_ref e_ref hit ime
+                let (click, focus, hit_input, handled) = hit
+                let (focus, caret) =
+                    match focus with
+                    | Maybe.Some (fid, value) ->
+                        let idx = pointer_caret i_ref pt (ref fid) (ref layout.texts)
+                        (Maybe.Some (fid, value), if idx >= 0 then Maybe.Some idx else Maybe.None)
+                    | Maybe.None -> (Maybe.None, Maybe.None)
+                let hit = (click, focus, hit_input, handled)
+                handle_pointer state_tok u_ref e_ref hit caret ime
             | FocusDown (pt, vp, fid, ime) ->
                 let (node, registry) = Focus.scan (eval_tree state_tok v_ref)
                 let layout = node |> Flex.compute (\sz s -> Owned.call m_ref (sz, $"{s}")) (ref ime) vp
                 let target = focus_target pt (ref layout) (ref registry)
+                let (target, caret) = match target with
+                                      | Maybe.Some t ->
+                                          let idx = if t.is_input then Flex.caret (\sz x s -> Owned.call i_ref (sz, x, $"{s}")) pt (ref t.input_id) (ref layout) else -1
+                                          (Maybe.Some t, if idx >= 0 then Maybe.Some idx else Maybe.None)
+                                      | Maybe.None -> (Maybe.None, Maybe.None)
                 let (click, _, hit_input, handled) = Flex.hit pt layout.slots
-                handle_focus_pointer state_tok u_ref e_ref (click, hit_input, handled) target fid ime
+                handle_focus_pointer state_tok u_ref e_ref (click, hit_input, handled) target caret fid ime
             | BuildScroll (clear_col, vp, fid, ime, scroll) ->
                 let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (ref ime) (ref scroll) |> Flex.focus fid
                 let batch = Primitive.compile clear_col (\sz idx s -> Owned.call a_ref (sz, idx, $"{s}")) (ref layout)
@@ -211,8 +309,13 @@ def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string)
                 let (node, registry) = Focus.scan (eval_tree state_tok v_ref)
                 let layout = node |> Flex.compute_scroll (\sz s -> Owned.call m_ref (sz, $"{s}")) (ref ime) (ref scroll) vp
                 let target = focus_target pt (ref layout) (ref registry)
+                let (target, caret) = match target with
+                                      | Maybe.Some t ->
+                                          let idx = if t.is_input then Flex.caret (\sz x s -> Owned.call i_ref (sz, x, $"{s}")) pt (ref t.input_id) (ref layout) else -1
+                                          (Maybe.Some t, if idx >= 0 then Maybe.Some idx else Maybe.None)
+                                      | Maybe.None -> (Maybe.None, Maybe.None)
                 let (click, _, hit_input, handled) = Flex.hit pt layout.slots
-                handle_focus_pointer state_tok u_ref e_ref (click, hit_input, handled) target fid ime
+                handle_focus_pointer state_tok u_ref e_ref (click, hit_input, handled) target caret fid ime
             | Wheel (pt, delta, vp, ime, scroll) ->
                 let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (ref ime) (ref scroll)
                 let copy = Scroll.clone (ref scroll)
@@ -226,26 +329,45 @@ def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string)
                 CenterFound found
             | ScrollRect (loc, len, vp, ime, scroll) ->
                 let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (ref ime) (ref scroll)
-                let rect = Primitive.range_bounds (\sz idx s -> Owned.call a_ref (sz, idx, $"{s}")) (ref ime.focused_id) loc len (ref layout)
+                let rect = Primitive.range (\sz idx s -> Owned.call a_ref (sz, idx, $"{s}")) (ref ime.focused_id) loc len (ref layout)
                 let _ = layout
-                CandidateBounds rect
+                CandidateRange rect
             | ScrollIndex (pt, vp, ime, scroll) ->
                 let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (ref ime) (ref scroll)
                 let idx = find_char_index i_ref pt (ref ime.focused_id) (ref layout)
                 let _ = layout
                 CharIndex idx
-            | KeyDown (k, _, fid, ime) ->
+            | KeyDown (k, vp, fid, ime) ->
                 let result = Focus.press k fid ime (eval_tree state_tok v_ref)
-                let handled = result.outcome.handled || result.outcome.stopped
-                apply_msgs state_tok u_ref e_ref result.outcome.messages
-                KeyResult (result.focus, result.ime, handled)
+                let (result, moved) =
+                    if not result.outcome.handled && not result.outcome.stopped && (k.code == Focus.UP || k.code == Focus.DOWN) then
+                        let (idx, handled) = Flex.nav (\sz s -> Owned.call m_ref (sz, $"{s}")) (\sz idx s -> Owned.call a_ref (sz, idx, $"{s}")) (\sz x s -> Owned.call i_ref (sz, x, $"{s}")) k vp (Scroll.empty()) (ImeState.clone (ref result.ime)) (eval_tree state_tok v_ref)
+                        if handled then
+                            (Focus.KeyResult { focus: result.focus, ime: ImeState.move idx k.shift result.ime, outcome: result.outcome }, true)
+                        else
+                            (result, false)
+                    else
+                        (result, false)
+                key_cmd state_tok u_ref e_ref v_ref k result moved Maybe.None
+            | ClipKey (k, vp, fid, ime, scroll, board) ->
+                let result = Focus.press k fid ime (eval_tree state_tok v_ref)
+                let (result, moved) =
+                    if not result.outcome.handled && not result.outcome.stopped && (k.code == Focus.UP || k.code == Focus.DOWN) then
+                        let (idx, handled) = Flex.nav (\sz s -> Owned.call m_ref (sz, $"{s}")) (\sz idx s -> Owned.call a_ref (sz, idx, $"{s}")) (\sz x s -> Owned.call i_ref (sz, x, $"{s}")) k vp scroll (ImeState.clone (ref result.ime)) (eval_tree state_tok v_ref)
+                        if handled then
+                            (Focus.KeyResult { focus: result.focus, ime: ImeState.move idx k.shift result.ime, outcome: result.outcome }, true)
+                        else
+                            (result, false)
+                    else
+                        (result, false)
+                key_cmd state_tok u_ref e_ref v_ref k result moved (Maybe.Some board)
             | SyncFocus (_, fid, ime) ->
                 let (_, registry) = Focus.scan (eval_tree state_tok v_ref)
                 let (next_fid, next_ime) = Focus.sync (ref registry) fid ime
                 FocusState (next_fid, next_ime)
             | CommitInput (committed, vp, ime) ->
                 let layout = eval_layout state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (ref ime)
-                match find_input_msg (ref ime.focused_id) (ref committed) layout.slots with
+                match find_input_msg (ref ime.focused_id) (ref committed) (ref layout.slots) with
                 | Maybe.Some msg ->
                     apply_msg state_tok u_ref e_ref msg
                     CommitResult true
