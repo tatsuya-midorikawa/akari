@@ -1,0 +1,154 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba8) uniform image2D output_image;
+layout(binding = 1) uniform sampler2DArray atlas;
+layout(std430, binding = 2) readonly buffer Quads { float data[]; } quads;
+layout(std430, binding = 3) readonly buffer Sprites { float data[]; } sprites;
+layout(std430, binding = 4) readonly buffer Shadows { float data[]; } shadows;
+layout(std430, binding = 5) readonly buffer Underlines { float data[]; } underlines;
+layout(std430, binding = 6) readonly buffer Paths { float data[]; } paths;
+layout(std430, binding = 7) readonly buffer Images { float data[]; } images;
+layout(push_constant) uniform Push {
+    vec2 viewport;
+    vec2 scale;
+    int quad_start;
+    int text_start;
+    int quad_count;
+    int sprite_count;
+    int shadow_count;
+    int underline_count;
+    int path_count;
+    int image_count;
+    vec4 clear_color;
+    int first;
+} pc;
+
+bool clipped(vec2 pos, vec4 clip) {
+    return clip.z >= 0.0 && (clip.z <= 0.0 || clip.w <= 0.0 ||
+        pos.x < clip.x || pos.y < clip.y ||
+        pos.x >= clip.x + clip.z || pos.y >= clip.y + clip.w);
+}
+
+vec4 blend(vec4 dst, vec4 src) {
+    return vec4(src.rgb + dst.rgb * (1.0 - src.a),
+                src.a + dst.a * (1.0 - src.a));
+}
+
+vec4 quad(int i, vec2 pos, vec4 dst) {
+    int o = i * 20;
+    vec4 b = vec4(quads.data[o], quads.data[o + 1], quads.data[o + 2], quads.data[o + 3]);
+    vec4 clip = vec4(quads.data[o + 16], quads.data[o + 17], quads.data[o + 18], quads.data[o + 19]);
+    if (clipped(pos, clip) || pos.x < b.x || pos.y < b.y || pos.x >= b.x + b.z || pos.y >= b.y + b.w) return dst;
+    vec2 half_size = b.zw * 0.5;
+    vec2 local = pos - b.xy - half_size;
+    float radius = min(quads.data[o + 12], min(half_size.x, half_size.y));
+    vec2 q = abs(local) - (half_size - vec2(radius));
+    float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+    float alpha = 1.0 - smoothstep(-0.5, 0.5, dist);
+    if (alpha <= 0.001) return dst;
+    vec4 color = vec4(quads.data[o + 4], quads.data[o + 5], quads.data[o + 6], quads.data[o + 7]);
+    float border = quads.data[o + 13];
+    if (border > 0.0) {
+        float mixv = smoothstep(-0.5, 0.5, dist + border);
+        color = mix(color, vec4(quads.data[o + 8], quads.data[o + 9], quads.data[o + 10], quads.data[o + 11]), mixv);
+    }
+    color.a *= alpha;
+    color.rgb *= color.a;
+    return blend(dst, color);
+}
+
+vec4 sprite(int i, vec2 pos, vec4 dst, bool image) {
+    int o = i * 16;
+    float x = image ? images.data[o] : sprites.data[o];
+    float y = image ? images.data[o + 1] : sprites.data[o + 1];
+    float w = image ? images.data[o + 2] : sprites.data[o + 2];
+    float h = image ? images.data[o + 3] : sprites.data[o + 3];
+    vec4 clip = image ? vec4(images.data[o + 12], images.data[o + 13], images.data[o + 14], images.data[o + 15]) :
+                        vec4(sprites.data[o + 12], sprites.data[o + 13], sprites.data[o + 14], sprites.data[o + 15]);
+    if (clipped(pos, clip) || pos.x < x || pos.y < y || pos.x >= x + w || pos.y >= y + h || w <= 0.0 || h <= 0.0) return dst;
+    vec2 uv = vec2(image ? images.data[o + 4] : sprites.data[o + 4],
+                   image ? images.data[o + 5] : sprites.data[o + 5]);
+    vec2 size = vec2(image ? images.data[o + 6] : sprites.data[o + 6],
+                     image ? images.data[o + 7] : sprites.data[o + 7]);
+    vec2 local = (pos - vec2(x, y)) / vec2(w, h);
+    float page = floor(uv.x);
+    vec4 tex = texture(atlas, vec3(fract(uv.x) + local.x * size.x, uv.y + local.y * size.y, page));
+    vec4 tint = vec4(image ? images.data[o + 8] : sprites.data[o + 8],
+                     image ? images.data[o + 9] : sprites.data[o + 9],
+                     image ? images.data[o + 10] : sprites.data[o + 10],
+                     image ? images.data[o + 11] : sprites.data[o + 11]);
+    tex.rgb *= tint.rgb * tint.a;
+    tex.a *= tint.a;
+    return blend(dst, tex);
+}
+
+vec4 shadow(int i, vec2 pos, vec4 dst) {
+    int o = i * 20;
+    vec4 b = vec4(shadows.data[o], shadows.data[o + 1], shadows.data[o + 2], shadows.data[o + 3]);
+    vec4 clip = vec4(shadows.data[o + 16], shadows.data[o + 17], shadows.data[o + 18], shadows.data[o + 19]);
+    if (clipped(pos, clip) || pos.x < b.x || pos.y < b.y || pos.x >= b.x + b.z || pos.y >= b.y + b.w) return dst;
+    vec2 shape = vec2(shadows.data[o + 4], shadows.data[o + 5]);
+    float blur = max(shadows.data[o + 6], 0.0);
+    float radius = min(shadows.data[o + 7], min(shape.x, shape.y) * 0.5);
+    vec2 p = pos - b.xy - vec2(shadows.data[o + 10]) - shape * 0.5;
+    vec2 q = abs(p) - (shape * 0.5 - vec2(radius));
+    float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+    float a = dist <= 0.0 ? 1.0 : (blur <= 0.0 ? 1.0 - smoothstep(-0.5, 0.5, dist) : exp(-(dist * dist) / (2.0 * blur * blur)));
+    if (a <= 0.002) return dst;
+    vec4 color = vec4(shadows.data[o + 12], shadows.data[o + 13], shadows.data[o + 14], shadows.data[o + 15] * a);
+    color.rgb *= color.a;
+    return blend(dst, color);
+}
+
+vec4 underline(int i, vec2 pos, vec4 dst) {
+    int o = i * 20;
+    vec4 b = vec4(underlines.data[o], underlines.data[o + 1], underlines.data[o + 2], underlines.data[o + 3]);
+    vec4 clip = vec4(underlines.data[o + 16], underlines.data[o + 17], underlines.data[o + 18], underlines.data[o + 19]);
+    if (clipped(pos, clip) || pos.x < b.x || pos.y < b.y || pos.x >= b.x + b.z || pos.y >= b.y + b.w) return dst;
+    float center = b.w * 0.5;
+    if (underlines.data[o + 7] > 0.5) center += sin((pos.x - b.x) * 6.2831853 / max(underlines.data[o + 6], 1.0)) * underlines.data[o + 5];
+    float d = abs(pos.y - b.y - center);
+    float a = 1.0 - smoothstep(max(0.0, underlines.data[o + 4] * 0.5 - 0.5), underlines.data[o + 4] * 0.5 + 0.5, d);
+    if (a <= 0.002) return dst;
+    vec4 color = vec4(underlines.data[o + 12], underlines.data[o + 13], underlines.data[o + 14], underlines.data[o + 15] * a);
+    color.rgb *= color.a;
+    return blend(dst, color);
+}
+
+vec4 path(int i, vec2 pos, vec4 dst) {
+    int o = i * 20;
+    vec4 b = vec4(paths.data[o], paths.data[o + 1], paths.data[o + 2], paths.data[o + 3]);
+    vec4 clip = vec4(paths.data[o + 16], paths.data[o + 17], paths.data[o + 18], paths.data[o + 19]);
+    if (clipped(pos, clip) || pos.x < b.x || pos.y < b.y || pos.x >= b.x + b.z || pos.y >= b.y + b.w) return dst;
+    vec2 a = vec2(paths.data[o + 4], paths.data[o + 5]);
+    vec2 z = vec2(paths.data[o + 6], paths.data[o + 7]);
+    vec2 v = z - a;
+    float denom = dot(v, v);
+    float h = denom > 0.0 ? clamp(dot(pos - a, v) / denom, 0.0, 1.0) : 0.0;
+    float d = length(pos - a - v * h);
+    float alpha = 1.0 - smoothstep(max(0.0, paths.data[o + 8] * 0.5 - 0.5), paths.data[o + 8] * 0.5 + 0.5, d);
+    if (alpha <= 0.002) return dst;
+    vec4 color = vec4(paths.data[o + 12], paths.data[o + 13], paths.data[o + 14], paths.data[o + 15] * alpha);
+    color.rgb *= color.a;
+    return blend(dst, color);
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(output_image);
+    if (pixel.x >= size.x || pixel.y >= size.y) return;
+    vec2 pos = (vec2(pixel) + vec2(0.5)) / pc.scale;
+    vec4 color = pc.first != 0 ? pc.clear_color : imageLoad(output_image, pixel);
+    if (pc.first != 0) {
+        color.rgb *= color.a;
+        for (int i = 0; i < pc.shadow_count; ++i) color = shadow(i, pos, color);
+    }
+    for (int i = pc.quad_start; i < pc.quad_start + pc.quad_count; ++i) color = quad(i, pos, color);
+    if (pc.first != 0) {
+        for (int i = 0; i < pc.underline_count; ++i) color = underline(i, pos, color);
+        for (int i = 0; i < pc.path_count; ++i) color = path(i, pos, color);
+        for (int i = 0; i < pc.image_count; ++i) color = sprite(i, pos, color, true);
+    }
+    for (int i = pc.text_start; i < pc.text_start + pc.sprite_count; ++i) color = sprite(i, pos, color, false);
+    imageStore(output_image, pixel, color);
+}

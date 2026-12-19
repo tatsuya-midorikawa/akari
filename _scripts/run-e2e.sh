@@ -14,6 +14,32 @@ else
 fi
 export TSUZURI_BIN
 
+if [ "$(uname -s)" = "Linux" ] && [ -z "${TSUZURI_CLANG:-}" ]; then
+    if command -v clang-21 >/dev/null 2>&1; then
+        TSUZURI_CLANG="$(command -v clang-21)"
+    elif command -v clang >/dev/null 2>&1; then
+        TSUZURI_CLANG="$(command -v clang)"
+    fi
+    if [ -n "${TSUZURI_CLANG:-}" ]; then export TSUZURI_CLANG; fi
+fi
+
+if [ "$(uname -s)" = "Linux" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then
+    if ! command -v xvfb-run >/dev/null 2>&1; then
+        echo "error: headless Linux E2E requires xvfb-run or a display" >&2
+        exit 1
+    fi
+    xvfb-run -a sh "$0" "$@"
+    exit $?
+fi
+
+if [ "$(uname -s)" = "Linux" ]; then
+    if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+        export SDL_VIDEODRIVER=wayland
+    elif [ -n "${DISPLAY:-}" ]; then
+        export SDL_VIDEODRIVER=x11
+    fi
+fi
+
 echo "[1/7] Formatting & API style check (all .tz files)"
 sh "$ROOT_DIR/_scripts/check-api-style.sh"
 
@@ -33,7 +59,16 @@ echo "[5/7] Consumer package tests (_examples/counter_ime -O3)"
 echo "[6/7] End-to-end executable smoke run (_examples/counter_ime --e2e-smoke)"
 mkdir -p "$ROOT_DIR/target"
 "$TSUZURI_BIN" build "$ROOT_DIR/_examples/counter_ime" -O3 -o "$ROOT_DIR/target/counter_ime_e2e"
-"$ROOT_DIR/target/counter_ime_e2e" --e2e-smoke
+if [ "$(uname -s)" = "Linux" ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    SDL_VIDEODRIVER=wayland "$ROOT_DIR/target/counter_ime_e2e" --e2e-smoke
+elif [ "$(uname -s)" = "Linux" ] && [ -n "${DISPLAY:-}" ]; then
+    SDL_VIDEODRIVER=x11 "$ROOT_DIR/target/counter_ime_e2e" --e2e-smoke
+else
+    "$ROOT_DIR/target/counter_ime_e2e" --e2e-smoke
+fi
+if [ "$(uname -s)" = "Linux" ] && [ -n "${WAYLAND_DISPLAY:-}" ] && [ -n "${DISPLAY:-}" ]; then
+    SDL_VIDEODRIVER=x11 "$ROOT_DIR/target/counter_ime_e2e" --e2e-smoke
+fi
 rm -f "$ROOT_DIR/target/counter_ime_e2e"
 node "$ROOT_DIR/_scripts/slot.mjs" -- node "$ROOT_DIR/_scripts/test-effect.mjs"
 

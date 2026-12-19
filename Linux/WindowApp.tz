@@ -2,14 +2,895 @@ namespace Akari::Linux
 
 using Akari
 
-/// 実ウィンドウの実装前は起動できないことを返します。
-def run :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> i32 = \_opts _fx_fn _prog ->
-    1
+@trusted
+@link("SDL2")
+private extern "SDL_Init" def sdl_init :: i32u -> i32
 
-/// 実ウィンドウの実装前は起動できないことを返します。
-def run_effect :: Send<'msg> => WindowOptions -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Program<'state, 'msg, 'fx> -> i32 = \_opts _fx_fn _prog ->
-    1
+@trusted
+@link("SDL2")
+private extern "SDL_Quit" def sdl_quit :: unit -> unit
 
-/// 実バックエンドの実装前は、スモーク検証を失敗させます。
-def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> own string -> own string -> own string -> own string -> own (ref 'state -> bool) -> bool = \_opts _fx_fn _prog _btn_id _input_id _marked _commit _verify ->
-    false
+@trusted
+@link("SDL2")
+private extern "SDL_CreateWindow" def sdl_window :: ref ZUtf8String -> i32 -> i32 -> i32 -> i32 -> i32u -> i64u
+
+@trusted
+@link("SDL2")
+private extern "SDL_DestroyWindow" def sdl_destroy :: i64u -> unit
+
+@trusted
+@link("SDL2")
+private extern "SDL_GetWindowSize" def sdl_size :: i64u -> ref mut i32 -> ref mut i32 -> unit
+
+@trusted
+@link("SDL2")
+private extern "SDL_GetVersion" def sdl_version :: ref mut Wm -> unit
+
+@trusted
+@link("SDL2")
+private extern "SDL_GetWindowWMInfo" def sdl_wm :: i64u -> ref mut Wm -> i32
+
+@trusted
+@link("wayland-client")
+private extern "wl_display_get_fd" def wl_fd :: i64u -> i32
+
+@trusted
+@link("X11")
+private extern "XConnectionNumber" def x_fd :: i64u -> i32
+
+@trusted
+@link("SDL2")
+private extern "SDL_PumpEvents" def sdl_pump :: unit -> unit
+
+@trusted
+@link("SDL2")
+@count(1, none)
+private extern "SDL_PollEvent" def sdl_poll :: ref mut [ubyte] -> i32
+
+@trusted
+@link("SDL2")
+@count(1, none)
+private extern "SDL_PushEvent" def sdl_push :: ref [ubyte] -> i32
+
+@trusted
+@link("SDL2")
+private extern "SDL_GetKeyFromScancode" def sdl_key :: i32 -> i32
+
+@trusted
+@link("SDL2")
+private extern "SDL_GetModState" def sdl_mods :: unit -> i32u
+
+@trusted
+@link("SDL2")
+private extern "SDL_StartTextInput" def sdl_start :: unit -> unit
+
+@trusted
+@link("SDL2")
+private extern "SDL_StopTextInput" def sdl_stop :: unit -> unit
+
+@trusted
+@link("SDL2")
+private extern "SDL_SetTextInputRect" def sdl_rect :: ref Rect -> unit
+
+@trusted
+@link("SDL2")
+private extern "SDL_GetClipboardText" def sdl_clipboard :: unit -> i64u
+
+@trusted
+@link("SDL2")
+private extern "SDL_SetClipboardText" def sdl_set_clipboard :: ref ZUtf8String -> i32
+
+@trusted
+@link("SDL2")
+private extern "SDL_free" def sdl_free :: i64u -> unit
+
+@trusted
+@count(2, none)
+private extern "memcpy" def copy_float :: ref mut f32 -> ref [ubyte] -> i64u -> i64u
+
+@c_layout
+private record Wm {
+    major: ubyte,
+    minor: ubyte,
+    patch: ubyte,
+    pad: ubyte,
+    subsystem: i32,
+    handle: i64u,
+    window: i64u,
+    a: i64u,
+    b: i64u,
+    c: i64u,
+    d: i64u,
+    e: i64u,
+    f: i64u,
+    g: i64u,
+}
+
+@c_layout
+private record Rect { x: i32, y: i32, w: i32, h: i32 } deriving (Eq, Display)
+
+private record Host {
+    window: i64u,
+    renderer: VulkanRenderer.Renderer,
+    driver: Owned.Function<SessionDriver.Command, SessionDriver.Response>,
+    pump: Maybe<Owned.Function<unit, i64>>,
+    ime: ImeState,
+    focus: Focus.Id,
+    scroll: Scroll.State,
+    drag: Maybe<i64>,
+    viewport: Geom.Size,
+    background: Color,
+    frames: i64,
+    animation: bool,
+    reduced: bool,
+    closed: bool,
+    dirty: bool,
+    scheduler: Scheduler,
+    native: i32,
+    board: Clipboard,
+    mouse: Geom.Point,
+    pending: Maybe<(i32u * i32u * [string])>,
+    last_rect: Maybe<Rect>,
+}
+
+private def bytes :: unit -> [ubyte] = \() ->
+    Array.init 64 (\_ -> 0uy)
+
+private def put32 :: i64 -> i32u -> ref mut [ubyte] -> unit = \off value data ->
+    Bytes.store_u32_le off value data
+
+private def u32 :: i64 -> ref [ubyte] -> i32u = \off data ->
+    Bytes.load_u32_le off data
+
+private def i32 :: i64 -> ref [ubyte] -> i32 = \off data ->
+    (u32 off data) as i32
+
+private def u64 :: i64 -> ref [ubyte] -> i64u = \off data ->
+    Bytes.load_u64_le off data
+
+private def float :: i64 -> ref [ubyte] -> f64 = \off data ->
+    let mut value = 0.0f
+    let _ = copy_float (ref mut value) (ref data[off ..< off + 4]) 4ul
+    value as f64
+
+private def text :: i64 -> i64 -> ref [ubyte] -> string = \off max data ->
+    let mut end = off
+    while end < off + max && end < data.length && data[end] != 0uy do end += 1
+    String.from_utf8_lossy (ref data[off ..< end])
+
+private def clipboard_read :: unit -> string = \() ->
+    let ptr = sdl_clipboard ()
+    if ptr == 0ul then ""
+    else
+        let text = Utf8.read ptr
+        sdl_free ptr
+        text
+
+private def clipboard_write :: own string -> unit = \text ->
+    let utf = Utf8String.of_str (ref text)
+    match ZUtf8String.of (ref utf) with
+    | Result.Ok z ->
+        if sdl_set_clipboard (ref z) != 0 then unreachable () else ()
+    | Result.Error _ -> unreachable ()
+
+private def clipboard :: unit -> Clipboard = \() ->
+    Clipboard {
+        read: Owned.function clipboard_read,
+        write: Owned.function clipboard_write,
+        store: Maybe.None,
+    }
+
+private def native :: i64u -> i32 = \window ->
+    let mut wm = Wm {
+        major: 0uy, minor: 0uy, patch: 0uy, pad: 0uy, subsystem: 0,
+        handle: 0ul, window: 0ul, a: 0ul, b: 0ul, c: 0ul, d: 0ul, e: 0ul, f: 0ul, g: 0ul,
+    }
+    sdl_version (ref mut wm)
+    if sdl_wm window (ref mut wm) == 0 then -1
+    elif wm.subsystem == 6 then wl_fd wm.handle
+    elif wm.subsystem == 2 then x_fd wm.handle
+    else -1
+
+private def open :: ref WindowOptions -> Maybe<i64u> = \opts ->
+    let utf = Utf8String.of_str (ref opts.title)
+    let w = if opts.size.width < 1.0 then 1 else opts.size.width as i32
+    let h = if opts.size.height < 1.0 then 1 else opts.size.height as i32
+    match ZUtf8String.of (ref utf) with
+    | Result.Ok z ->
+        let win = sdl_window (ref z) 0x1fff0000 0x1fff0000 w h 0x10000020
+        if win == 0ul then Maybe.None else Maybe.Some win
+    | Result.Error _ -> Maybe.None
+
+private def invoke :: own SessionDriver.Command -> ref Host -> Maybe<SessionDriver.Response> = \cmd host ->
+    Maybe.Some (Owned.call (ref host.driver) cmd)
+
+private def sync :: own Host -> Host = \host ->
+    let cmd = SessionDriver.Command.SyncScroll (host.viewport, $"{host.focus}", ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+    match invoke cmd (ref host) with
+    | Maybe.Some (SessionDriver.Response.FocusState (focus, ime)) -> { host with focus = focus, ime = ime }
+    | _ -> host
+
+private def locate :: ref string -> ref Host -> Maybe<Geom.Point> = \id host ->
+    let cmd = SessionDriver.Command.ScrollCenter ($"{id}", host.viewport, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+    match invoke cmd host with
+    | Maybe.Some (SessionDriver.Response.CenterFound pt) -> pt
+    | _ -> Maybe.None
+
+private def bias :: Geom.Point -> ref Host -> (i64 * bool) = \pt host ->
+    let cmd = SessionDriver.Command.ScrollBias (pt, host.viewport, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+    match invoke cmd host with
+    | Maybe.Some (SessionDriver.Response.CharBias pair) -> pair
+    | _ -> (0, false)
+
+private pure def bounds_rect :: Geom.Bounds -> Rect = \b ->
+    Rect {
+        x: b.origin.x as i32, y: b.origin.y as i32,
+        w: if b.size.width < 1.0 then 1 else b.size.width as i32,
+        h: if b.size.height < 1.0 then 1 else b.size.height as i32,
+    }
+
+private def candidate :: own Host -> Host = \host ->
+    if host.ime.focused_id == "" then { host with last_rect = Maybe.None }
+    else
+        let (loc, len) =
+            match host.ime.marked with
+            | Maybe.Some range -> range
+            | Maybe.None -> (host.ime.selected_loc, host.ime.selected_len)
+        let cmd = SessionDriver.Command.ScrollRect (loc, len, host.viewport, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+        match invoke cmd (ref host) with
+        | Maybe.Some (SessionDriver.Response.CandidateRange range) ->
+            let rect = bounds_rect range.bounds
+            if host.window != 0ul then sdl_rect (ref rect) else ()
+            { host with last_rect = Maybe.Some rect }
+        | _ -> host
+
+private def host :: WindowOptions -> own Owned.Function<SessionDriver.Command, SessionDriver.Response> -> own Maybe<Owned.Function<unit, i64>> -> own Scheduler -> Maybe<Host> = \opts driver pump scheduler ->
+    if sdl_init 32 != 0 then
+        Scheduler.close scheduler
+        Maybe.None
+    else
+        match open (ref opts) with
+        | Maybe.None ->
+            Scheduler.close scheduler
+            sdl_quit ()
+            Maybe.None
+        | Maybe.Some window ->
+            match VulkanRenderer.open window with
+            | Maybe.None ->
+                Scheduler.close scheduler
+                sdl_destroy window
+                sdl_quit ()
+                Maybe.None
+            | Maybe.Some renderer ->
+                let fd = native window
+                if fd < 0 then
+                    Scheduler.close scheduler
+                    VulkanRenderer.close renderer
+                    sdl_destroy window
+                    sdl_quit ()
+                    Maybe.None
+                else
+                    sdl_start ()
+                    Maybe.Some (Host {
+                        window: window, renderer: renderer, driver: driver, pump: pump,
+                        ime: ImeState.empty(), focus: "", scroll: Scroll.empty(), drag: Maybe.None,
+                        viewport: opts.size, background: opts.background, frames: 0, animation: false,
+                        reduced: Motion.reduced (), closed: false, dirty: true, scheduler: scheduler,
+                        native: fd, board: clipboard (), mouse: Geom.point 0.0 0.0,
+                        pending: Maybe.None, last_rect: Maybe.None,
+                    })
+
+private def commit :: own string -> own Host -> Host = \text host ->
+    let cmd = SessionDriver.Command.ScrollCommit (text, host.viewport, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+    let _ = invoke cmd (ref host)
+    { host with dirty = true }
+
+private def draw :: own Host -> Host = \host ->
+    let mut w = 0
+    let mut h = 0
+    sdl_size host.window (ref mut w) (ref mut h)
+    let vp = if w > 0 && h > 0 then Geom.size (w as f64) (h as f64) else host.viewport
+    let current = sync ({ host with viewport = vp })
+    let cmd = SessionDriver.Command.BuildScroll (current.background, vp, $"{current.focus}", ImeState.clone (ref current.ime), Scroll.clone (ref current.scroll))
+    match invoke cmd (ref current) with
+    | Maybe.Some (SessionDriver.Response.ScrollScene (scene, scroll)) ->
+        let renderer = current.renderer
+        let (next, ok) = VulkanRenderer.draw (if w > 0 then w as i64 else vp.width as i64) (if h > 0 then h as i64 else vp.height as i64) (ref scene) renderer
+        let frames = if ok then current.frames + 1 else current.frames
+        candidate ({ current with renderer = next, scroll = scroll, frames = frames, animation = scene.animation, dirty = not ok && next.retry })
+    | _ -> { current with dirty = false }
+
+private def initial :: own Host -> Host = \host ->
+    let mut current = draw host
+    let mut count = 1
+    while current.frames == 0 && current.dirty && current.renderer.retry && count < 3 do
+        current = draw current
+        count += 1
+    current
+
+private pure def letters :: [i64] =
+    [0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6]
+
+private pure def digits :: [i64] =
+    [18, 19, 20, 21, 23, 22, 26, 28, 25, 29]
+
+private pure def shifted :: [i64] =
+    [33, 64, 35, 36, 37, 94, 38, 42, 40, 41]
+
+private pure def punctuation :: [(i64 * i64 * i64)] =
+    [(27, 45, 95), (24, 61, 43), (33, 91, 123), (30, 93, 125), (42, 92, 124),
+        (41, 59, 58), (39, 39, 34), (50, 96, 126), (43, 44, 60), (47, 46, 62), (44, 47, 63), (10, 92, 124)]
+
+private pure def keys :: [i64] =
+    [27, 24, 33, 30, 42, 42, 41, 39, 50, 43, 47, 44]
+
+private pure def functions :: [i64] =
+    [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
+
+private pure def extended :: [i64] =
+    [105, 107, 113, 106, 64, 79, 80, 90]
+
+private pure def keypad :: [i64] =
+    [83, 84, 85, 86, 87, 88, 89, 91, 92]
+
+private pure def modifiers :: [i64] =
+    [59, 56, 58, 55, 62, 60, 61, 54]
+
+private pure def nav_code :: i32 -> i64 = \code ->
+    if code == 70 then 105
+    elif code == 71 then 107
+    elif code == 72 then 113
+    elif code == 73 then 114
+    elif code == 74 then 115
+    elif code == 75 then 116
+    elif code == 76 then 117
+    elif code == 77 then 119
+    elif code == 78 then 121
+    elif code == 79 then Focus.RIGHT
+    elif code == 80 then Focus.LEFT
+    elif code == 81 then Focus.DOWN
+    elif code == 82 then Focus.UP
+    elif code == 83 then 71
+    elif code == 84 then 75
+    elif code == 85 then 67
+    elif code == 86 then 78
+    elif code == 87 then 69
+    elif code == 88 then 76
+    elif code == 98 then 82
+    elif code == 99 then 65
+    elif code == 100 then 10
+    elif code == 101 || code == 118 then 110
+    elif code == 102 then 127
+    elif code == 103 || code == 134 then 81
+    elif code == 117 then 114
+    elif code == 133 then 95
+    else -1
+
+private pure def key_code :: i32 -> i64 = \code ->
+    if code >= 4 && code <= 29 then letters()[code - 4]
+    elif code >= 30 && code <= 39 then digits()[code - 30]
+    elif code >= 45 && code <= 56 then keys()[code - 45]
+    elif code >= 58 && code <= 69 then functions()[code - 58]
+    elif code >= 89 && code <= 97 then keypad()[code - 89]
+    elif code >= 104 && code <= 111 then extended()[code - 104]
+    elif code >= 224 && code <= 231 then modifiers()[code - 224]
+    elif code == 40 then Focus.ENTER
+    elif code == 41 then Focus.ESCAPE
+    elif code == 42 then Focus.BACKSPACE
+    elif code == 43 then Focus.TAB
+    elif code == 44 then Focus.SPACE
+    elif code == 57 then 57
+    else nav_code code
+
+private pure def key :: ref [ubyte] -> Focus.Key = \data ->
+    let code = key_code (i32 16 data)
+    let flags = (Bytes.load_u16_le 24 data) as i64
+    let shift = flags / 1 % 2 == 1 || flags / 2 % 2 == 1
+    let ctrl = flags / 64 % 2 == 1 || flags / 128 % 2 == 1
+    let alt = flags / 256 % 2 == 1 || flags / 512 % 2 == 1
+    let gui = flags / 1024 % 2 == 1 || flags / 2048 % 2 == 1
+    Focus.key code |> Focus.mods (gui || ctrl) false alt shift
+
+private pure def scalar :: i64 -> string = \code ->
+    if code <= 0xffff then String.of_u16 [code as i16u]
+    else
+        let n = code - 0x10000
+        String.of_u16 [(0xd800 + n / 1024) as i16u, (0xdc00 + n % 1024) as i16u]
+
+private pure def symbol :: i64 -> i64 = \code ->
+    let mut found = code
+    if code >= 48 && code <= 57 then
+        let i = if code == 48 then 9 else code - 49
+        found = shifted()[i]
+    else
+        for (_, normal, upper) in punctuation() do
+            if normal == code then found = upper else ()
+    found
+
+private pure def upper :: i64 -> i64 = \code ->
+    if code >= 224 && code <= 246 then code - 32
+    elif code >= 248 && code <= 254 then code - 32
+    else code
+
+private pure def key_text :: i32 -> i64 -> [string] = \sym flags ->
+    let code = sym as i64
+    let shift = flags / 1 % 2 == 1 || flags / 2 % 2 == 1
+    let caps = flags / 8192 % 2 == 1
+    if code == 13 then ["\n", "\r"]
+    elif code == 32 then [" "]
+    elif code >= 65 && code <= 90 then [scalar code]
+    elif code >= 97 && code <= 122 then [scalar (if shift != caps then code - 32 else code)]
+    elif code >= 48 && code <= 57 then
+        if shift then [scalar (symbol code), scalar code] else [scalar code]
+    elif code >= 33 && code <= 126 then
+        let upper = symbol code
+        if shift && upper != code then [scalar upper, scalar code] else [scalar code]
+    elif code > 126 && code <= 0xffff then
+        if shift != caps then [scalar (upper code)] else [scalar code]
+    elif code > 0xffff && code < 0x40000000 then [scalar code]
+    else []
+
+private def translated :: ref [ubyte] -> [string] = \data ->
+    let raw = i32 20 data
+    let sym = if raw != 0 then raw else sdl_key (i32 16 data)
+    let event = (Bytes.load_u16_le 24 data) as i64
+    let global = sdl_mods () as i64
+    let flags =
+        if event == 0 then global
+        elif event / 8192 % 2 == 0 && global / 8192 % 2 == 1 then event + 8192
+        else event
+    key_text sym flags
+
+private pure def near :: i32u -> i32u -> bool = \key text ->
+    (text >= key && text - key <= 2) || (key > 0xfffffffd && text < 2)
+
+private def gate :: ref [ubyte] -> ref Maybe<(i32u * i32u * [string])> -> bool = \data pending ->
+    match pending with
+    | Maybe.None -> false
+    | Maybe.Some (stamp, window, options) ->
+        let value = text 12 32 data
+        let mut found = false
+        for expected in options do
+            if value == expected then found = true else ()
+        near stamp (u32 4 data) && window == u32 8 data && found
+
+private def key_event :: Focus.Key -> i32u -> i32u -> own [string] -> own Host -> Host = \k stamp window options host ->
+    if k.code < 0 then host
+    else
+        let cmd = SessionDriver.Command.ClipKey (k, host.viewport, $"{host.focus}", ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll), clipboard ())
+        match invoke cmd (ref host) with
+        | Maybe.Some (SessionDriver.Response.KeyResult (focus, ime, handled)) ->
+            let pending =
+                if handled && options.length > 0 then Maybe.Some (stamp, window, options)
+                else Maybe.None
+            let next = { host with focus = focus, ime = ime, dirty = true, pending = pending }
+            if k.code == Focus.BACKSPACE && not handled && next.ime.focused_id != "" then
+                let (ime, edited) = ImeState.backspace next.ime
+                let changed = { next with ime = ime }
+                match edited with
+                | Maybe.Some text -> commit text changed
+                | Maybe.None -> changed
+            else next
+        | _ -> host
+
+private def mark :: own string -> i32 -> i32 -> own Host -> Host = \text start len host ->
+    if host.ime.focused_id == "" then host
+    else
+        let from = if start < 0 then text.length else Utf8.to16 (Utf8.scalar (start as i64) (ref text)) (ref text)
+        let end = if start < 0 || len < 0 then from else Utf8.to16 (Utf8.scalar ((start + len) as i64) (ref text)) (ref text)
+        let ime = ImeState.mark text from (if end > from then end - from else 0) ImeState.NOT_FOUND 0ul host.ime
+        let next = { host with ime = ime, dirty = true }
+        candidate next
+
+private def insert :: own string -> own Host -> Host = \text host ->
+    if host.ime.focused_id == "" then host
+    else
+        let (ime, committed) = ImeState.insert text ImeState.NOT_FOUND 0ul host.ime
+        let next = { host with ime = ime, dirty = true }
+        commit committed (candidate next)
+
+private def pointer :: Geom.Point -> own Host -> Host = \pt host ->
+    let cmd = SessionDriver.Command.ScrollDown (pt, host.viewport, $"{host.focus}", ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+    match invoke cmd (ref host) with
+    | Maybe.Some (SessionDriver.Response.FocusPointer (focus, ime, _)) ->
+        let next = { host with focus = focus, ime = ime, mouse = pt, dirty = true }
+        if next.ime.focused_id == "" then { next with drag = Maybe.None }
+        else
+            let changed = { next with drag = Maybe.Some (ImeState.caret (ref next.ime)) }
+            candidate changed
+    | _ -> host
+
+private pure def selection :: i64 -> i64 -> bool -> own ImeState -> ImeState = \start end trailing ime ->
+    ime |> ImeState.move start false |> ImeState.move end true |> ImeState.bias trailing
+
+private def motion :: Geom.Point -> own Host -> Host = \pt host ->
+    let next = { host with mouse = pt }
+    match next.drag with
+    | Maybe.Some start ->
+        let (idx, trailing) = bias pt (ref next)
+        let ime = selection start idx trailing next.ime
+        { next with ime = ime, dirty = true }
+    | Maybe.None -> next
+
+private def wheel_delta :: ref [ubyte] -> Geom.Point = \data ->
+    let x = i32 16 data
+    let y = i32 20 data
+    let px = float 28 data
+    let py = float 32 data
+    let dx = if px != 0.0 then px else x as f64
+    let dy = if py != 0.0 then py else y as f64
+    let direction = if u32 24 data == 1 then -1.0 else 1.0
+    Geom.point (-dx * 16.0 * direction) (-dy * 16.0 * direction)
+
+private def wheel :: Geom.Point -> own Host -> Host = \delta host ->
+    let cmd = SessionDriver.Command.Wheel (host.mouse, delta, host.viewport, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+    match invoke cmd (ref host) with
+    | Maybe.Some (SessionDriver.Response.WheelResult (scroll, handled)) ->
+        { host with scroll = scroll, dirty = handled || host.dirty }
+    | _ -> host
+
+private def event :: own [ubyte] -> own Host -> Host = \data host ->
+    let kind = u32 0 (ref data)
+    let suppress = if kind == 771 then gate (ref data) (ref host.pending) else false
+    let current = { host with pending = Maybe.None }
+    if suppress then current
+    elif kind == 256 then { current with closed = true }
+    elif kind == 512 then
+        let sub = data[12]
+        if sub == 14uy then { current with closed = true }
+        elif sub == 5uy || sub == 6uy then
+            let w = i32 16 (ref data)
+            let h = i32 20 (ref data)
+            if w > 0 && h > 0 then { current with viewport = Geom.size (w as f64) (h as f64), dirty = true } else current
+        elif sub == 3uy then { current with dirty = true }
+        else current
+    elif kind == 768 then key_event (key (ref data)) (u32 4 (ref data)) (u32 8 (ref data)) (translated (ref data)) current
+    elif kind == 770 then
+        mark (text 12 32 (ref data)) (i32 44 (ref data)) (i32 48 (ref data)) current
+    elif kind == 771 then insert (text 12 32 (ref data)) current
+    elif kind == 773 then
+        let ptr = u64 16 (ref data)
+        let value = Utf8.read ptr
+        if ptr != 0ul then sdl_free ptr else ()
+        mark value (i32 24 (ref data)) (i32 28 (ref data)) current
+    elif kind == 1024 then
+        motion (Geom.point (i32 20 (ref data) as f64) (i32 24 (ref data) as f64)) current
+    elif kind == 1025 && data[16] == 1uy then
+        pointer (Geom.point (i32 20 (ref data) as f64) (i32 24 (ref data) as f64)) current
+    elif kind == 1026 then { current with drag = Maybe.None }
+    elif kind == 1027 then wheel (wheel_delta (ref data)) current
+    else current
+
+private def pump :: own Host -> Host = \host ->
+    sdl_pump ()
+    let mut current = host
+    let mut running = true
+    while running do
+        let mut data = bytes ()
+        if sdl_poll (ref mut data) == 0 then running = false
+        else current = event data current
+    current
+
+private def driver :: own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> (Anchor<'state> * Owned.Function<SessionDriver.Command, SessionDriver.Response>) = \fx_fn prog ->
+    let measure = Owned.function (\((size: f64), (text: string)) -> TextSystem.measure size (ref text))
+    let advance = Owned.function (\((size: f64), (idx: i64), (text: string)) -> TextSystem.advance size idx (ref text))
+    let index = Owned.function (\((size: f64), (x: f64), (text: string)) -> TextSystem.index_at size x (ref text))
+    prog |> SessionDriver.create fx_fn measure advance index
+
+private def effect_driver :: Send<'msg> => own Effect.RuntimeSink<'msg> -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Program<'state, 'msg, 'fx> -> (Anchor<'state> * Owned.Function<SessionDriver.Command, SessionDriver.Response> * Owned.Function<unit, i64>) = \sink fx_fn prog ->
+    let measure = Owned.function (\((size: f64), (text: string)) -> TextSystem.measure size (ref text))
+    let advance = Owned.function (\((size: f64), (idx: i64), (text: string)) -> TextSystem.advance size idx (ref text))
+    let index = Owned.function (\((size: f64), (x: f64), (text: string)) -> TextSystem.index_at size x (ref text))
+    prog |> EffectDriver.create sink fx_fn measure advance index
+
+private def step :: own Host -> Host = \host ->
+    let mut current = pump ({ host with reduced = Motion.reduced () })
+    Scheduler.drain (ref current.scheduler)
+    let pump = current.pump
+    match pump with
+    | Maybe.Some p ->
+        let count = Owned.call (ref p) ()
+        current = { current with pump = Maybe.Some p, dirty = count > 0 || current.dirty }
+    | Maybe.None -> current = { current with pump = Maybe.None }
+    if current.dirty || (current.animation && not current.reduced) then draw current else current
+
+private def loop :: i64 -> own Host -> Host = \limit host ->
+    let mut current = host
+    let mut count = 0
+    while not current.closed && (limit < 0 || count < limit) do
+        current = step current
+        if not current.closed then
+            let wait = if current.animation && not current.reduced then 16 else 1000
+            let _ = Scheduler.wait current.native wait (ref current.scheduler)
+        else ()
+        count += 1
+    current
+
+private def close :: own Host -> unit = \host ->
+    VulkanRenderer.close host.renderer
+    sdl_stop ()
+    sdl_destroy host.window
+    Scheduler.close host.scheduler
+    sdl_quit ()
+
+/// Linux デスクトップウィンドウを開き、閉じるまでネイティブソケットと eventfd を駆動します。
+def run :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> i32 = \opts fx_fn prog ->
+    match Scheduler.create () with
+    | Maybe.None -> 1
+    | Maybe.Some scheduler ->
+        let (state, driver) = driver fx_fn prog
+        match host opts driver Maybe.None scheduler with
+        | Maybe.None -> 1
+        | Maybe.Some h ->
+            let first = initial h
+            if first.frames == 0 then
+                close first
+                1
+            else
+                close (loop (- 1) first)
+                let _ = Anchor.token (ref state)
+                0
+
+/// 副作用ハンドラへ配送先を注入し、バックグラウンド結果で UI を再描画します。
+def run_effect :: Send<'msg> => WindowOptions -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Program<'state, 'msg, 'fx> -> i32 = \opts fx_fn prog ->
+    match Scheduler.create () with
+    | Maybe.None -> 1
+    | Maybe.Some scheduler ->
+        let fd = scheduler.fd
+        let notify = Owned.function (\() -> Scheduler.signal fd)
+        let sink = Effect.sink_notify notify (Scheduler.platform (Scheduler.share (ref scheduler)))
+        let (state, driver, pump) = effect_driver (Effect.share (ref sink)) fx_fn prog
+        match host opts driver (Maybe.Some pump) scheduler with
+        | Maybe.None ->
+            Effect.close (ref sink)
+            1
+        | Maybe.Some h ->
+            let first = initial h
+            if first.frames == 0 then
+                close first
+                Effect.close (ref sink)
+                1
+            else
+                let final = loop (- 1) first
+                Effect.close (ref sink)
+                close final
+                let _ = Anchor.token (ref state)
+                0
+
+private def mouse_event :: i32u -> Geom.Point -> unit = \kind pt ->
+    let mut data = bytes ()
+    put32 0 kind (ref mut data)
+    data[16] = 1uy
+    data[17] = 1uy
+    data[18] = 1uy
+    put32 20 (pt.x as i32u) (ref mut data)
+    put32 24 (pt.y as i32u) (ref mut data)
+    let _ = sdl_push (ref data)
+
+private def send_key :: i32 -> i64 -> unit = \code mods ->
+    let mut data = bytes ()
+    put32 0 768 (ref mut data)
+    data[12] = 1uy
+    put32 16 (code as i32u) (ref mut data)
+    put32 20 (sdl_key code as i32u) (ref mut data)
+    Bytes.store_u16_le 24 (mods as i16u) (ref mut data)
+    let _ = sdl_push (ref data)
+
+private def click :: ref string -> own Host -> Host = \id host ->
+    match locate id (ref host) with
+    | Maybe.None -> host
+    | Maybe.Some pt ->
+        mouse_event 1025 pt
+        mouse_event 1026 pt
+        step host
+
+private def paste_check :: own Host -> (Host * bool) = \host ->
+    let saved = Clipboard.read (ref host.board)
+    let before = $"{host.ime.buffer}"
+    Clipboard.write "行\n灯" (ref host.board)
+    let roundtrip = Clipboard.read (ref host.board) == "行\n灯"
+    send_key 25 64
+    let pasted = step host
+    let end = pasted.ime.buffer.length
+    let start = if end >= 3 then end - 3 else 0
+    let paste_ok = pasted.ime.buffer == $"{before}行\n灯"
+    let selected = { pasted with ime = pasted.ime |> ImeState.move start false |> ImeState.move end true }
+    send_key 42 0
+    let restored = step selected
+    Clipboard.write saved (ref restored.board)
+    let restored_ok = restored.ime.buffer == before
+    (restored, roundtrip && paste_ok && restored_ok)
+
+/// 実 Wayland/X11 ウィンドウ・Vulkan・IME・クリップボードを駆動する E2E 検証です。
+def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> own string -> own string -> own string -> own string -> own (ref 'state -> bool) -> bool = \opts fx_fn prog btn_id input_id marked commit verify ->
+    match Scheduler.create () with
+    | Maybe.None -> false
+    | Maybe.Some scheduler ->
+        let (state, driver) = driver fx_fn prog
+        match host opts driver Maybe.None scheduler with
+        | Maybe.None -> false
+        | Maybe.Some h ->
+            let first = initial h
+            let h1 = click (ref btn_id) first
+            let h2 = click (ref btn_id) h1
+            let h3 = click (ref input_id) h2
+            let rect_ok = match h3.last_rect with
+                          | Maybe.Some rect -> rect.h > 0
+                          | Maybe.None -> false
+            let first_y = match h3.last_rect with
+                          | Maybe.Some rect -> Maybe.Some rect.y
+                          | Maybe.None -> Maybe.None
+            let before = $"{h3.focus}"
+            send_key 43 0
+            let h4 = step h3
+            let tabbed = h4.focus != before
+            let moved_rect = match (first_y, h4.last_rect) with
+                             | (Maybe.Some a, Maybe.Some b) -> a != b.y
+                             | _ -> false
+            send_key 43 1
+            let h5 = step h4
+            let back = h5.focus == before
+            send_key 14 64
+            let h6 = step h5
+            let key_rect = match h6.last_rect with
+                           | Maybe.Some rect -> rect.h > 0
+                           | Maybe.None -> false
+            let before_mark = $"{h6.ime.buffer}"
+            let utf = Utf8String.of_str (ref marked)
+            let h7 = step (mark $"{marked}" (Utf8String.count_chars (ref utf) as i32) 0 h6)
+            let marked_ok = ImeState.is_marked (ref h7.ime) && h7.ime.buffer == $"{before_mark}{marked}"
+            let h8 = step (insert commit h7)
+            send_key 42 0
+            let h9 = step h8
+            let (h10, clip_ok) = paste_check h9
+            let frames = h10.frames
+            let state_ok =
+                match Anchor.token (ref state) |> Anchor.read (\(st: ref 'state) -> verify st) with
+                | Result.Ok yes -> yes
+                | Result.Error _ -> false
+            close h10
+            frames >= 5 && tabbed && back && rect_ok && moved_rect && key_rect && marked_ok && clip_ok && state_ok
+
+test "Linux SDL text event preserves UTF-8 offsets and primary modifiers" =
+    let mut data = bytes ()
+    put32 0 770 (ref mut data)
+    let value = "A灯😀"
+    let utf = Utf8String.of_str (ref value)
+    let raw = Utf8String.as_bytes (ref utf)
+    for i in 0 ..< raw.length do data[12 + i] = raw[i]
+    put32 44 1 (ref mut data)
+    put32 48 2 (ref mut data)
+    let text = text 12 32 (ref data)
+    let start = Utf8.to16 (Utf8.scalar (i32 44 (ref data) as i64) (ref text)) (ref text)
+    let end = Utf8.to16 (Utf8.scalar ((i32 44 (ref data) + i32 48 (ref data)) as i64) (ref text)) (ref text)
+    assert (text == value && start == 1 && end == 4)
+    put32 0 768 (ref mut data)
+    put32 16 14 (ref mut data)
+    Bytes.store_u16_le 24 64 (ref mut data)
+    let k = key (ref data)
+    assert (k.code == Focus.K && k.cmd && not k.ctrl)
+
+test "Linux SDL rejects window titles containing NUL" =
+    let title = String.of_u16 [0x0061us, 0x0000us, 0x0062us]
+    let opts = Akari.window title 32.0 32.0
+    match open (ref opts) with
+    | Maybe.None -> ()
+    | Maybe.Some _ -> assert false
+
+test "Linux SDL precise wheel retains fractional deltas and direction" =
+    let mut data = bytes ()
+    put32 0 1027 (ref mut data)
+    put32 16 3 (ref mut data)
+    put32 20 4 (ref mut data)
+    put32 28 0x3e800000 (ref mut data)
+    put32 32 0xbf000000 (ref mut data)
+    assert (wheel_delta (ref data) == Geom.point (- 4.0) 8.0)
+    put32 24 1 (ref mut data)
+    assert (wheel_delta (ref data) == Geom.point 4.0 (- 8.0))
+    put32 28 0 (ref mut data)
+    put32 32 0 (ref mut data)
+    assert (wheel_delta (ref data) == Geom.point 48.0 64.0)
+    put32 28 0x3dcccccd (ref mut data)
+    let delta = wheel_delta (ref data)
+    assert (delta.x > 1.59 && delta.x < 1.61)
+
+test "Linux SDL consumed keys gate only matching text input" =
+    let mut data = bytes ()
+    put32 0 771 (ref mut data)
+    put32 4 101 (ref mut data)
+    put32 8 7 (ref mut data)
+    data[12] = 107uy
+    let pending = Maybe.Some (100, 7, ["k"])
+    assert (gate (ref data) (ref pending))
+    put32 4 105 (ref mut data)
+    assert (not (gate (ref data) (ref pending)))
+    put32 4 101 (ref mut data)
+    put32 8 8 (ref mut data)
+    assert (not (gate (ref data) (ref pending)))
+    put32 8 7 (ref mut data)
+    data[12] = 0xe7uy
+    data[13] = 0x81uy
+    data[14] = 0xafuy
+    assert (not (gate (ref data) (ref pending)))
+    assert (key_text 107 1 == ["K"])
+    let rect = bounds_rect (Geom.bounds 4.0 8.0 0.0 0.0)
+    assert (rect.x == 4 && rect.y == 8 && rect.w == 1 && rect.h == 1)
+
+test "Linux SDL maps remaining printable and navigation scancodes" =
+    assert (key_code 5 == 11 && key_code 7 == 2 && key_code 20 == 12)
+    assert (key_code 30 == 18 && key_code 39 == 29 && key_code 51 == 41)
+    assert (key_code 58 == 122 && key_code 69 == 111 && key_code 104 == 105)
+    assert (key_code 74 == 115 && key_code 76 == 117 && key_code 89 == 83)
+    assert (key_code 224 == 59 && key_code 231 == 54 && key_code 0 == -1)
+    assert (key_text 98 0 == ["b"])
+    assert (key_text 98 1 == ["B"])
+    assert (key_text 49 1 == ["!", "1"])
+
+test "Linux SDL translated key state honors Caps Lock and layout" =
+    assert (key_text 97 8192 == ["A"])
+    assert (key_text 97 8193 == ["a"])
+    assert (key_text 113 8192 == ["Q"])
+    assert (key_text 233 8192 == ["É"])
+    let mut key = bytes ()
+    put32 0 768 (ref mut key)
+    put32 4 100 (ref mut key)
+    put32 8 7 (ref mut key)
+    put32 16 5 (ref mut key)
+    put32 20 113 (ref mut key)
+    Bytes.store_u16_le 24 8192 (ref mut key)
+    let options = translated (ref key)
+    assert (options == ["Q"])
+    let pending = Maybe.Some (100, 7, options)
+    let mut data = bytes ()
+    put32 0 771 (ref mut data)
+    put32 4 101 (ref mut data)
+    put32 8 7 (ref mut data)
+    data[12] = 81uy
+    assert (gate (ref data) (ref pending))
+    data[12] = 66uy
+    assert (not (gate (ref data) (ref pending)))
+    data[12] = 0xe7uy
+    data[13] = 0x81uy
+    data[14] = 0xafuy
+    assert (not (gate (ref data) (ref pending)))
+
+test "Linux SDL focused click and drag preserve soft-wrap affinity" =
+    match (Scheduler.create (), VulkanRenderer.create ()) with
+    | (Maybe.Some scheduler, Maybe.Some renderer) ->
+        let prog = Program {
+            initial: ("abcdefgh", []),
+            update: Owned.function (\(msg, _) -> (msg, [])),
+            view: Owned.function (\st ->
+                let text = $"{st}"
+                (st, Node.col [Node.input "in" "" text |> Node.multiline |> Node.font_size 10.0 |> Node.width 23.0 |> Node.pad 0.0])),
+        }
+        let measure = Owned.function (\((sz: f64), (text: string)) -> Flex.measure sz (ref text))
+        let advance = Owned.function (\((sz: f64), (idx: i64), (text: string)) -> Flex.advance sz idx (ref text))
+        let index = Owned.function (\((sz: f64), (x: f64), (text: string)) -> Flex.index_at sz x (ref text))
+        let fx = Owned.function (\(_: unit) -> ())
+        let (state, driver) = SessionDriver.create fx measure advance index prog
+        let h = Host {
+            window: 0ul, renderer: renderer, driver: driver, pump: Maybe.None,
+            ime: ImeState.empty(), focus: "", scroll: Scroll.empty(), drag: Maybe.None,
+            viewport: Geom.size 100.0 100.0, background: Color.black(), frames: 0, animation: false,
+            reduced: false, closed: false, dirty: false, scheduler: scheduler, native: -1,
+            board: Clipboard.memory (), mouse: Geom.point 0.0 0.0, pending: Maybe.None, last_rect: Maybe.None,
+        }
+        let h1 = pointer (Geom.point 22.9 0.0) h
+        assert (h1.ime.focused_id == "in" && ImeState.caret (ref h1.ime) == 4 && h1.ime.trailing)
+        let h2 = pointer (Geom.point 22.9 0.0) h1
+        assert (ImeState.caret (ref h2.ime) == 4 && h2.ime.trailing)
+        let h3 = motion (Geom.point 0.0 13.5) h2
+        assert (ImeState.caret (ref h3.ime) == 4 && not h3.ime.trailing)
+        let h4 = motion (Geom.point 22.9 0.0) h3
+        assert (ImeState.caret (ref h4.ime) == 4 && h4.ime.trailing)
+        let _ = Anchor.token (ref state)
+        Scheduler.close h4.scheduler
+        VulkanRenderer.close h4.renderer
+    | (Maybe.Some scheduler, Maybe.None) ->
+        Scheduler.close scheduler
+        assert false
+    | (Maybe.None, Maybe.Some renderer) ->
+        VulkanRenderer.close renderer
+        assert false
+    | _ -> assert false

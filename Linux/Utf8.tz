@@ -1,0 +1,83 @@
+namespace Akari::Linux
+
+using Akari
+
+@trusted
+private extern "strlen" def c_strlen :: i64u -> i64u
+
+@trusted
+@count(1, none)
+private extern "memcpy" def c_copy :: ref mut [ubyte] -> i64u -> i64u -> i64u
+
+private pure def width :: ref string -> i64 -> i64 = \text i ->
+    let u = text[i]
+    if u <= 0x007fus then 1
+    elif u <= 0x07ffus then 2
+    elif u >= 0xd800us && u <= 0xdbffus && i + 1 < text.length
+        && text[i + 1] >= 0xdc00us && text[i + 1] <= 0xdfffus then 4
+    else 3
+
+private pure def step :: ref string -> i64 -> i64 = \text i ->
+    if width text i == 4 then 2 else 1
+
+/// UTF-16 コード単位位置を UTF-8 バイト位置へ変換します。分割位置は前方境界へ丸めます。
+pure def to8 :: i64 -> ref string -> i64 = \idx text ->
+    let end = Int.clamp idx 0 text.length
+    let mut i = 0
+    let mut bytes = 0
+    while i < end do
+        let n = step text i
+        if i + n > end then break else ()
+        bytes += width text i
+        i += n
+    bytes
+
+/// UTF-8 バイト位置を UTF-16 コード単位位置へ変換します。分割位置は前方境界へ丸めます。
+pure def to16 :: i64 -> ref string -> i64 = \idx text ->
+    let mut i = 0
+    let mut bytes = 0
+    while i < text.length do
+        let n = width text i
+        if bytes + n > idx then break else ()
+        bytes += n
+        i += step text i
+    i
+
+/// SDL が正規化した UTF-8 文字数を、Wayland のバイト位置へ変換します。
+pure def scalar :: i64 -> ref string -> i64 = \idx text ->
+    let mut i = 0
+    let mut count = 0
+    let mut bytes = 0
+    while i < text.length && count < idx do
+        bytes += width text i
+        i += step text i
+        count += 1
+    bytes
+
+/// C の NUL 終端 UTF-8 文字列を読み、無効な列は置換します。
+def read :: i64u -> string = \ptr ->
+    if ptr == 0ul then ""
+    else
+        let len = c_strlen ptr as i64
+        if len <= 0 then ""
+        else
+            let mut bytes = Array.init len (\_ -> 0uy)
+            let _ = c_copy (ref mut bytes) ptr (len as i64u)
+            String.from_utf8_lossy (ref bytes)
+
+test "Linux UTF-8 byte and UTF-16 code unit boundaries" =
+    let text = "A灯😀Z"
+    assert (to8 0 (ref text) == 0)
+    assert (to8 1 (ref text) == 1)
+    assert (to8 2 (ref text) == 4)
+    assert (to8 3 (ref text) == 4)
+    assert (to8 4 (ref text) == 8)
+    assert (to8 5 (ref text) == 9)
+    assert (to16 0 (ref text) == 0)
+    assert (to16 3 (ref text) == 1)
+    assert (to16 4 (ref text) == 2)
+    assert (to16 7 (ref text) == 2)
+    assert (to16 8 (ref text) == 4)
+    assert (to16 9 (ref text) == 5)
+    assert (scalar 2 (ref text) == 4)
+    assert (scalar 3 (ref text) == 8)
