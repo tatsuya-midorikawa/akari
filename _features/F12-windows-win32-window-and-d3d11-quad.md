@@ -5,9 +5,13 @@
 - **規模**: M
 - **フェーズ**: Phase 5
 - **依存**: F06, F07, F11
-- **親**: [FW01](FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 3）
-- **状態**: todo
+- **親**: [FW01](_completed/FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 3）
+- **状態**: blocked（Windows 11 VM がロックされ、ネイティブ E2E を再開できない）
 - **影響範囲**: `Windows/*.tz`, `Akari.tz`, `_examples/counter_ime/Main.tz`, `_scripts/run-e2e.ps1`
+
+## 停止理由と再開条件
+
+Windows 11 ARM64 VM のアカウントがロックされ、利用者が不在のため解除できません。Parallels Standard では `prlctl exec`・`enter`・`send-key-event` が使えず、SSH・RDP・SMB・WinRM も応答しません。Win32・D3D11 WARP・HLSL の実装とシェーダ生成は warm worktree `train/f12` に未コミットで保留しています。再開時は VM を解除して共有フォルダ経由の PowerShell ブリッジを再起動し、`pwsh -File _scripts/run-e2e.ps1` と macOS の E2E を通してください。
 
 ## 目的
 

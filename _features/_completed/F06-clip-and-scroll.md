@@ -5,7 +5,7 @@
 - **規模**: M
 - **フェーズ**: Phase 2
 - **依存**: F04
-- **親**: [FW01](../FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 1）
+- **親**: [FW01](FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 1）
 - **状態**: done
 - **影響範囲**: `Core/*.tz`, `Layout/*.tz`, `Scene/*.tz`, `Runtime/*.tz`, `MacOS/*.tz`, `Sim/*.tz`
 

@@ -10,6 +10,9 @@
 - **ヘッドレス検証と実 GPU E2E テスト**: OS ウィンドウを開かない決定論的シミュレータ `Sim` と、実 Metal テクスチャ読み戻しおよび実 `NSWindow` 上での E2E スモーク検証を備えています。
 - **フォーカス・キー・スクロール**: `FocusId` によるフォーカス保持、Tab 移動、Capture / Bubble キー伝播、矩形クリップ、スクロール位置の保持を提供します。
 - **タイマーとバックグラウンド処理**: `Effect.after` と `Effect.spawn` で遅延メッセージとバックグラウンド処理結果をメインスレッドへ配送します。
+- **複数行入力・仮想リスト・ポップオーバー**: 書記素を分割しない範囲選択とクリップボード、固定行高 `UniformList`、前面の `Anchored` を提供します。
+- **拡張描画・アニメーション**: `Shadow`・`Underline`・`Path`・RGBA 画像と、Reduced Motion を尊重する補間を提供します。
+- **Linux バックエンド**: Wayland / X11、Vulkan、Fontconfig・HarfBuzz・FreeType、日本語 IME とクリップボードに対応します。Windows はターゲットの型検査・LLVM 出力まで対応し、ネイティブバックエンドは `F12`〜`F15` で保留しています。
 
 ## ディレクトリ構成
 
@@ -18,13 +21,18 @@
 - `Scene/`: GPU 転送用 `@c_layout` インスタンス（`QuadInstance` / `SpriteInstance`）生成
 - `Runtime/`: UTF-16 `ImeState`、MVU セッション管理、フォーカス・スクロール・副作用
 - `MacOS/`: AppKit ウィンドウ・Metal シェーダ / グリフアトラス・CoreText・`NSTextInputClient` 実装
+- `Windows/`: `[sources]` と `@cfg` の最小エントリ（ネイティブ実装は `F12`〜`F15` で保留）
+- `Linux/`: Wayland / X11・Vulkan・HarfBuzz / FreeType・`text-input-v3` 実装
 - `Sim/`: ヘッドレス UI シミュレータ
-- `_examples/counter_ime/`: カウンターと日本語単行入力のサンプルアプリケーション
+- `_bench/`: 100・1,000 ノードのフレーム処理・確保のベンチマーク
+- `_examples/counter_ime/`: カウンターと日本語入力のサンプルアプリケーション
 - `_scripts/`: API・スタイル検査および E2E 検証スクリプト
 - `_features/` / `_performances/`: 機能実装チケットと性能改善チケット（運用ルールは [_features/GUIDE.md](_features/GUIDE.md)・[_performances/GUIDE.md](_performances/GUIDE.md) を参照）
 - `AGENTS.md`: 公開 API 設計規約・Tsuzuri コーディングスタイル規約（Linux kernel coding style 適合版 / D-59・D-70・D-71）
 
 ## ビルド・起動・E2E テスト
+
+Tsuzuri の `E31`（`[sources]`）と `E32`（`@cfg`）以降が必要です。Wave 1 の検証には、VS Code 拡張 `2026.1218.1` に同梱された `cf1488363924b128706d287a9e34a18048cc85c4` のコンパイラを使いました。Linux の実行には Wayland `text-input-v3` 対応の SDL2（検証は 2.32.70）、Wayland または X11、Vulkan、Fontconfig・HarfBuzz・FreeType、GIO・zlib、日本語フォント（Noto CJK）を用意してください。
 
 ```sh
 # 公開 API 規約・全 .tz フォーマット検査のみ実行
@@ -39,9 +47,14 @@ tsuzuri build . --emit tzlib -o target/akari.tzlib
 # サンプルアプリの対話ウィンドウ起動 (macOS Apple Silicon)
 tsuzuri run _examples/counter_ime
 
+# フレーム・レイアウト・確保のベンチマーク
+tsuzuri bench . --samples 21 --allocs
+
 # コンソールを開かずに起動する macOS アプリバンドル
 tsuzuri build _examples/counter_ime --emit app -o target/counter_ime.app
 open target/counter_ime.app
 ```
 
 通常の `tsuzuri build` は単体の実行ファイルを出力します。Finder で `Main` を開くとターミナルが起動し、そのウィンドウを閉じるとアプリも終了します。GUI だけで起動するには、`--emit app` で作成した `.app` を Finder または `open` で開いてください。`--emit app` に対応する Tsuzuri が必要です。
+
+Windows のネイティブ E2E は、Windows 11 VM のロック解除を待っているため `F12`〜`F15` を `blocked` にしています。再開条件は [FW01](_features/_completed/FW01-wave1-phase2-3-features-and-windows-linux-backends.md) に記録しています。
