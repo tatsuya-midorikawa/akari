@@ -37,12 +37,34 @@ record TextData {
     style: Style,
 }
 
+/// 固定行高リストの総件数・ビューポート高さ・描画関数です。
+record ListData<'msg> {
+    id: string,
+    style: Style,
+    count: i64,
+    row: f64,
+    height: f64,
+    overscan: i64,
+    render: (i64 -> Node<'msg>),
+    start: i64,
+    children: Vec<Node<'msg>>,
+}
+
+/// 基準矩形とポップアップ寸法を持つ前面ノードです。
+record AnchorData<'msg> {
+    anchor: Geom.Bounds,
+    size: Geom.Size,
+    children: Vec<Node<'msg>>,
+}
+
 /// 宣言的 UI ツリーのノードを表します。
 union Node<'msg> =
     | Empty
     | Text of TextData
     | Box of BoxData<'msg>
     | TextInput of InputData<'msg>
+    | UniformList of ListData<'msg>
+    | Anchored of AnchorData<'msg>
 
 /// 空ノードを返します。
 pure def empty :: Node<'msg> =
@@ -73,13 +95,37 @@ def row :: own [Node<'msg>] -> Node<'msg> = \kids ->
 def col :: own [Node<'msg>] -> Node<'msg> = \kids ->
     make_box Style.Direction.Column kids
 
+/// 固定行高の仮想リストを構築します。描画関数は可視行とオーバースキャンだけへ呼ばれます。
+def list :: own string -> i64 -> f64 -> f64 -> i64 -> own (i64 -> Node<'msg>) -> Node<'msg> = \id count row height overscan render ->
+    UniformList (ListData {
+        id: id,
+        style: Style.base() |> Style.height height,
+        count: if count < 0 then 0 else count,
+        row: if row < 0.0 then 0.0 else row,
+        height: if height < 0.0 then 0.0 else height,
+        overscan: if overscan < 0 then 0 else overscan,
+        render: render,
+        start: 0,
+        children: Vec.empty(),
+    })
+
+/// 基準矩形から前面へ配置するポップオーバーを構築します。
+def anchored :: Geom.Bounds -> Geom.Size -> own Node<'msg> -> Node<'msg> = \anchor size child ->
+    Anchored (AnchorData { anchor: anchor, size: size, children: Vec.of_array [child] })
+
 /// ノードの Style を変換関数で更新します。
-def style :: own (pure (Style -> Style)) -> own Node<'msg> -> Node<'msg> = \f node ->
+def rec style :: own (pure (Style -> Style)) -> own Node<'msg> -> Node<'msg> = \f node ->
     match node with
     | Empty -> Empty
     | Text d -> Text ({ d with style = f d.style })
     | Box d -> Box ({ d with style = f d.style })
     | TextInput d -> TextInput ({ d with style = f d.style })
+    | UniformList d -> UniformList ({ d with style = f d.style })
+    | Anchored d ->
+        let mut kids = d.children
+        match Vec.pop_mut (ref mut kids) with
+        | Maybe.Some child -> Anchored (AnchorData { anchor: d.anchor, size: d.size, children: Vec.of_array [style f child] })
+        | Maybe.None -> Anchored (AnchorData { anchor: d.anchor, size: d.size, children: Vec.empty() })
 
 /// コンテナまたは入力ノードへ識別子を設定します。
 def id :: own string -> own Node<'msg> -> Node<'msg> = \new_id node ->
@@ -88,6 +134,8 @@ def id :: own string -> own Node<'msg> -> Node<'msg> = \new_id node ->
     | Text d -> Text d
     | Box d -> Box ({ d with id = new_id })
     | TextInput d -> TextInput ({ d with id = new_id })
+    | UniformList d -> UniformList ({ d with id = new_id })
+    | Anchored d -> Anchored d
 
 /// コンテナまたは入力ノードへ、再構築後も維持するフォーカス ID を設定します。
 def focus :: own Focus.Id -> own Node<'msg> -> Node<'msg> = \fid node ->
@@ -100,6 +148,8 @@ def focus :: own Focus.Id -> own Node<'msg> -> Node<'msg> = \fid node ->
     | TextInput d ->
         let layout_id = if d.id == "" then $"{fid}" else d.id
         TextInput ({ d with id = layout_id, focus = fid })
+    | UniformList d -> UniformList d
+    | Anchored d -> Anchored d
 
 /// コンテナまたは入力ノードへ、子孫に継承するキーコンテキストを設定します。
 def context :: own Focus.KeyContext -> own Node<'msg> -> Node<'msg> = \ctx node ->
@@ -108,6 +158,8 @@ def context :: own Focus.KeyContext -> own Node<'msg> -> Node<'msg> = \ctx node 
     | Text d -> Text d
     | Box d -> Box ({ d with context = ctx })
     | TextInput d -> TextInput ({ d with context = ctx })
+    | UniformList d -> UniformList d
+    | Anchored d -> Anchored d
 
 /// コンテナの内容を矩形でクリップし、ホイールでスクロールできるようにします。
 def mask :: own Node<'msg> -> Node<'msg> = \node ->
@@ -178,6 +230,8 @@ def on_click :: own 'msg -> own Node<'msg> -> Node<'msg> = \msg node ->
     | Text d -> Text d
     | Box d -> Box ({ d with events = d.events |> Vec.add (Click msg) })
     | TextInput d -> TextInput ({ d with events = d.events |> Vec.add (Click msg) })
+    | UniformList d -> UniformList d
+    | Anchored d -> Anchored d
 
 /// テキスト入力イベントハンドラを追加します。
 def on_input :: own (pure (string -> 'msg)) -> own Node<'msg> -> Node<'msg> = \cb node ->
@@ -186,6 +240,8 @@ def on_input :: own (pure (string -> 'msg)) -> own Node<'msg> -> Node<'msg> = \c
     | Text d -> Text d
     | Box d -> Box ({ d with events = d.events |> Vec.add (Input cb) })
     | TextInput d -> TextInput ({ d with events = d.events |> Vec.add (Input cb) })
+    | UniformList d -> UniformList d
+    | Anchored d -> Anchored d
 
 /// 指定フェーズでキーイベントを観測し、必要なら伝播を停止します。
 def on_key :: Focus.Phase -> own (pure (ref Focus.Event -> (Focus.Action * Maybe<'msg>))) -> own Node<'msg> -> Node<'msg> = \phase cb node ->
@@ -194,6 +250,8 @@ def on_key :: Focus.Phase -> own (pure (ref Focus.Event -> (Focus.Action * Maybe
     | Text d -> Text d
     | Box d -> Box ({ d with events = d.events |> Vec.add (Key (phase, cb)) })
     | TextInput d -> TextInput ({ d with events = d.events |> Vec.add (Key (phase, cb)) })
+    | UniformList d -> UniformList d
+    | Anchored d -> Anchored d
 
 /// 指定コンテキストと修飾キーに一致するショートカットを登録します。
 def bind :: Focus.Phase -> own Focus.KeyContext -> Focus.Key -> own 'msg -> own Node<'msg> -> Node<'msg> = \phase ctx key msg node ->
@@ -203,6 +261,8 @@ def bind :: Focus.Phase -> own Focus.KeyContext -> Focus.Key -> own 'msg -> own 
     | Text d -> Text d
     | Box d -> Box ({ d with events = d.events |> Vec.add (Bind (phase, binding, msg)) })
     | TextInput d -> TextInput ({ d with events = d.events |> Vec.add (Bind (phase, binding, msg)) })
+    | UniformList d -> UniformList d
+    | Anchored d -> Anchored d
 
 /// 既定スタイルとフォーカス ID を持つ、クリック・Space・Return 対応のボタンを構築します。
 def button :: own string -> own string -> own 'msg -> Node<'msg> = \btn_id label msg ->
@@ -292,6 +352,24 @@ def rec map :: own (pure ('a -> 'b)) -> own Node<'a> -> Node<'b> = \f node ->
             style: d.style,
             events: dst_evs,
         })
+    | UniformList d ->
+        let render = d.render
+        UniformList (ListData {
+            id: d.id,
+            style: d.style,
+            count: d.count,
+            row: d.row,
+            height: d.height,
+            overscan: d.overscan,
+            render: (\i -> map f (render i)),
+            start: 0,
+            children: Vec.empty(),
+        })
+    | Anchored d ->
+        let mut kids = d.children
+        match Vec.pop_mut (ref mut kids) with
+        | Maybe.Some child -> Anchored (AnchorData { anchor: d.anchor, size: d.size, children: Vec.of_array [map f child] })
+        | Maybe.None -> Anchored (AnchorData { anchor: d.anchor, size: d.size, children: Vec.empty() })
 
 private union TestChildMsg = ChildEdited of string
 

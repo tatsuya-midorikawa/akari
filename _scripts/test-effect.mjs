@@ -80,9 +80,10 @@ private def effect_smoke :: unit -> bool = \\() ->
     let driver = Owned.function (\\cmd ->
         match cmd with
         | SessionDriver.Command.BuildScroll (clear, vp, _, _, _) ->
-            let scene = Primitive.SceneBatch { viewport: vp, clear_color: clear, quads: [], texts: [] }
+            let scene = Primitive.SceneBatch { viewport: vp, clear_color: clear, quads: [], texts: [], quad_front: 0, text_front: 0, layers: [] }
             SessionDriver.Response.ScrollScene (scene, Scroll.empty())
         | SessionDriver.Command.SyncFocus (_, fid, ime) -> SessionDriver.Response.FocusState (fid, ime)
+        | SessionDriver.Command.SyncScroll (_, fid, ime, _) -> SessionDriver.Response.FocusState (fid, ime)
         | _ -> SessionDriver.Response.CommitResult false)
     let pump = Owned.function (\\() ->
         let messages = Effect.drain (ref pump_sink)

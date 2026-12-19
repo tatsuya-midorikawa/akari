@@ -118,7 +118,7 @@ private def next_cmd_buffer :: i64 -> Maybe<MetalRenderer.MTLCommandBuffer> = \t
     | Result.Error _ -> Maybe.None
 
 private def sync_host :: Geom.Size -> own HostState -> HostState = \vp host ->
-    let cmd = SessionDriver.Command.SyncFocus (vp, $"{host.focus}", ImeState.clone (ref host.ime))
+    let cmd = SessionDriver.Command.SyncScroll (vp, $"{host.focus}", ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
     match invoke_driver host.driver_tok cmd with
     | Maybe.Some (SessionDriver.Response.FocusState (fid, ime)) -> { host with focus = fid, ime = ime, viewport = vp }
     | _ -> { host with viewport = vp }
@@ -286,7 +286,7 @@ def on_insert :: ref AkariView -> i64 -> ref ObjC.Object -> Cocoa.NSRange -> uni
                 host
             else
                 let (next_ime, committed) = host.ime |> ImeState.insert inserted rep.location rep.length
-                let cmd = SessionDriver.Command.CommitInput (committed, vp, ImeState.clone (ref next_ime))
+                let cmd = SessionDriver.Command.ScrollCommit (committed, vp, ImeState.clone (ref next_ime), Scroll.clone (ref host.scroll))
                 let _ = invoke_driver host.driver_tok cmd
                 { host with ime = next_ime, viewport = vp })
     invalidate_coords self
@@ -299,7 +299,7 @@ private def apply_backspace :: Geom.Size -> own HostState -> HostState = \vp hos
         let (next_ime, edited) = ImeState.backspace host.ime
         match edited with
         | Maybe.Some committed ->
-            let cmd = SessionDriver.Command.CommitInput (committed, vp, ImeState.clone (ref next_ime))
+            let cmd = SessionDriver.Command.ScrollCommit (committed, vp, ImeState.clone (ref next_ime), Scroll.clone (ref host.scroll))
             let _ = invoke_driver host.driver_tok cmd
         | Maybe.None -> ()
         { host with ime = next_ime, viewport = vp }
@@ -336,7 +336,7 @@ def on_unmark :: ref AkariView -> i64 -> unit = \self token ->
                 host
             else
                 let (next_ime, committed) = ImeState.unmark host.ime
-                let cmd = SessionDriver.Command.CommitInput (committed, vp, ImeState.clone (ref next_ime))
+                let cmd = SessionDriver.Command.ScrollCommit (committed, vp, ImeState.clone (ref next_ime), Scroll.clone (ref host.scroll))
                 let _ = invoke_driver host.driver_tok cmd
                 { host with ime = next_ime, viewport = vp })
     let _ = redraw self token

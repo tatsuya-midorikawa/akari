@@ -1,0 +1,29 @@
+namespace Akari
+
+/// ルートの配置寸法を優先し、入れ子では設定済み高さを使います。
+pure def height :: f64 -> f64 -> bool -> f64 = \configured viewport root ->
+    if root && viewport > 0.0 then viewport
+    elif configured > 0.0 then configured
+    else viewport
+
+/// 固定行高の可視範囲を O(1) で返します。上下のオーバースキャンは件数へクランプします。
+pure def range :: i64 -> f64 -> f64 -> f64 -> i64 -> (i64 * i64) = \count row offset height overscan ->
+    if count <= 0 || row <= 0.0 || height <= 0.0 then (0, 0)
+    else
+        let total = row * (count as f64)
+        let max = if total > height then total - height else 0.0
+        let pos = if offset < 0.0 then 0.0 elif offset > max then max else offset
+        let extra = if overscan < 0 then 0 else overscan
+        let first = (Math.floor (pos / row)) as i64
+        let last = (Math.ceil ((pos + height) / row)) as i64
+        let start = Int.clamp (first - extra) 0 count
+        let end = Int.clamp (last + extra) 0 count
+        (start, if end < start then start else end)
+
+test "UniformList 100000 rows and overscan use constant-time bounds" =
+    assert (range 100000 20.0 0.0 60.0 2 == (0, 5))
+    assert (range 100000 20.0 1000.0 60.0 2 == (48, 55))
+    assert (range 100000 20.0 1999980.0 60.0 2 == (99995, 100000))
+    assert (range 100000 20.0 2000100.0 60.0 2 == (99995, 100000))
+    assert (range 100000 0.0 0.0 60.0 2 == (0, 0))
+    assert (range 0 20.0 0.0 60.0 2 == (0, 0))
