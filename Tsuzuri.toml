@@ -8,6 +8,8 @@ namespace = "Akari"
 common = ["*"]
 excludes = ["_examples", "_features", "_performances", "_scripts", "target"]
 macos = ["MacOS"]
+windows = ["Windows"]
+linux = ["Linux"]
 
 [capabilities]
 allow = ["ffi"]

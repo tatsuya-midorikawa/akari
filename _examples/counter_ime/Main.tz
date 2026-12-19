@@ -1,7 +1,6 @@
 namespace CounterIme
 
 using Akari
-using Akari::MacOS
 
 record State {
     count: i64,
@@ -74,6 +73,37 @@ private def program :: unit -> Akari.Program<State, Msg, unit> = \() ->
             (st, view_owned copy)),
     }
 
+@cfg(os = "macos")
+private def native :: ref Primitive.SceneBatch -> bool = \ime_scene ->
+    let gpu_ok =
+        match Akari::MacOS::MetalRenderer.create () with
+        | Maybe.None -> false
+        | Maybe.Some r0 ->
+            let (_r1, px_opt) = r0 |> Akari::MacOS::MetalRenderer.offscreen 640 400 ime_scene
+            match px_opt with
+            | Maybe.None -> false
+            | Maybe.Some px -> px.length == 640 * 400 * 4
+    let opts = Akari.window "akari — Counter & Japanese IME" 640.0 400.0
+    let noop_fx = Owned.function (\(_: unit) -> ())
+    let win_ok =
+        Akari::MacOS::WindowApp.smoke opts noop_fx (program ()) "btn-inc" "note-input" "あかり" "日本語😀" (\fin ->
+            fin.count == 2 && fin.note == "灯り日本語" && fin.shortcuts == 1)
+    gpu_ok && win_ok
+
+@cfg(os = "windows")
+private def native :: ref Primitive.SceneBatch -> bool = \_ime_scene ->
+    let opts = Akari.window "akari — Counter & Japanese IME" 640.0 400.0
+    let noop_fx = Owned.function (\(_: unit) -> ())
+    Akari::Windows::WindowApp.smoke opts noop_fx (program ()) "btn-inc" "note-input" "あかり" "日本語😀" (\fin ->
+        fin.count == 2 && fin.note == "灯り日本語" && fin.shortcuts == 1)
+
+@cfg(os = "linux")
+private def native :: ref Primitive.SceneBatch -> bool = \_ime_scene ->
+    let opts = Akari.window "akari — Counter & Japanese IME" 640.0 400.0
+    let noop_fx = Owned.function (\(_: unit) -> ())
+    Akari::Linux::WindowApp.smoke opts noop_fx (program ()) "btn-inc" "note-input" "あかり" "日本語😀" (\fin ->
+        fin.count == 2 && fin.note == "灯り日本語" && fin.shortcuts == 1)
+
 private def smoke :: unit -> bool = \() ->
     let mut sim = Sim.boot (Geom.size 640.0 400.0) (init())
     let inc_pt = Maybe.or (Geom.point 0.0 0.0) (Sim.center view "btn-inc" (ref sim))
@@ -90,27 +120,14 @@ private def smoke :: unit -> bool = \() ->
     let second_ok = sim.state.second == "別" && sim.ime.buffer == "別"
     sim = sim |> Sim.tab view update true
     let back = sim.focus == "note-input"
-    let gpu_ok =
-        match MetalRenderer.create () with
-        | Maybe.None -> false
-        | Maybe.Some r0 ->
-            let (_r1, px_opt) = r0 |> MetalRenderer.offscreen 640 400 (ref ime_scene)
-            match px_opt with
-            | Maybe.None -> false
-            | Maybe.Some px -> px.length == 640 * 400 * 4
-    let opts = Akari.window "akari — Counter & Japanese IME" 640.0 400.0
-    let noop_fx = Owned.function (\(_: unit) -> ())
-    let win_ok =
-        WindowApp.smoke opts noop_fx (program ()) "btn-inc" "note-input" "あかり" "日本語😀" (\fin ->
-            fin.count == 2 && fin.note == "灯り日本語" && fin.shortcuts == 1)
+    let native_ok = native (ref ime_scene)
     sim.state.count == 2
     && sim.state.note == "灯り日本語"
     && sim.state.shortcuts == 1
     && tabbed && second_ok && back
     && cand_rect.size.width > 0.0
     && ime_scene.quads.length >= 6
-    && gpu_ok
-    && win_ok
+    && native_ok
 
 test "counter_ime headless mvu and macos metal ime e2e" =
     assert (smoke ())

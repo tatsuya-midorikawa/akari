@@ -144,7 +144,7 @@ try {
     mkdirSync(native);
     for (const file of ['Tsuzuri.toml', 'Akari.tz']) copyFileSync(resolve(root, file), join(native, file));
     // stable コンパイラの具体化時に Sim の借用診断が誤検出されるため、実ウィンドウ検証では Sim を含めない。
-    for (const dir of ['Core', 'Layout', 'Scene', 'Runtime', 'MacOS']) cpSync(resolve(root, dir), join(native, dir), { recursive: true });
+    for (const dir of ['Core', 'Layout', 'Scene', 'Runtime', 'MacOS', 'Windows', 'Linux']) cpSync(resolve(root, dir), join(native, dir), { recursive: true });
     appendFileSync(join(native, 'MacOS/WindowApp.tz'), windowTest);
     const result = spawnSync(compiler, ['test', native, '--filter', 'Effect macos', '-O0'], { stdio: 'inherit' });
     if (result.error) throw result.error;

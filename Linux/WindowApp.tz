@@ -1,0 +1,15 @@
+namespace Akari::Linux
+
+using Akari
+
+/// 実ウィンドウの実装前は起動できないことを返します。
+def run :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> i32 = \_opts _fx_fn _prog ->
+    1
+
+/// 実ウィンドウの実装前は起動できないことを返します。
+def run_effect :: Send<'msg> => WindowOptions -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Program<'state, 'msg, 'fx> -> i32 = \_opts _fx_fn _prog ->
+    1
+
+/// 実バックエンドの実装前は、スモーク検証を失敗させます。
+def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> own string -> own string -> own string -> own string -> own (ref 'state -> bool) -> bool = \_opts _fx_fn _prog _btn_id _input_id _marked _commit _verify ->
+    false
