@@ -1,0 +1,101 @@
+namespace Akari
+
+/// 時間補間に使うイージング関数です。
+union Easing =
+    | Linear
+    | EaseIn
+    | EaseOut
+    | EaseInOutCubic
+    deriving (Eq, Display)
+
+/// 1 回・指定回数・無限の反復を表します。
+union Repeat =
+    | Once
+    | Count of i64
+    | Forever
+    deriving (Eq, Display)
+
+/// ミリ秒の継続時間・経過時間・反復状態を保持します。
+record State {
+    duration: i64,
+    elapsed: i64,
+    easing: Easing,
+    repeat: Repeat,
+    running: bool,
+} deriving (Eq, Display)
+
+private pure def clamp :: f64 -> f64 = \t ->
+    if t < 0.0 then 0.0 elif t > 1.0 then 1.0 else t
+
+/// 継続時間・イージング・反復からアニメーションを開始します。
+pure def create :: i64 -> Easing -> Repeat -> State = \duration easing repeat ->
+    State {
+        duration: if duration < 0 then 0 else duration,
+        elapsed: 0,
+        easing: easing,
+        repeat: repeat,
+        running: duration > 0,
+    }
+
+/// イージングを適用した 0.0〜1.0 の補間値を返します。
+pure def sample :: Easing -> f64 -> f64 = \easing t ->
+    let x = clamp t
+    match easing with
+    | Linear -> x
+    | EaseIn -> x * x * x
+    | EaseOut -> 1.0 - (1.0 - x) * (1.0 - x) * (1.0 - x)
+    | EaseInOutCubic ->
+        if x < 0.5 then 4.0 * x * x * x
+        else 1.0 - ((- 2.0 * x + 2.0) * (- 2.0 * x + 2.0) * (- 2.0 * x + 2.0)) / 2.0
+
+private pure def limit :: ref State -> i64 = \state ->
+    match state.repeat with
+    | Once -> 1
+    | Count n -> if n < 1 then 1 else n
+    | Forever -> 0
+
+private pure def finished :: ref State -> bool = \state ->
+    if state.duration <= 0 then true
+    else
+        let count = limit state
+        count > 0 && state.elapsed / state.duration >= count
+
+/// 指定ミリ秒だけ進めます。Reduced Motion 有効時は最終状態へ即時遷移します。
+pure def advance :: i64 -> bool -> State -> State = \ms reduced state ->
+    if reduced || state.duration <= 0 then
+        { state with elapsed = state.duration, running = false }
+    elif not state.running then
+        state
+    else
+        let delta = if ms < 0 then 0 else ms
+        let next = { state with elapsed = Int.saturating_add state.elapsed delta }
+        { next with running = not (finished (ref next)) }
+
+/// 現在のイージング済み補間値を返します。反復時は各周期を 0 から再開します。
+pure def value :: ref State -> f64 = \state ->
+    if state.duration <= 0 || not state.running then 1.0
+    else
+        let phase = state.elapsed % state.duration
+        sample state.easing ((phase as f64) / (state.duration as f64))
+
+/// 次 VSync フレームを要求する進行状態かを返します。
+pure def active :: ref State -> bool = \state ->
+    state.running
+
+test "Scene Animation easing boundaries repeat and reduced motion" =
+    assert (sample Linear 0.0 == 0.0 && sample Linear 0.5 == 0.5 && sample Linear 1.0 == 1.0)
+    assert (sample EaseIn 0.5 == 0.125 && sample EaseOut 0.5 == 0.875)
+    assert (sample EaseInOutCubic 0.0 == 0.0 && sample EaseInOutCubic 0.5 == 0.5 && sample EaseInOutCubic 1.0 == 1.0)
+    let once = create 100 Linear Once
+    let half = advance 50 false once
+    assert (value (ref half) == 0.5 && active (ref half))
+    let done = advance 50 false half
+    assert (value (ref done) == 1.0 && not (active (ref done)))
+    let repeat = create 100 Linear (Count 2)
+    let cycle = advance 100 false repeat
+    assert (value (ref cycle) == 0.0 && active (ref cycle))
+    let end = advance 100 false cycle
+    assert (value (ref end) == 1.0 && not (active (ref end)))
+    let forever = create 100 Linear Forever
+    let reduced = advance 1 true forever
+    assert (value (ref reduced) == 1.0 && not (active (ref reduced)))
