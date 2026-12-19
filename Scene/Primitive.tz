@@ -80,6 +80,8 @@ record SceneBatch {
     clear_color: Color,
     quads: [QuadInstance],
     texts: [TextDrawCmd],
+    quad_front: i64,
+    text_front: i64,
 }
 
 /// 矩形領域と装飾属性から QuadInstance を構築します。
@@ -158,35 +160,47 @@ private def push_caret :: own (f64 -> i64 -> ref string -> f64) -> ref Flex.Plac
         Vec.push q quads
     | Maybe.None -> ()
 
+private def push_layer :: bool -> own (f64 -> i64 -> ref string -> f64) -> ref Flex.Layout<'msg> -> ref mut Vec<QuadInstance> -> ref mut Vec<TextDrawCmd> -> unit = \front adv layout quads texts ->
+    for bi in 0 ..< layout.boxes.length do
+        let b = ref layout.boxes[bi]
+        if b.front == front then push_box_quad (ref layout.focus) b quads else ()
+    for ti in 0 ..< layout.texts.length do
+        let t = ref layout.texts[ti]
+        if t.front == front then
+            push_selection adv t quads
+            for line in t.lines do
+                if line.end > line.start then
+                    let part = ImeState.slice line.start line.end (ref t.text)
+                    let cmd = TextDrawCmd {
+                        text: part,
+                        origin: Geom.point (t.bounds.origin.x + line.bounds.origin.x) (t.bounds.origin.y + line.bounds.origin.y),
+                        font_size: t.font_size,
+                        color: t.color,
+                        clip: mask t.clip,
+                    }
+                    Vec.push cmd texts
+                else
+                    ()
+            push_marked adv t quads
+            push_caret adv t quads
+        else
+            ()
+
 /// レイアウト結果と文字送り計測関数から GPU 描画用 SceneBatch を構築します。
 def compile :: Color -> own (f64 -> i64 -> ref string -> f64) -> ref Flex.Layout<'msg> -> SceneBatch = \clear_col adv layout ->
     let mut quads: Vec<QuadInstance> = Vec.empty()
     let mut texts: Vec<TextDrawCmd> = Vec.empty()
-    for bi in 0 ..< layout.boxes.length do
-        push_box_quad (ref layout.focus) (ref layout.boxes[bi]) (ref mut quads)
-    for ti in 0 ..< layout.texts.length do
-        let t = ref layout.texts[ti]
-        push_selection adv t (ref mut quads)
-        for line in t.lines do
-            if line.end > line.start then
-                let part = ImeState.slice line.start line.end (ref t.text)
-                let cmd = TextDrawCmd {
-                    text: part,
-                    origin: Geom.point (t.bounds.origin.x + line.bounds.origin.x) (t.bounds.origin.y + line.bounds.origin.y),
-                    font_size: t.font_size,
-                    color: t.color,
-                    clip: mask t.clip,
-                }
-                Vec.push cmd (ref mut texts)
-            else
-                ()
-        push_marked adv t (ref mut quads)
-        push_caret adv t (ref mut quads)
+    push_layer false adv layout (ref mut quads) (ref mut texts)
+    let quad_front = Vec.len (ref quads)
+    let text_front = Vec.len (ref texts)
+    push_layer true adv layout (ref mut quads) (ref mut texts)
     SceneBatch {
         viewport: layout.viewport,
         clear_color: clear_col,
         quads: Vec.to_array quads,
         texts: Vec.to_array texts,
+        quad_front: quad_front,
+        text_front: text_front,
     }
 
 private def text_range_bounds :: own (f64 -> i64 -> ref string -> f64) -> i64 -> i64 -> ref Flex.PlacedText -> Geom.Bounds = \adv loc len t ->

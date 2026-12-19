@@ -25,7 +25,7 @@ def boot :: Geom.Size -> own ('state * ['fx]) -> Session<'state, 'fx> = \vp init
     }
 
 private def frame :: own (ref 'state -> Node<'msg>) -> ref Session<'state, 'fx> -> (Flex.Layout<'msg> * Focus.Registry) = \view_fn sim ->
-    let (node, registry) = Focus.scan (view_fn (ref sim.state))
+    let (node, registry) = Focus.scan_scroll (ref sim.scroll) sim.viewport (view_fn (ref sim.state))
     let layout = node |> Flex.compute_scroll Flex.measure (ref sim.ime) (ref sim.scroll) sim.viewport |> Flex.focus $"{sim.focus}"
     (layout, registry)
 
@@ -88,7 +88,9 @@ private def step_msgs :: own ('msg -> 'state -> ('state * ['fx])) -> own Vec<'ms
 
 private def apply_committed :: own (ref 'state -> Node<'msg>) -> own ('msg -> 'state -> ('state * ['fx])) -> own string -> own string -> own Session<'state, 'fx> -> Session<'state, 'fx> = \view_fn update_fn focused committed sim ->
     let tree = view_fn (ref sim.state)
-    let layout = tree |> Flex.compute Flex.measure (ref sim.ime) sim.viewport
+    let scroll = Scroll.clone (ref sim.scroll)
+    let ime = ImeState.clone (ref sim.ime)
+    let layout = tree |> Flex.compute_scroll Flex.measure (ref ime) (ref scroll) sim.viewport
     match dispatch_input (ref focused) committed layout.slots with
     | Maybe.Some msg -> step_msg update_fn msg sim
     | Maybe.None -> sim
@@ -152,7 +154,7 @@ def click :: own (ref 'state -> Node<'msg>) -> own ('msg -> 'state -> ('state * 
     let (click_msg, target, caret, hit_input, handled) =
         match () with
         | () ->
-            let (node, registry) = Focus.scan (view_fn (ref state))
+            let (node, registry) = Focus.scan_scroll (ref layout_scroll) viewport (view_fn (ref state))
             let layout = node |> Flex.compute_scroll Flex.measure (ref layout_ime) (ref layout_scroll) viewport
             let boxes = ref layout.boxes
             let target = Focus.hit pt (\i ->
@@ -166,7 +168,7 @@ def click :: own (ref 'state -> Node<'msg>) -> own ('msg -> 'state -> ('state * 
                 | Maybe.Some t ->
                     let raw = if t.is_input then Flex.caret Flex.index_at pt (ref t.input_id) (ref layout) else -1
                     let idx = if raw >= 0 then Maybe.Some raw else Maybe.None
-                    let copy = Focus.Target { id: $"{t.id}", input_id: $"{t.input_id}", value: $"{t.value}", context: $"{t.context}", parent: t.parent, box: t.box, is_input: t.is_input, behavior: t.behavior, click: t.click }
+                    let copy = Focus.Target { id: $"{t.id}", input_id: $"{t.input_id}", value: $"{t.value}", context: $"{t.context}", parent: t.parent, box: t.box, is_input: t.is_input, behavior: t.behavior, click: t.click, front: t.front }
                     (Maybe.Some copy, idx)
                 | Maybe.None -> (Maybe.None, Maybe.None)
             let (click_msg, _, hit_input, handled) = Flex.hit pt layout.slots
@@ -210,7 +212,8 @@ def advance :: i64 -> ref Anchor.Shared<Mutex<Effect.Clock>> -> unit = \ms clock
 /// キーを送信し、Tab・Shift+Tab とコンテキスト付きショートカットを処理します。
 def key :: own (ref 'state -> Node<'msg>) -> own ('msg -> 'state -> ('state * ['fx])) -> Focus.Key -> own Session<'state, 'fx> -> Session<'state, 'fx> = \view_fn update_fn k sim ->
     let node = view_fn (ref sim.state)
-    let result = Focus.press k $"{sim.focus}" sim.ime node
+    let scroll = Scroll.clone (ref sim.scroll)
+    let result = Focus.press_scroll scroll sim.viewport k $"{sim.focus}" sim.ime node
     let next = { sim with focus = result.focus, ime = result.ime }
     let ime = ImeState.clone (ref next.ime)
     let layout = view_fn (ref next.state) |> Flex.compute_scroll Flex.measure (ref next.ime) (ref next.scroll) next.viewport
@@ -245,7 +248,8 @@ def key :: own (ref 'state -> Node<'msg>) -> own ('msg -> 'state -> ('state * ['
         if ImeState.is_marked (ref synced_ime) then
             (focus, synced_ime)
         else
-            let (_, tree) = Focus.scan (view_fn (ref updated.state))
+            let scroll = Scroll.clone (ref updated.scroll)
+            let (_, tree) = Focus.scan_scroll (ref scroll) updated.viewport (view_fn (ref updated.state))
             Focus.sync (ref tree) focus synced_ime
     { updated with focus = fid, ime = ime }
 
@@ -436,3 +440,60 @@ test "TextInput Sim first click positions caret and Return respects multiline" =
     let sim4 = sim3 |> click single_view multiline_update (Geom.point 12.0 10.0)
     let sim5 = sim4 |> key single_view multiline_update (Focus.key Focus.ENTER)
     assert (sim5.state == "abcd")
+
+private pure def list_view :: ref i64 -> Node<i64> = \_ ->
+    Node.list "list" 100000 20.0 60.0 2 (\i -> Node.text $"{i}")
+
+private pure def overlay_view :: ref i64 -> Node<i64> = \_ ->
+    Node.col [
+        Node.anchored (Geom.bounds 10.0 10.0 10.0 10.0) (Geom.size 40.0 20.0) (Node.button "overlay" "O" 2),
+        Node.col [] |> Node.height 20.0,
+        Node.button "back" "B" 1,
+    ]
+
+private pure def list_update :: i64 -> i64 -> (i64 * [unit]) = \msg state ->
+    (state + msg, [])
+
+test "UniformList Sim scroll updates rows and Anchored clicks win" =
+    let sim0: Session<i64, unit> = boot (Geom.size 100.0 60.0) (0, [])
+    let sim1 = sim0 |> scroll list_view (Geom.point 10.0 10.0) (Geom.point 0.0 1000.0)
+    let batch = scene list_view (ref sim1)
+    assert (batch.texts.length == 7 && batch.texts[0].text == "48")
+    let overlay0: Session<i64, unit> = boot (Geom.size 100.0 100.0) (0, [])
+    let overlay1 = overlay0 |> click overlay_view list_update (Geom.point 15.0 25.0)
+    assert (overlay1.state == 2 && overlay1.focus == "overlay")
+
+private pure def list_value :: i64 -> string = \state ->
+    if state == 0 then "old" elif state == 1 then "key" elif state == 2 then "new" else "ime"
+
+private pure def list_code :: string -> i64 = \s ->
+    if s == "old" then 0 elif s == "key" then 1 elif s == "new" then 2 else 3
+
+private pure def list_input_view :: ref i64 -> Node<i64> = \state ->
+    let value = deref state
+    Node.list "list" 100000 20.0 60.0 2 (\i ->
+        let id = $"row-{i}"
+        let text = if i == 50 then list_value value else ""
+        Node.input id "" text
+        |> Node.on_input list_code
+        |> Node.on_key Focus.Phase.Bubble (\e ->
+            if e.key.code == Focus.K && not e.key.cmd then (Focus.Action.Stop, Maybe.Some 1)
+            else (Focus.Action.Pass, Maybe.None)))
+
+private pure def list_input_update :: i64 -> i64 -> (i64 * [unit]) = \msg _ ->
+    (msg, [])
+
+test "UniformList Sim scrolled row focus keys clipboard and IME commit persist" =
+    let sim0: Session<i64, unit> = boot (Geom.size 100.0 60.0) (0, [])
+    let sim1 = sim0 |> scroll list_input_view (Geom.point 10.0 10.0) (Geom.point 0.0 1000.0)
+    let sim2 = sim1 |> click list_input_view list_input_update (Geom.point 10.0 10.0)
+    assert (sim2.focus == "row-50" && sim2.ime.buffer == "old")
+    let sim3 = sim2 |> key list_input_view list_input_update (Focus.key Focus.K)
+    assert (sim3.state == 1 && sim3.focus == "row-50")
+    let sim4 = sim3 |> key list_input_view list_input_update (Focus.key Focus.A |> Focus.cmd)
+    Clipboard.write "new" (ref sim4.clipboard)
+    let sim5 = sim4 |> key list_input_view list_input_update (Focus.key Focus.V |> Focus.cmd)
+    assert (sim5.state == 2 && sim5.focus == "row-50")
+    let sim6 = sim5 |> key list_input_view list_input_update (Focus.key Focus.A |> Focus.cmd)
+    let sim7 = sim6 |> mark "変換" |> commit list_input_view list_input_update "ime"
+    assert (sim7.state == 3 && sim7.focus == "row-50")

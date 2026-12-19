@@ -11,6 +11,7 @@ record PlacedBox {
     scroll: bool,
     content: Geom.Size,
     behavior: Scroll.HitboxBehavior,
+    front: bool,
 }
 
 /// レイアウト計算後のテキスト要素です。
@@ -26,6 +27,7 @@ record PlacedText {
     multiline: bool,
     lines: [Line],
     clip: Maybe<Geom.Bounds>,
+    front: bool,
 }
 
 /// テキストの 1 行または折り返しフラグメントと UTF-16 範囲です。
@@ -51,6 +53,7 @@ record Slot<'msg> {
     event: Maybe<Node.Event<'msg>>,
     clip: Maybe<Geom.Bounds>,
     behavior: Scroll.HitboxBehavior,
+    front: bool,
 }
 
 /// 1 フレーム分のレイアウト計算結果です。
@@ -386,6 +389,10 @@ private def rec nav_info :: own (f64 -> ref string -> Geom.Size) -> own string -
         let w = Maybe.or (content + d.style.padding.left + d.style.padding.right) d.style.width
         let g = d.style.flex_grow
         (Node.Box ({ d with children = kids }), w, g)
+    | Node.UniformList d ->
+        let w = Maybe.or 0.0 d.style.width
+        let g = d.style.flex_grow
+        (Node.UniformList d, w, g)
     | _ -> (node, 0.0, 0.0)
 
 private def rec nav_metrics :: own (f64 -> ref string -> Geom.Size) -> own string -> own string -> own Vec<Node<'msg>> -> (Vec<Node<'msg>> * Vec<f64> * Vec<f64> * f64 * f64) = \mfn fid buffer children ->
@@ -407,7 +414,7 @@ private def rec nav_metrics :: own (f64 -> ref string -> Geom.Size) -> own strin
         | Maybe.None -> ()
     (kids, widths, grows, fixed, grow)
 
-private def rec nav_children :: own (f64 -> ref string -> Geom.Size) -> own (f64 -> i64 -> ref string -> f64) -> own (f64 -> f64 -> ref string -> i64) -> Focus.Key -> f64 -> ref Scroll.State -> ref ImeState -> own Node.BoxData<'msg> -> (i64 * bool) = \mfn adv ifn k available scroll ime d ->
+private def rec nav_children :: own (f64 -> ref string -> Geom.Size) -> own (f64 -> i64 -> ref string -> f64) -> own (f64 -> f64 -> ref string -> i64) -> Focus.Key -> Geom.Size -> f64 -> ref Scroll.State -> ref ImeState -> own Node.BoxData<'msg> -> (i64 * bool) = \mfn adv ifn k vp available scroll ime d ->
     let width = Maybe.or available d.style.width
     let inner = width - d.style.padding.left - d.style.padding.right
     let n = Vec.len (ref d.children)
@@ -426,15 +433,31 @@ private def rec nav_children :: own (f64 -> ref string -> Geom.Size) -> own (f64
                     | Style.Direction.Row -> deref (Vec.at i (ref widths)) + share
                     | Style.Direction.Column -> inner
             let (_, handled) = found
-            if not handled then found = nav_node mfn adv ifn k w scroll child ime else ()
+            if not handled then found = nav_node mfn adv ifn k vp w false scroll child ime else ()
         | Maybe.None -> ()
         i += 1
     found
 
-private def rec nav_node :: own (f64 -> ref string -> Geom.Size) -> own (f64 -> i64 -> ref string -> f64) -> own (f64 -> f64 -> ref string -> i64) -> Focus.Key -> f64 -> ref Scroll.State -> own Node<'msg> -> ref ImeState -> (i64 * bool) = \mfn adv ifn k available scroll node ime ->
+private def rec nav_node :: own (f64 -> ref string -> Geom.Size) -> own (f64 -> i64 -> ref string -> f64) -> own (f64 -> f64 -> ref string -> i64) -> Focus.Key -> Geom.Size -> f64 -> bool -> ref Scroll.State -> own Node<'msg> -> ref ImeState -> (i64 * bool) = \mfn adv ifn k vp available root scroll node ime ->
     match node with
     | Node.TextInput d -> nav_input mfn adv ifn k (Maybe.or available d.style.width) ime (ref d)
-    | Node.Box d -> nav_children mfn adv ifn k available scroll ime d
+    | Node.Box d -> nav_children mfn adv ifn k vp available scroll ime d
+    | Node.Anchored d ->
+        let mut children = d.children
+        match Vec.pop_mut (ref mut children) with
+        | Maybe.Some child -> nav_node mfn adv ifn k vp d.size.width false scroll child ime
+        | Maybe.None -> (ImeState.caret ime, false)
+    | Node.UniformList d ->
+        let width = Maybe.or available d.style.width
+        let configured = Maybe.or d.height d.style.height
+        let height = if root && vp.height > 0.0 then vp.height else configured
+        let offset = Scroll.get (ref d.id) scroll
+        let (start, end) = UniformList.range d.count d.row offset.y height d.overscan
+        let mut found = (ImeState.caret ime, false)
+        for i in start ..< end do
+            let (_, handled) = found
+            if not handled then found = nav_node mfn adv ifn k vp width false scroll (d.render i) ime else ()
+        found
     | _ -> (ImeState.caret ime, false)
 
 /// ノードとスクロール状態から上下キーの移動先を計算し、注入済み計測関数を使います。
@@ -442,13 +465,15 @@ def nav :: own (f64 -> ref string -> Geom.Size) -> own (f64 -> i64 -> ref string
     if (k.code != Focus.UP && k.code != Focus.DOWN) || k.cmd || k.ctrl || k.alt || ImeState.is_marked (ref ime) then
         (ImeState.caret (ref ime), false)
     else
-        nav_node mfn adv ifn k vp.width (ref scroll) node (ref ime)
+        nav_node mfn adv ifn k vp vp.width true (ref scroll) node (ref ime)
 
 private union MeasuredNode<'msg> =
     | MEmpty of Geom.Size
     | MText of (Geom.Size * Node.TextData)
     | MInput of (Geom.Size * Node.InputData<'msg>)
     | MBox of (Geom.Size * Style * string * Vec<Node.Event<'msg>> * Vec<MeasuredNode<'msg>> * BoxMeta * Geom.Size)
+    | MList of (Geom.Size * Style * Node.ListData<'msg>)
+    | MAnchored of (Geom.Size * Geom.Bounds * Geom.Size * Vec<MeasuredNode<'msg>>)
 
 private record BoxMeta {
     focus: Focus.Id,
@@ -456,27 +481,33 @@ private record BoxMeta {
     behavior: Scroll.HitboxBehavior,
 }
 
-private pure def measured_size_grow :: ref MeasuredNode<'msg> -> (Geom.Size * f64) = \mnode ->
+private def measured_size_grow :: ref MeasuredNode<'msg> -> (Geom.Size * f64) = \mnode ->
     match mnode with
     | MEmpty sz -> (sz, 0.0)
     | MText (sz, d) -> (sz, d.style.flex_grow)
     | MInput (sz, { style = st }) -> (sz, st.flex_grow)
     | MBox (sz, st, _, _, _, _, _) -> (sz, st.flex_grow)
+    | MList (sz, st, _) -> (sz, st.flex_grow)
+    | MAnchored (sz, _, _, _) -> (sz, 0.0)
 
-private pure def measured_explicit :: ref MeasuredNode<'msg> -> (Maybe<f64> * Maybe<f64> * bool) = \mnode ->
+private def measured_explicit :: ref MeasuredNode<'msg> -> (Maybe<f64> * Maybe<f64> * bool) = \mnode ->
     match mnode with
     | MEmpty _ -> (Maybe.None, Maybe.None, false)
     | MText (_, d) -> (d.style.width, d.style.height, false)
     | MInput (_, { style = st }) -> (st.width, st.height, true)
     | MBox (_, st, _, _, _, _, _) -> (st.width, st.height, true)
+    | MList (_, st, _) -> (st.width, st.height, true)
+    | MAnchored (_, _, _, _) -> (Maybe.None, Maybe.None, false)
 
-private pure def overflow :: ref MeasuredNode<'msg> -> Geom.Size = \node ->
+private def overflow :: ref MeasuredNode<'msg> -> Geom.Size = \node ->
     match node with
     | MEmpty _ -> Geom.size 0.0 0.0
     | MText (sz, _) -> sz
     | MInput (sz, { style = st, multiline = multi }) ->
         if multi then Geom.size (Maybe.or sz.width st.width) (Maybe.or sz.height st.height)
         else Geom.size (Maybe.or 0.0 st.width) (Maybe.or 0.0 st.height)
+    | MList (sz, _, _) -> sz
+    | MAnchored _ -> Geom.size 0.0 0.0
     | MBox (_, st, _, _, _, _, over) ->
         let w = Maybe.or over.width st.width
         let h = Maybe.or over.height st.height
@@ -545,6 +576,17 @@ private def rec measure_tree :: own (f64 -> ref string -> Geom.Size) -> ref ImeS
         MText (Geom.size w h, d)
     | Node.TextInput d -> measure_input mfn ime available stretch d
     | Node.Box d -> measure_box mfn ime available stretch d
+    | Node.UniformList d ->
+        let w = Maybe.or (if stretch then available else 0.0) d.style.width
+        let h = Maybe.or d.height d.style.height
+        MList (Geom.size w h, d.style, d)
+    | Node.Anchored d ->
+        let mut children = d.children
+        let mut measured: Vec<MeasuredNode<'msg>> = Vec.empty()
+        match Vec.pop_mut (ref mut children) with
+        | Maybe.Some child -> Vec.push (measure_tree mfn ime d.size.width true child) (ref mut measured)
+        | Maybe.None -> ()
+        MAnchored (Geom.size 0.0 0.0, d.anchor, d.size, measured)
 
 private def rec measure_box :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> f64 -> bool -> own Node.BoxData<'msg> -> MeasuredNode<'msg> = \mfn ime available stretch d ->
     let st = d.style
@@ -593,28 +635,29 @@ private def rec measure_box :: own (f64 -> ref string -> Geom.Size) -> ref ImeSt
         else content_size st overflow_main gaps overflow_cross
     MBox (Geom.size w h, st, d.id, d.events, kids, BoxMeta { focus: d.focus, scroll: d.scroll, behavior: d.behavior }, over)
 
-private def push_events :: own string -> bool -> own string -> Geom.Bounds -> Maybe<Geom.Bounds> -> Scroll.HitboxBehavior -> bool -> own Vec<Node.Event<'msg>> -> own Vec<Slot<'msg>> -> Vec<Slot<'msg>> = \slot_id is_input cur_val b clip behavior scroll evs slots ->
+private def push_events :: own string -> bool -> own string -> Geom.Bounds -> Maybe<Geom.Bounds> -> Scroll.HitboxBehavior -> bool -> bool -> own Vec<Node.Event<'msg>> -> own Vec<Slot<'msg>> -> Vec<Slot<'msg>> = \slot_id is_input cur_val b clip behavior scroll front evs slots ->
     let mut src = evs
     let mut acc = slots
     if (is_input || behavior != Scroll.HitboxBehavior.Normal || scroll) && Vec.is_empty (ref src) then
-        let slot = Slot { id: slot_id, is_text_input: is_input, current_value: cur_val, bounds: b, event: Maybe.None, clip: clip, behavior: behavior }
+        let slot = Slot { id: slot_id, is_text_input: is_input, current_value: cur_val, bounds: b, event: Maybe.None, clip: clip, behavior: behavior, front: front }
         acc |> Vec.add slot
     else
         while not (Vec.is_empty (ref src)) do
             match Vec.pop_mut (ref mut src) with
             | Maybe.Some ev ->
-                let slot = Slot { id: $"{slot_id}", is_text_input: is_input, current_value: $"{cur_val}", bounds: b, event: Maybe.Some ev, clip: clip, behavior: behavior }
+                let slot = Slot { id: $"{slot_id}", is_text_input: is_input, current_value: $"{cur_val}", bounds: b, event: Maybe.Some ev, clip: clip, behavior: behavior, front: front }
                 acc = acc |> Vec.add slot
             | Maybe.None -> ()
         acc
 
 private record LayoutAcc<'msg> {
+    viewport: Geom.Size,
     boxes: Vec<PlacedBox>,
     texts: Vec<PlacedText>,
     slots: Vec<Slot<'msg>>,
 }
 
-private def place_input :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> Geom.Bounds -> Maybe<Geom.Bounds> -> own Node.InputData<'msg> -> own LayoutAcc<'msg> -> LayoutAcc<'msg> = \mfn ime rect clip d acc ->
+private def place_input :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> Geom.Bounds -> Maybe<Geom.Bounds> -> bool -> own Node.InputData<'msg> -> own LayoutAcc<'msg> -> LayoutAcc<'msg> = \mfn ime rect clip front d acc ->
     let active = ime.focused_id == d.id && d.id != ""
     let val = if active then $"{ime.buffer}" else d.value
     let pb = PlacedBox {
@@ -627,6 +670,7 @@ private def place_input :: own (f64 -> ref string -> Geom.Size) -> ref ImeState 
         scroll: false,
         content: rect.size,
         behavior: Scroll.HitboxBehavior.Normal,
+        front: front,
     }
     let inner = rect |> Geom.inset d.style.padding
     let empty_val = val == ""
@@ -654,13 +698,14 @@ private def place_input :: own (f64 -> ref string -> Geom.Size) -> ref ImeState 
         multiline: d.multiline,
         lines: text_lines,
         clip: clip,
+        front: front,
     }
     let next_boxes = acc.boxes |> Vec.add pb
     let next_texts = acc.texts |> Vec.add pt
-    let next_slots = push_events d.id true val rect clip Scroll.HitboxBehavior.Normal false d.events acc.slots
-    LayoutAcc { boxes: next_boxes, texts: next_texts, slots: next_slots }
+    let next_slots = push_events d.id true val rect clip Scroll.HitboxBehavior.Normal false front d.events acc.slots
+    LayoutAcc { viewport: acc.viewport, boxes: next_boxes, texts: next_texts, slots: next_slots }
 
-private pure def placed_cross :: Style.Direction -> Geom.Size -> ref MeasuredNode<'msg> -> f64 = \dir inner child ->
+private def placed_cross :: Style.Direction -> Geom.Size -> ref MeasuredNode<'msg> -> f64 = \dir inner child ->
     let (sz, _) = measured_size_grow child
     let (exp_w, exp_h, stretch) = measured_explicit child
     match dir with
@@ -719,7 +764,61 @@ private pure def child_bounds :: Style.Direction -> Geom.Bounds -> f64 -> Geom.S
         let w = if stretch_col then Maybe.or inner.size.width exp_w else bsz.width
         (Geom.bounds inner.origin.x cursor w h, h)
 
-private def rec place_measured :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> Maybe<ref Scroll.State> -> Geom.Bounds -> Maybe<Geom.Bounds> -> own MeasuredNode<'msg> -> own LayoutAcc<'msg> -> LayoutAcc<'msg> = \mfn ime scroll rect clip mnode acc_in ->
+private pure def clamp_axis :: f64 -> f64 -> f64 = \value max ->
+    if value < 0.0 then 0.0 elif value > max then max else value
+
+/// 基準矩形とウィンドウ寸法から、ポップアップの上下左右フリップとクランプを計算します。
+pure def anchor :: Geom.Size -> Geom.Size -> Geom.Bounds -> Geom.Bounds = \viewport size base ->
+    let w = if size.width < 0.0 then 0.0 else size.width
+    let h = if size.height < 0.0 then 0.0 else size.height
+    let x = if base.origin.x + w <= viewport.width then base.origin.x
+            elif base.origin.x + base.size.width - w >= 0.0 then base.origin.x + base.size.width - w
+            else base.origin.x
+    let y = if base.origin.y + base.size.height + h <= viewport.height then base.origin.y + base.size.height
+            elif base.origin.y - h >= 0.0 then base.origin.y - h
+            else base.origin.y + base.size.height
+    let max_x = if viewport.width > w then viewport.width - w else 0.0
+    let max_y = if viewport.height > h then viewport.height - h else 0.0
+    Geom.bounds (clamp_axis x max_x) (clamp_axis y max_y) w h
+
+private def rec place_list :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> Maybe<ref Scroll.State> -> Geom.Bounds -> Maybe<Geom.Bounds> -> bool -> own Node.ListData<'msg> -> own LayoutAcc<'msg> -> LayoutAcc<'msg> = \mfn ime scroll rect clip front d acc ->
+    let content = Geom.size rect.size.width (d.row * (d.count as f64))
+    let offset =
+        match scroll with
+        | Maybe.Some state -> Scroll.clamp rect.size content (Scroll.get (ref d.id) state)
+        | Maybe.None -> Geom.point 0.0 0.0
+    let pb = PlacedBox {
+        id: $"{d.id}",
+        focus: "",
+        bounds: rect,
+        style: d.style,
+        is_focused_input: false,
+        clip: clip,
+        scroll: true,
+        content: content,
+        behavior: Scroll.HitboxBehavior.Normal,
+        front: front,
+    }
+    let mut next = { acc with boxes = acc.boxes |> Vec.add pb }
+    let child_clip = Geom.clip clip rect
+    let (start, end) = UniformList.range d.count d.row offset.y rect.size.height d.overscan
+    let cached = d.start == start && Vec.len (ref d.children) == end - start
+    let mut children = reverse_nodes d.children
+    for i in start ..< end do
+        let child =
+            if cached then
+                match Vec.pop_mut (ref mut children) with
+                | Maybe.Some value -> value
+                | Maybe.None -> d.render i
+            else
+                d.render i
+        let measured = measure_tree mfn ime rect.size.width true child
+        let y = rect.origin.y + (i as f64) * d.row - offset.y
+        let row = Geom.bounds rect.origin.x y rect.size.width d.row
+        next = place_measured mfn ime scroll row child_clip front measured next
+    next
+
+private def rec place_measured :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> Maybe<ref Scroll.State> -> Geom.Bounds -> Maybe<Geom.Bounds> -> bool -> own MeasuredNode<'msg> -> own LayoutAcc<'msg> -> LayoutAcc<'msg> = \mfn ime scroll rect clip front mnode acc_in ->
     match mnode with
     | MEmpty _ -> acc_in
     | MText (_, d) ->
@@ -739,13 +838,22 @@ private def rec place_measured :: own (f64 -> ref string -> Geom.Size) -> ref Im
                 multiline: false,
                 lines: text_lines,
                 clip: clip,
+                front: front,
             }
             { acc_in with texts = acc_in.texts |> Vec.add pt }
-    | MInput (_, d) -> place_input mfn ime rect clip d acc_in
+    | MInput (_, d) -> place_input mfn ime rect clip front d acc_in
     | MBox (_, st, node_id, evs, kids, meta, _) ->
-        place_box mfn ime scroll rect clip st node_id evs kids $"{meta.focus}" meta.scroll meta.behavior acc_in
+        place_box mfn ime scroll rect clip front st node_id evs kids $"{meta.focus}" meta.scroll meta.behavior acc_in
+    | MList (_, _, d) -> place_list mfn ime scroll rect clip front d acc_in
+    | MAnchored (_, base, size, kids) ->
+        let mut children = kids
+        match Vec.pop_mut (ref mut children) with
+        | Maybe.Some child ->
+            let b = anchor acc_in.viewport size base
+            place_measured mfn ime scroll b Maybe.None true child acc_in
+        | Maybe.None -> acc_in
 
-private def rec place_box :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> Maybe<ref Scroll.State> -> Geom.Bounds -> Maybe<Geom.Bounds> -> Style -> own string -> own Vec<Node.Event<'msg>> -> own Vec<MeasuredNode<'msg>> -> own Focus.Id -> bool -> Scroll.HitboxBehavior -> own LayoutAcc<'msg> -> LayoutAcc<'msg> = \mfn ime scroll rect clip st node_id evs kids fid scrollable behavior acc_in ->
+private def rec place_box :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> Maybe<ref Scroll.State> -> Geom.Bounds -> Maybe<Geom.Bounds> -> bool -> Style -> own string -> own Vec<Node.Event<'msg>> -> own Vec<MeasuredNode<'msg>> -> own Focus.Id -> bool -> Scroll.HitboxBehavior -> own LayoutAcc<'msg> -> LayoutAcc<'msg> = \mfn ime scroll rect clip front st node_id evs kids fid scrollable behavior acc_in ->
     let pb = PlacedBox {
         id: $"{node_id}",
         focus: fid,
@@ -756,6 +864,7 @@ private def rec place_box :: own (f64 -> ref string -> Geom.Size) -> ref ImeStat
         scroll: scrollable,
         content: Geom.size 0.0 0.0,
         behavior: behavior,
+        front: front,
     }
     let inner = rect |> Geom.inset st.padding
     let n = Vec.len (ref kids)
@@ -763,7 +872,7 @@ private def rec place_box :: own (f64 -> ref string -> Geom.Size) -> ref ImeStat
     let gaps = if n > 1 then st.gap * ((n - 1) as f64) else 0.0
     let content = content_size st extent_fixed gaps cross
     let placed = { pb with content = content }
-    let mut acc = { acc_in with boxes = acc_in.boxes |> Vec.add placed, slots = push_events $"{node_id}" false "" rect clip behavior scrollable evs acc_in.slots }
+    let mut acc = { acc_in with boxes = acc_in.boxes |> Vec.add placed, slots = push_events $"{node_id}" false "" rect clip behavior scrollable front evs acc_in.slots }
     let avail =
         match st.direction with
         | Style.Direction.Row -> inner.size.width - fixed - gaps
@@ -801,13 +910,13 @@ private def rec place_box :: own (f64 -> ref string -> Geom.Size) -> ref ImeStat
                                | Style.Direction.Column -> h
                                | Style.Direction.Row -> step
                     cursor += next + st.gap
-                    acc = place_measured mfn ime scroll b child_clip (MInput (sz, d)) acc
+                    acc = place_measured mfn ime scroll b child_clip front (MInput (sz, d)) acc
                 else
                     cursor += step + st.gap
-                    acc = place_measured mfn ime scroll crect child_clip (MInput (sz, d)) acc
+                    acc = place_measured mfn ime scroll crect child_clip front (MInput (sz, d)) acc
             | other ->
                 cursor += step + st.gap
-                acc = place_measured mfn ime scroll crect child_clip other acc
+                acc = place_measured mfn ime scroll crect child_clip front other acc
         | Maybe.None -> ()
         k += 1
     acc
@@ -816,11 +925,12 @@ private def compute_with :: own (f64 -> ref string -> Geom.Size) -> ref ImeState
     let measured = measure_tree mfn ime viewport.width true root
     let root_rect = Geom.bounds 0.0 0.0 viewport.width viewport.height
     let init_acc = LayoutAcc {
+        viewport: viewport,
         boxes: Vec.empty(),
         texts: Vec.empty(),
         slots: Vec.empty(),
     }
-    let fin = place_measured mfn ime scroll root_rect Maybe.None measured init_acc
+    let fin = place_measured mfn ime scroll root_rect Maybe.None false measured init_acc
     Layout {
         viewport: viewport,
         boxes: Vec.to_array fin.boxes,
@@ -841,9 +951,29 @@ def compute :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> Geom.Size
 def compute_scroll :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> ref Scroll.State -> Geom.Size -> own Node<'msg> -> Layout<'msg> = \mfn ime scroll viewport root ->
     compute_with mfn ime (Maybe.Some scroll) viewport root
 
+private def prioritize :: own Vec<Slot<'msg>> -> Vec<Slot<'msg>> = \src ->
+    let mut input = src
+    let mut normal: Vec<Slot<'msg>> = Vec.empty()
+    let mut front: Vec<Slot<'msg>> = Vec.empty()
+    while not (Vec.is_empty (ref input)) do
+        match Vec.pop_mut (ref mut input) with
+        | Maybe.Some slot ->
+            if slot.front then Vec.push slot (ref mut front) else Vec.push slot (ref mut normal)
+        | Maybe.None -> ()
+    let mut out: Vec<Slot<'msg>> = Vec.empty()
+    while not (Vec.is_empty (ref normal)) do
+        match Vec.pop_mut (ref mut normal) with
+        | Maybe.Some slot -> Vec.push slot (ref mut out)
+        | Maybe.None -> ()
+    while not (Vec.is_empty (ref front)) do
+        match Vec.pop_mut (ref mut front) with
+        | Maybe.Some slot -> Vec.push slot (ref mut out)
+        | Maybe.None -> ()
+    out
+
 /// 前面優先でクリック・入力フォーカスを選び、クリップと透過設定を反映します。
 def hit :: Geom.Point -> own Vec<Slot<'msg>> -> (Maybe<'msg> * Maybe<(string * string)> * bool * bool) = \pt slots_in ->
-    let mut slots = slots_in
+    let mut slots = prioritize slots_in
     let mut click: Maybe<'msg> = Maybe.None
     let mut focus: Maybe<(string * string)> = Maybe.None
     let mut input = false
@@ -872,20 +1002,21 @@ def hit :: Geom.Point -> own Vec<Slot<'msg>> -> (Maybe<'msg> * Maybe<(string * s
 pure def wheel :: Geom.Point -> Geom.Point -> ref Layout<'msg> -> own Scroll.State -> (Scroll.State * bool) = \pt delta layout state_in ->
     let mut state = state_in
     let mut handled = false
-    let mut i = layout.boxes.length
-    while i > 0 && not handled do
-        i -= 1
-        let b = ref layout.boxes[i]
-        if Scroll.hit pt b.clip b.bounds then
-            if b.scroll && b.id != "" then
-                let (next, changed) = Scroll.wheel $"{b.id}" b.bounds.size b.content delta state
-                state = next
-                handled = changed
+    for pass in 0 ..< 2 do
+        let mut i = layout.boxes.length
+        while i > 0 && not handled do
+            i -= 1
+            let b = ref layout.boxes[i]
+            if b.front == (pass == 0) && Scroll.hit pt b.clip b.bounds then
+                if b.scroll && b.id != "" then
+                    let (next, changed) = Scroll.wheel $"{b.id}" b.bounds.size b.content delta state
+                    state = next
+                    handled = changed
+                else
+                    ()
+                if not handled && Scroll.blocks true b.behavior then handled = true else ()
             else
                 ()
-            if not handled && Scroll.blocks true b.behavior then handled = true else ()
-        else
-            ()
     (state, handled)
 
 /// 現在のコンテンツ長へ保存済みスクロール位置をクランプします。
@@ -929,9 +1060,9 @@ private def scroll_tree :: unit -> MeasuredNode<i64> = \() ->
     MBox (Geom.size 100.0 80.0, Style.base(), "outer", Vec.empty(), Vec.of_array [inner, spacer], BoxMeta { focus: "", scroll: true, behavior: Scroll.HitboxBehavior.Normal }, Geom.size 0.0 0.0)
 
 private def scroll_layout :: ref ImeState -> ref Scroll.State -> Layout<i64> = \ime state ->
-    let acc = LayoutAcc { boxes: Vec.empty(), texts: Vec.empty(), slots: Vec.empty() }
+    let acc = LayoutAcc { viewport: Geom.size 100.0 80.0, boxes: Vec.empty(), texts: Vec.empty(), slots: Vec.empty() }
     let rect = Geom.bounds 10.0 10.0 100.0 80.0
-    let fin = place_measured measure ime (Maybe.Some state) rect Maybe.None (scroll_tree ()) acc
+    let fin = place_measured measure ime (Maybe.Some state) rect Maybe.None false (scroll_tree ()) acc
     Layout {
         viewport: Geom.size 100.0 80.0,
         boxes: Vec.to_array fin.boxes,
@@ -975,12 +1106,12 @@ test "Scroll Clip layout intersects nested masks and moves hit coordinates" =
 
 test "Scroll Clip hitbox blocks mouse and lets scroll through except BlockMouse" =
     let bounds = Geom.bounds 0.0 0.0 100.0 100.0
-    let back = Slot { id: "back", is_text_input: false, current_value: "", bounds: bounds, event: Maybe.Some (Node.Event.Click 1), clip: Maybe.None, behavior: Scroll.HitboxBehavior.Normal }
-    let blocker = Slot { id: "front", is_text_input: false, current_value: "", bounds: bounds, event: Maybe.None, clip: Maybe.None, behavior: Scroll.HitboxBehavior.BlockMouse }
+    let back = Slot { id: "back", is_text_input: false, current_value: "", bounds: bounds, event: Maybe.Some (Node.Event.Click 1), clip: Maybe.None, behavior: Scroll.HitboxBehavior.Normal, front: false }
+    let blocker = Slot { id: "front", is_text_input: false, current_value: "", bounds: bounds, event: Maybe.None, clip: Maybe.None, behavior: Scroll.HitboxBehavior.BlockMouse, front: false }
     let (msg, _, _, stopped) = hit (Geom.point 10.0 10.0) (Vec.of_array [back, blocker])
     assert (msg == Maybe.None && stopped)
-    let back2 = Slot { id: "back", is_text_input: false, current_value: "", bounds: bounds, event: Maybe.Some (Node.Event.Click 1), clip: Maybe.None, behavior: Scroll.HitboxBehavior.Normal }
-    let normal = Slot { id: "front", is_text_input: false, current_value: "", bounds: bounds, event: Maybe.None, clip: Maybe.None, behavior: Scroll.HitboxBehavior.Normal }
+    let back2 = Slot { id: "back", is_text_input: false, current_value: "", bounds: bounds, event: Maybe.Some (Node.Event.Click 1), clip: Maybe.None, behavior: Scroll.HitboxBehavior.Normal, front: false }
+    let normal = Slot { id: "front", is_text_input: false, current_value: "", bounds: bounds, event: Maybe.None, clip: Maybe.None, behavior: Scroll.HitboxBehavior.Normal, front: false }
     let (msg2, _, _, stopped2) = hit (Geom.point 10.0 10.0) (Vec.of_array [back2, normal])
     assert (msg2 == Maybe.Some 1 && stopped2)
     assert (Scroll.blocks false Scroll.HitboxBehavior.BlockMouseExceptScroll)
@@ -1154,3 +1285,62 @@ test "TextInput navigation uses flex-grown allocated widths" =
     ]
     let (idx, handled) = nav metric metric_advance metric_index (Focus.key Focus.DOWN) (Geom.size 100.0 100.0) (Scroll.empty()) ime row
     assert (handled && idx == 5)
+
+test "UniformList Anchored navigation uses allocated popup width" =
+    let text = "iiiiWWWW"
+    let ime = ImeState.empty() |> ImeState.focus "in" $"{text}" |> ImeState.move 4 false
+    let input: Node<i64> = Node.input "in" "" text |> Node.multiline |> Node.font_size 10.0
+    let popup: Node<i64> = Node.anchored (Geom.bounds 0.0 0.0 10.0 10.0) (Geom.size 50.0 80.0) input
+    let (idx, handled) = nav metric metric_advance metric_index (Focus.key Focus.DOWN) (Geom.size 200.0 100.0) (Scroll.empty()) ime popup
+    assert (handled && idx == 5)
+
+private def list_view :: unit -> Node<i64> = \() ->
+    Node.list "list" 100000 20.0 60.0 2 (\i -> Node.text $"{i}")
+
+test "UniformList layout and scene materialize only visible rows at 100000 items" =
+    let ime = ImeState.empty()
+    let scroll = Scroll.set "list" (Geom.size 100.0 60.0) (Geom.size 100.0 2000000.0) (Geom.point 0.0 1000.0) (Scroll.empty())
+    let layout = list_view () |> compute_scroll measure (ref ime) (ref scroll) (Geom.size 100.0 60.0)
+    assert (layout.boxes.length == 1 && layout.texts.length == 7)
+    assert (layout.texts[0].text == "48" && layout.texts[6].text == "54")
+    assert (layout.texts[0].bounds.origin.y == (- 40.0))
+    assert (layout.boxes[0].content.height == 2000000.0)
+    let batch = Primitive.compile (Color.clear()) advance (ref layout)
+    assert (batch.texts.length == 7)
+
+test "UniformList focus scan caches visible nodes for layout without double generation" =
+    let calls = Arc.new (Atomic.create 0)
+    let counter = Arc.share (ref calls)
+    let node: Node<i64> = Node.list "list" 100000 20.0 60.0 2 (\i ->
+        Atomic.store (Arc.get (ref counter)) (Atomic.load (Arc.get (ref counter)) + 1)
+        Node.text $"{i}")
+    let ime = ImeState.empty()
+    let scroll = Scroll.empty()
+    let (cached, _) = Focus.scan_scroll (ref scroll) (Geom.size 100.0 60.0) node
+    let layout = cached |> compute_scroll measure (ref ime) (ref scroll) (Geom.size 100.0 60.0)
+    assert (layout.texts.length == 5 && Atomic.load (Arc.get (ref calls)) == 5)
+
+private def overlay_view :: unit -> Node<i64> = \() ->
+    Node.col [
+        Node.anchored (Geom.bounds 10.0 10.0 10.0 10.0) (Geom.size 40.0 20.0) (Node.button "overlay" "O" 2),
+        Node.col [] |> Node.height 20.0,
+        Node.button "back" "B" 1,
+    ]
+
+test "UniformList Anchored corners flip clamp and front layer wins hits" =
+    let vp = Geom.size 100.0 100.0
+    let popup = Geom.size 40.0 30.0
+    assert (anchor vp popup (Geom.bounds 0.0 0.0 10.0 10.0) == Geom.bounds 0.0 10.0 40.0 30.0)
+    assert (anchor vp popup (Geom.bounds 90.0 0.0 10.0 10.0) == Geom.bounds 60.0 10.0 40.0 30.0)
+    assert (anchor vp popup (Geom.bounds 0.0 90.0 10.0 10.0) == Geom.bounds 0.0 60.0 40.0 30.0)
+    assert (anchor vp popup (Geom.bounds 90.0 90.0 10.0 10.0) == Geom.bounds 60.0 60.0 40.0 30.0)
+    assert (anchor vp (Geom.size 120.0 120.0) (Geom.bounds 90.0 90.0 10.0 10.0) == Geom.bounds 0.0 0.0 120.0 120.0)
+    let ime = ImeState.empty()
+    let hit_layout = overlay_view () |> compute measure (ref ime) vp
+    let (clicked, _, _, handled) = hit (Geom.point 15.0 25.0) hit_layout.slots
+    assert (clicked == Maybe.Some 2 && handled)
+    let layout = overlay_view () |> compute measure (ref ime) vp
+    let batch = Primitive.compile (Color.clear()) advance (ref layout)
+    assert (batch.quad_front == 1 && batch.quads.length == 2)
+    assert (batch.text_front == 1 && batch.texts.length == 2)
+    assert (batch.texts[0].text == "B" && batch.texts[1].text == "O")

@@ -161,6 +161,92 @@ private def driver_smoke :: unit -> bool = \() ->
     let _ = Anchor.token (ref state)
     pointer && result && guarded && marked_ok
 
+private pure def list_view :: ref i64 -> Node<i64> = \_ ->
+    Node.list "list" 100000 20.0 60.0 2 (\i -> Node.text $"{i}")
+
+private pure def overlay_view :: ref i64 -> Node<i64> = \_ ->
+    Node.col [
+        Node.anchored (Geom.bounds 10.0 10.0 10.0 10.0) (Geom.size 40.0 20.0) (Node.button "overlay" "O" 2),
+        Node.col [] |> Node.height 20.0,
+        Node.button "back" "B" 1,
+    ]
+
+private pure def list_update :: i64 -> i64 -> (i64 * [unit]) = \msg state ->
+    (state + msg, [])
+
+private def list_smoke :: unit -> bool = \() ->
+    let sim0: Sim.Session<i64, unit> = Sim.boot (Geom.size 100.0 60.0) (0, [])
+    let sim1 = sim0 |> Sim.scroll list_view (Geom.point 10.0 10.0) (Geom.point 0.0 1000.0)
+    let batch = Sim.scene list_view (ref sim1)
+    let overlay0: Sim.Session<i64, unit> = Sim.boot (Geom.size 100.0 100.0) (0, [])
+    let overlay1 = overlay0 |> Sim.click overlay_view list_update (Geom.point 15.0 25.0)
+    batch.texts.length == 7 && batch.texts[0].text == "48"
+    && overlay1.state == 2 && overlay1.focus == "overlay"
+
+private pure def list_input_value :: i64 -> string = \state ->
+    if state == 0 then "old" elif state == 1 then "key" elif state == 2 then "new" elif state == 3 then "ime" else "ime\n"
+
+private pure def list_input_code :: string -> i64 = \s ->
+    if s == "old" then 0 elif s == "key" then 1 elif s == "new" then 2 elif s == "ime" then 3 else 4
+
+private pure def list_input_view :: ref i64 -> Node<i64> = \state ->
+    let value = deref state
+    Node.list "list" 100000 20.0 60.0 2 (\i ->
+        let text = if i == 50 then list_input_value value else ""
+        Node.input $"row-{i}" "" text
+        |> Node.multiline
+        |> Node.on_input list_input_code
+        |> Node.on_key Focus.Phase.Bubble (\e ->
+            if e.key.code == Focus.K && not e.key.cmd then (Focus.Action.Stop, Maybe.Some 1)
+            else (Focus.Action.Pass, Maybe.None)))
+
+private def list_driver_smoke :: unit -> bool = \() ->
+    let prog = Akari.Program {
+        initial: (0, []),
+        update: Owned.function (\(msg, _) -> (msg, [])),
+        view: Owned.function (\st -> (st, list_input_view (ref st))),
+    }
+    let mfn = Owned.function (\((sz: f64), (s: string)) -> Flex.measure sz (ref s))
+    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> Flex.advance sz idx (ref s))
+    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> Flex.index_at sz x (ref s))
+    let fx = Owned.function (\(_: unit) -> ())
+    let (state, driver) = SessionDriver.create fx mfn afn ifn prog
+    let vp = Geom.size 100.0 60.0
+    let scroll = Scroll.set "list" vp (Geom.size 100.0 2000000.0) (Geom.point 0.0 1000.0) (Scroll.empty())
+    let ime = ImeState.empty() |> ImeState.focus "row-50" "old"
+    let board = Clipboard.memory ()
+    let keyed =
+        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.K, vp, "row-50", ImeState.clone (ref ime), Scroll.clone (ref scroll), Clipboard.memory ())) with
+        | SessionDriver.Response.KeyResult (fid, _, handled) -> fid == "row-50" && handled
+        | _ -> false
+    let selected =
+        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.A |> Focus.cmd, vp, "row-50", ime, Scroll.clone (ref scroll), Clipboard.memory ())) with
+        | SessionDriver.Response.KeyResult (_, next, _) -> next
+        | _ -> ImeState.empty()
+    Clipboard.write "new" (ref board)
+    let pasted =
+        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.V |> Focus.cmd, vp, "row-50", selected, Scroll.clone (ref scroll), board)) with
+        | SessionDriver.Response.KeyResult (fid, next, handled) -> (fid == "row-50" && handled, next)
+        | _ -> (false, ImeState.empty())
+    let (paste_ok, next) = pasted
+    let committed =
+        match Owned.call (ref driver) (SessionDriver.Command.ScrollCommit ("ime", vp, ImeState.clone (ref next), Scroll.clone (ref scroll))) with
+        | SessionDriver.Response.CommitResult yes -> yes
+        | _ -> false
+    let synced =
+        match Owned.call (ref driver) (SessionDriver.Command.SyncScroll (vp, "row-50", ImeState.clone (ref next), Scroll.clone (ref scroll))) with
+        | SessionDriver.Response.FocusState (fid, _) -> fid == "row-50"
+        | _ -> false
+    let newline =
+        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.ENTER, vp, "row-50", next, scroll, Clipboard.memory ())) with
+        | SessionDriver.Response.KeyResult (_, edited, handled) -> handled && edited.buffer == "ime\n"
+        | _ -> false
+    let value =
+        match Anchor.token (ref state) |> Anchor.read (\(st: ref i64) -> deref st) with
+        | Result.Ok n -> n
+        | Result.Error _ -> -1
+    keyed && paste_ok && committed && synced && newline && value == 4
+
 private def smoke :: unit -> bool = \() ->
     let mut sim = Sim.boot (Geom.size 640.0 400.0) (init())
     let inc_pt = Maybe.or (Geom.point 0.0 0.0) (Sim.center view "btn-inc" (ref sim))
@@ -187,12 +273,17 @@ private def smoke :: unit -> bool = \() ->
     && ime_scene.quads.length >= 6
     && native_ok
     && driver_smoke ()
+    && list_smoke ()
+    && list_driver_smoke ()
 
 test "counter_ime headless mvu and macos metal ime e2e" =
     assert (smoke ())
 
 test "TextInput native driver uses injected metrics for soft-wrap vertical movement" =
     assert (driver_smoke ())
+
+test "UniformList native driver routes scrolled keys clipboard and IME handlers" =
+    assert (list_driver_smoke ())
 
 def main :: [string] -> i32 = \args ->
     let mut is_smoke = false
