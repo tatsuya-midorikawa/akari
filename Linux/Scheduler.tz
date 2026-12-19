@@ -1,0 +1,248 @@
+namespace Akari::Linux
+
+using Akari
+
+@trusted
+private extern "eventfd" def c_eventfd :: i32 -> i32 -> i32
+
+@trusted
+private extern "eventfd_read" def c_read :: i32 -> ref mut i64u -> i32
+
+@trusted
+private extern "eventfd_write" def c_write :: i32 -> i64u -> i32
+
+@trusted
+private extern "close" def c_close :: i32 -> i32
+
+@trusted
+private extern "poll" def c_poll :: ref mut Poll -> i64u -> i32 -> i32
+
+@trusted
+private extern "clock_gettime" def c_clock :: i32 -> ref mut Timespec -> i32
+
+@c_layout
+private record Poll {
+    fd1: i32,
+    events1: i16,
+    revents1: i16,
+    fd2: i32,
+    events2: i16,
+    revents2: i16,
+}
+
+@c_layout
+private record Timespec { sec: i64, nsec: i64 }
+
+/// eventfd と poll でメインスレッドへ処理を配送する Linux スケジューラです。
+record Scheduler {
+    fd: i32,
+    token: i64,
+    store: Arc<Anchor.Shared<Channel<(i64 * i64 * Owned.Function<unit, unit>)>>>,
+    sequence: Arc<Mutex<i64>>,
+}
+
+private def now :: unit -> i64 = \() ->
+    let mut ts = Timespec { sec: 0, nsec: 0 }
+    if c_clock 1 (ref mut ts) != 0 then unreachable ()
+    else ts.sec * 1000 + ts.nsec / 1000000
+
+private def enqueue :: i64 -> own Owned.Function<unit, unit> -> i32 -> i64 -> ref Mutex<i64> -> unit = \ms job fd token sequence ->
+    let delay = if ms <= 0 then 0 else ms
+    let pending = Channel.make 1
+    Channel.send (ref pending) job
+    let pending_ref = ref pending
+    Mutex.with_lock sequence (\next ->
+        let due = now () + delay
+        let seq = deref next
+        deref next = seq + 1
+        match token |> Anchor.read_shared (\(queue: ref Channel<(i64 * i64 * Owned.Function<unit, unit>)>) ->
+            match Channel.try_recv pending_ref with
+            | Channel.Item f -> Channel.send queue (due, seq, f)
+            | _ -> unreachable ()) with
+        | Result.Ok () -> ()
+        | Result.Error _ -> unreachable ())
+    let _ = c_write fd 1ul
+
+/// eventfd を生成し、バックグラウンド処理とタイマーを受け取ります。
+def create :: unit -> Maybe<Scheduler> = \() ->
+    let fd = c_eventfd 0 526336
+    if fd < 0 then Maybe.None
+    else
+        let queue = Channel.make 65536
+        let callback = Channel.share (ref queue)
+        let store = Arc.new (Anchor.create_shared queue)
+        // コールバックのトークンは Scheduler の所有権を越えて生存させる。
+        let token = Anchor.detach_shared (Anchor.create_shared callback)
+        Maybe.Some (Scheduler { fd: fd, token: token, store: store, sequence: Arc.new (Mutex.create 0) })
+
+/// 共通の PlatformScheduler へ接続する配送関数を返します。
+def platform :: own Scheduler -> PlatformScheduler = \s ->
+    let fd = s.fd
+    let token = s.token
+    let _ = s.store
+    let post_seq = Arc.share (ref s.sequence)
+    let after_seq = Arc.share (ref s.sequence)
+    PlatformScheduler {
+        post: Owned.function (\job -> enqueue 0 job fd token (Arc.get (ref post_seq))),
+        after: Owned.function (\(ms, job) -> enqueue ms job fd token (Arc.get (ref after_seq))),
+    }
+
+/// 同じ eventfd とジョブキューを共有するスケジューラを返します。
+def share :: ref Scheduler -> Scheduler = \s ->
+    Scheduler { fd: s.fd, token: s.token, store: Arc.share (ref s.store), sequence: Arc.share (ref s.sequence) }
+
+/// 次のタイマー満了までの待機時間を返します。タイマーがなければ -1 です。
+def timeout :: ref Scheduler -> i32 = \s ->
+    let current = now ()
+    Mutex.with_lock (Arc.get (ref s.sequence)) (\_ ->
+        match s.token |> Anchor.read_shared (\(queue: ref Channel<(i64 * i64 * Owned.Function<unit, unit>)>) ->
+            let count = Channel.len queue
+            let mut wait = -1
+            for _ in 0 ..< count do
+                match Channel.try_recv queue with
+                | Channel.Item (due, seq, job) ->
+                    let delta = if due <= current then 0 else due - current
+                    if wait < 0 || delta < wait then wait = delta else ()
+                    Channel.send queue (due, seq, job)
+                | _ -> unreachable ()
+            if wait > 2147483647 then 2147483647 else wait as i32) with
+        | Result.Ok value -> value
+        | Result.Error _ -> unreachable ())
+
+/// 表示ソケットと eventfd を同じ poll で監視します。上限はミリ秒です。
+def wait :: i32 -> i32 -> ref Scheduler -> bool = \native limit s ->
+    let timer = timeout s
+    let ms = if limit < 0 then timer elif timer < 0 then limit elif timer < limit then timer else limit
+    let mut fds = Poll {
+        fd1: native, events1: 1s, revents1: 0s,
+        fd2: s.fd, events2: 1s, revents2: 0s,
+    }
+    c_poll (ref mut fds) 2ul ms > 0
+
+private def take_due :: i64 -> ref Channel<Owned.Function<unit, unit>> -> ref Channel<(i64 * i64 * Owned.Function<unit, unit>)> -> bool = \limit jobs queue ->
+    let count = Channel.len queue
+    let mut selected: Maybe<(i64 * i64 * Owned.Function<unit, unit>)> = Maybe.None
+    let mut found = false
+    let mut best = 0
+    let mut first = 0
+    for _ in 0 ..< count do
+        match Channel.try_recv queue with
+        | Channel.Item (due, seq, job) ->
+            if due <= limit && (not found || due < best || (due == best && seq < first)) then
+                match selected with
+                | Maybe.Some old -> Channel.send queue old
+                | Maybe.None -> ()
+                selected = Maybe.Some (due, seq, job)
+                found = true
+                best = due
+                first = seq
+            else Channel.send queue (due, seq, job)
+        | _ -> unreachable ()
+    match selected with
+    | Maybe.Some (_, _, job) ->
+        Channel.send jobs job
+        true
+    | Maybe.None -> false
+
+/// eventfd を排出し、満了した処理を登録順に実行します。
+def drain :: ref Scheduler -> unit = \s ->
+    let mut value = 0ul
+    let _ = c_read s.fd (ref mut value)
+    let current = now ()
+    let mut running = true
+    while running do
+        let jobs = Channel.make 1
+        let jobs_ref = ref jobs
+        let found =
+            Mutex.with_lock (Arc.get (ref s.sequence)) (\_ ->
+                match s.token |> Anchor.read_shared (\(queue: ref Channel<(i64 * i64 * Owned.Function<unit, unit>)>) ->
+                    take_due current jobs_ref queue) with
+                | Result.Ok yes -> yes
+                | Result.Error _ -> unreachable ())
+        if found then
+            match Channel.try_recv (ref jobs) with
+            | Channel.Item job -> Owned.call (ref job) ()
+            | _ -> unreachable ()
+        else running = false
+
+/// 表示更新などで poll を即座に起床させます。
+def wake :: ref Scheduler -> unit = \s ->
+    signal s.fd
+
+/// eventfd の値から poll を起床させます。
+def signal :: i32 -> unit = \fd ->
+    let _ = c_write fd 1ul
+
+/// eventfd を閉じ、未処理のジョブを破棄します。
+def close :: own Scheduler -> unit = \s ->
+    let _ = Anchor.release_shared s.token
+    let _ = c_close s.fd
+
+test "Linux eventfd poll wakes and timers drain in order" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some s ->
+        let count = Arc.new (Mutex.create 0)
+        let a = Arc.share (ref count)
+        let b = Arc.share (ref count)
+        let p = platform (share (ref s))
+        Owned.call (ref p.post) (Owned.function (\() -> Mutex.with_lock (Arc.get (ref a)) (\n -> deref n = deref n + 1)))
+        assert (wait (- 1) 100 (ref s))
+        drain (ref s)
+        Owned.call (ref p.after) (10, Owned.function (\() -> Mutex.with_lock (Arc.get (ref b)) (\n -> deref n = deref n + 10)))
+        let _ = wait (- 1) 100 (ref s)
+        drain (ref s)
+        let _ = wait (- 1) 100 (ref s)
+        drain (ref s)
+        assert (Mutex.with_lock (Arc.get (ref count)) (\n -> deref n) == 11)
+        close s
+
+test "Linux eventfd timers preserve deadline order" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some s ->
+        let order = Arc.new (Mutex.create 0)
+        let a = Arc.share (ref order)
+        let b = Arc.share (ref order)
+        let p = platform (share (ref s))
+        Owned.call (ref p.after) (20, Owned.function (\() -> Mutex.with_lock (Arc.get (ref b)) (\n -> deref n = deref n * 10 + 2)))
+        Owned.call (ref p.after) (10, Owned.function (\() -> Mutex.with_lock (Arc.get (ref a)) (\n -> deref n = deref n * 10 + 1)))
+        assert (Mutex.with_lock (Arc.get (ref s.sequence)) (\n -> deref n) == 2)
+        for _ in 0 ..< 3 do
+            let _ = wait (- 1) 100 (ref s)
+            drain (ref s)
+        assert (Mutex.with_lock (Arc.get (ref order)) (\n -> deref n) == 12)
+        close s
+
+test "Linux eventfd equal deadlines preserve registration sequence after rotation" =
+    let queue = Channel.make 8
+    let order = Arc.new (Mutex.create 0)
+    let a = Arc.share (ref order)
+    let b = Arc.share (ref order)
+    let c = Arc.share (ref order)
+    Channel.send (ref queue) (10, 2, Owned.function (\() -> Mutex.with_lock (Arc.get (ref b)) (\n -> deref n = deref n * 10 + 2)))
+    Channel.send (ref queue) (20, 0, Owned.function (\() -> Mutex.with_lock (Arc.get (ref c)) (\n -> deref n = deref n * 10 + 3)))
+    Channel.send (ref queue) (10, 1, Owned.function (\() -> Mutex.with_lock (Arc.get (ref a)) (\n -> deref n = deref n * 10 + 1)))
+    let jobs = Channel.make 1
+    for _ in 0 ..< 2 do
+        assert (take_due 10 (ref jobs) (ref queue))
+        match Channel.try_recv (ref jobs) with
+        | Channel.Item job -> Owned.call (ref job) ()
+        | _ -> assert false
+    assert (Mutex.with_lock (Arc.get (ref order)) (\n -> deref n) == 12)
+    assert (not (take_due 10 (ref jobs) (ref queue)))
+
+test "Linux scheduler callbacks retain the sole queue owner" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some s ->
+        let token = s.token
+        let fd = s.fd
+        let p = platform s
+        Owned.call (ref p.post) (Owned.function (\() -> ()))
+        Owned.call (ref p.after) (0, Owned.function (\() -> ()))
+        match token |> Anchor.read_shared (\(queue: ref Channel<(i64 * i64 * Owned.Function<unit, unit>)>) -> Channel.len queue) with
+        | Result.Ok count -> assert (count == 2)
+        | Result.Error _ -> assert false
+        let _ = Anchor.release_shared token
+        let _ = c_close fd

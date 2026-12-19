@@ -1,0 +1,1650 @@
+namespace Akari::Linux
+
+using Akari
+
+@c_layout
+private record Push {
+    viewport_w: f32,
+    viewport_h: f32,
+    scale_x: f32,
+    scale_y: f32,
+    quad_start: i32u,
+    text_start: i32u,
+    quad_count: i32u,
+    sprite_count: i32u,
+    shadow_count: i32u,
+    underline_count: i32u,
+    path_count: i32u,
+    image_count: i32u,
+    clear_r: f32,
+    clear_g: f32,
+    clear_b: f32,
+    clear_a: f32,
+    first: i32u,
+}
+
+@trusted
+@link("vulkan")
+@count(1, none)
+private extern "vkCreateInstance" def vk_instance :: ref [ubyte] -> i64u -> ref mut i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkDestroyInstance" def vk_destroy_instance :: i64u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+@count(3, none)
+private extern "vkEnumeratePhysicalDevices" def vk_devices :: i64u -> ref mut i32u -> ref mut [i64u] -> i32
+
+@trusted
+@link("vulkan")
+@count(3, none)
+private extern "vkGetPhysicalDeviceQueueFamilyProperties" def vk_queues :: i64u -> ref mut i32u -> ref mut [ubyte] -> unit
+
+@trusted
+@link("vulkan")
+@count(2, none)
+private extern "vkGetPhysicalDeviceMemoryProperties" def vk_memory_props :: i64u -> ref mut [ubyte] -> unit
+
+@trusted
+@link("vulkan")
+@count(2, none)
+private extern "vkCreateDevice" def vk_device :: i64u -> ref [ubyte] -> i64u -> ref mut i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkDestroyDevice" def vk_destroy_device :: i64u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+private extern "vkGetDeviceQueue" def vk_queue :: i64u -> i32u -> i32u -> ref mut i64u -> unit
+
+@trusted
+@link("vulkan")
+@count(2, none)
+private extern "vkCreateCommandPool" def vk_pool :: i64u -> ref [ubyte] -> i64u -> ref mut i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkDestroyCommandPool" def vk_destroy_pool :: i64u -> i64u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+@count(2, none)
+@count(3, none)
+private extern "vkAllocateCommandBuffers" def vk_commands :: i64u -> ref [ubyte] -> ref mut [i64u] -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkResetCommandBuffer" def vk_reset :: i64u -> i32u -> i32
+
+@trusted
+@link("vulkan")
+@count(2, none)
+private extern "vkBeginCommandBuffer" def vk_begin :: i64u -> ref [ubyte] -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkEndCommandBuffer" def vk_end :: i64u -> i32
+
+@trusted
+@link("vulkan")
+@count(3, none)
+private extern "vkQueueSubmit" def vk_submit :: i64u -> i32u -> ref [ubyte] -> i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkQueueWaitIdle" def vk_wait :: i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkDeviceWaitIdle" def vk_device_wait :: i64u -> i32
+
+@trusted
+@link("vulkan")
+@count(2, none)
+private extern "vkCreateBuffer" def vk_buffer :: i64u -> ref [ubyte] -> i64u -> ref mut i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkDestroyBuffer" def vk_destroy_buffer :: i64u -> i64u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+@count(3, none)
+private extern "vkGetBufferMemoryRequirements" def vk_buffer_req :: i64u -> i64u -> ref mut [ubyte] -> unit
+
+@trusted
+@link("vulkan")
+@count(2, none)
+private extern "vkAllocateMemory" def vk_alloc :: i64u -> ref [ubyte] -> i64u -> ref mut i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkFreeMemory" def vk_free :: i64u -> i64u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+private extern "vkBindBufferMemory" def vk_bind_buffer :: i64u -> i64u -> i64u -> i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkMapMemory" def vk_map :: i64u -> i64u -> i64u -> i64u -> i32u -> ref mut i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkUnmapMemory" def vk_unmap :: i64u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+@count(2, none)
+private extern "vkCreateImage" def vk_image :: i64u -> ref [ubyte] -> i64u -> ref mut i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkDestroyImage" def vk_destroy_image :: i64u -> i64u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+@count(3, none)
+private extern "vkGetImageMemoryRequirements" def vk_image_req :: i64u -> i64u -> ref mut [ubyte] -> unit
+
+@trusted
+@link("vulkan")
+private extern "vkBindImageMemory" def vk_bind_image :: i64u -> i64u -> i64u -> i64u -> i32
+
+@trusted
+@link("vulkan")
+@count(2, none)
+private extern "vkCreateImageView" def vk_view :: i64u -> ref [ubyte] -> i64u -> ref mut i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkDestroyImageView" def vk_destroy_view :: i64u -> i64u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+@count(2, none)
+private extern "vkCreateSampler" def vk_sampler :: i64u -> ref [ubyte] -> i64u -> ref mut i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkDestroySampler" def vk_destroy_sampler :: i64u -> i64u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+@count(2, none)
+private extern "vkCreateShaderModule" def vk_shader :: i64u -> ref [ubyte] -> i64u -> ref mut i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkDestroyShaderModule" def vk_destroy_shader :: i64u -> i64u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+@count(2, none)
+private extern "vkCreateDescriptorSetLayout" def vk_set_layout :: i64u -> ref [ubyte] -> i64u -> ref mut i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkDestroyDescriptorSetLayout" def vk_destroy_set_layout :: i64u -> i64u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+@count(2, none)
+private extern "vkCreatePipelineLayout" def vk_pipeline_layout :: i64u -> ref [ubyte] -> i64u -> ref mut i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkDestroyPipelineLayout" def vk_destroy_pipeline_layout :: i64u -> i64u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+@count(4, none)
+private extern "vkCreateComputePipelines" def vk_pipeline :: i64u -> i64u -> i32u -> ref [ubyte] -> i64u -> ref mut i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkDestroyPipeline" def vk_destroy_pipeline :: i64u -> i64u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+@count(2, none)
+private extern "vkCreateDescriptorPool" def vk_pool_desc :: i64u -> ref [ubyte] -> i64u -> ref mut i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkDestroyDescriptorPool" def vk_destroy_desc_pool :: i64u -> i64u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+@count(2, none)
+@count(3, none)
+private extern "vkAllocateDescriptorSets" def vk_sets :: i64u -> ref [ubyte] -> ref mut [i64u] -> i32
+
+@trusted
+@link("vulkan")
+@count(3, none)
+private extern "vkUpdateDescriptorSets" def vk_update :: i64u -> i32u -> ref [ubyte] -> i32u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+private extern "vkCmdBindPipeline" def vk_bind_pipeline :: i64u -> i32 -> i64u -> unit
+
+@trusted
+@link("vulkan")
+@count(6, none)
+private extern "vkCmdBindDescriptorSets" def vk_bind_sets :: i64u -> i32 -> i64u -> i32u -> i32u -> ref [i64u] -> i32u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+private extern "vkCmdPushConstants" def vk_push :: i64u -> i64u -> i32u -> i32u -> i32u -> ref Push -> unit
+
+@trusted
+@link("vulkan")
+private extern "vkCmdDispatch" def vk_dispatch :: i64u -> i32u -> i32u -> i32u -> unit
+
+@trusted
+@link("vulkan")
+@count(10, none)
+private extern "vkCmdPipelineBarrier" def vk_barrier :: i64u -> i32u -> i32u -> i32u -> i32u -> i64u -> i32u -> i64u -> i32u -> ref [ubyte] -> unit
+
+@trusted
+@link("vulkan")
+@count(6, none)
+private extern "vkCmdCopyBufferToImage" def vk_copy_image :: i64u -> i64u -> i64u -> i32 -> i32u -> ref [ubyte] -> unit
+
+@trusted
+@link("vulkan")
+@count(6, none)
+private extern "vkCmdCopyImageToBuffer" def vk_copy_buffer :: i64u -> i64u -> i32 -> i64u -> i32u -> ref [ubyte] -> unit
+
+@trusted
+@link("vulkan")
+@count(7, none)
+private extern "vkCmdCopyImage" def vk_copy :: i64u -> i64u -> i32 -> i64u -> i32 -> i32u -> ref [ubyte] -> unit
+
+@trusted
+@link("vulkan")
+@count(7, none)
+private extern "vkCmdBlitImage" def vk_blit :: i64u -> i64u -> i32 -> i64u -> i32 -> i32u -> ref [ubyte] -> i32 -> unit
+
+@trusted
+@link("vulkan")
+@count(3, none)
+private extern "vkGetPhysicalDeviceSurfaceCapabilitiesKHR" def vk_caps :: i64u -> i64u -> ref mut [ubyte] -> i32
+
+@trusted
+@link("vulkan")
+@count(4, none)
+private extern "vkGetPhysicalDeviceSurfaceFormatsKHR" def vk_formats :: i64u -> i64u -> ref mut i32u -> ref mut [i32] -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkGetPhysicalDeviceSurfaceSupportKHR" def vk_support :: i64u -> i32u -> i64u -> ref mut i32u -> i32
+
+@trusted
+@link("vulkan")
+@count(4, none)
+private extern "vkGetPhysicalDeviceSurfacePresentModesKHR" def vk_modes :: i64u -> i64u -> ref mut i32u -> ref mut [i32] -> i32
+
+@trusted
+@link("vulkan")
+@count(2, none)
+private extern "vkCreateSwapchainKHR" def vk_swapchain :: i64u -> ref [ubyte] -> i64u -> ref mut i64u -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkDestroySwapchainKHR" def vk_destroy_swapchain :: i64u -> i64u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+@count(4, none)
+private extern "vkGetSwapchainImagesKHR" def vk_swap_images :: i64u -> i64u -> ref mut i32u -> ref mut [i64u] -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkAcquireNextImageKHR" def vk_acquire :: i64u -> i64u -> i64u -> i64u -> i64u -> ref mut i32u -> i32
+
+@trusted
+@link("vulkan")
+@count(2, none)
+private extern "vkCreateFence" def vk_fence :: i64u -> ref [ubyte] -> i64u -> ref mut i64u -> i32
+
+@trusted
+@link("vulkan")
+@count(3, none)
+private extern "vkWaitForFences" def vk_wait_fences :: i64u -> i32u -> ref [i64u] -> i32u -> i64u -> i32
+
+@trusted
+@link("vulkan")
+@count(3, none)
+private extern "vkResetFences" def vk_reset_fences :: i64u -> i32u -> ref [i64u] -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkDestroyFence" def vk_destroy_fence :: i64u -> i64u -> i64u -> unit
+
+@trusted
+@link("vulkan")
+@count(2, none)
+private extern "vkQueuePresentKHR" def vk_present :: i64u -> ref [ubyte] -> i32
+
+@trusted
+@link("vulkan")
+private extern "vkDestroySurfaceKHR" def vk_destroy_surface :: i64u -> i64u -> i64u -> unit
+
+@trusted
+@link("SDL2")
+private extern "SDL_Vulkan_LoadLibrary" def sdl_vulkan :: i64u -> i32
+
+@trusted
+@link("SDL2")
+@count(3, none)
+private extern "SDL_Vulkan_GetInstanceExtensions" def sdl_extensions :: i64u -> ref mut i32u -> ref mut [i64u] -> i32
+
+@trusted
+@link("SDL2")
+private extern "SDL_Vulkan_CreateSurface" def sdl_surface :: i64u -> i64u -> ref mut i64u -> i32
+
+@trusted
+@count(1, none)
+@count(2, none)
+private extern "memcpy" def addr_u8 :: ref mut [ubyte] -> ref [ubyte] -> i64u -> i64u
+
+@trusted
+@count(1, none)
+@count(2, none)
+private extern "memcpy" def addr_u64 :: ref mut [i64u] -> ref [ubyte] -> i64u -> i64u
+
+@trusted
+@count(2, none)
+private extern "memcpy" def addr_z :: ref ZUtf8String -> ref [ubyte] -> i64u -> i64u
+
+@trusted
+@count(2, none)
+private extern "memcpy" def copy_in :: i64u -> ref [ubyte] -> i64u -> i64u
+
+@trusted
+@count(1, none)
+private extern "memcpy" def copy_out :: ref mut [ubyte] -> i64u -> i64u -> i64u
+
+@trusted
+@count(1, none)
+private extern "memcpy" def copy_quad :: ref mut [ubyte..] -> ref Primitive.QuadInstance -> i64u -> i64u
+
+@trusted
+@count(1, none)
+private extern "memcpy" def copy_sprite :: ref mut [ubyte..] -> ref Primitive.SpriteInstance -> i64u -> i64u
+
+@trusted
+@count(1, none)
+private extern "memcpy" def copy_shadow :: ref mut [ubyte..] -> ref Primitive.ShadowInstance -> i64u -> i64u
+
+@trusted
+@count(1, none)
+private extern "memcpy" def copy_underline :: ref mut [ubyte..] -> ref Primitive.UnderlineInstance -> i64u -> i64u
+
+@trusted
+@count(1, none)
+private extern "memcpy" def copy_path :: ref mut [ubyte..] -> ref Primitive.PathInstance -> i64u -> i64u
+
+@trusted
+@count(1, none)
+private extern "memcpy" def copy_image :: ref mut [ubyte..] -> ref Primitive.PolychromeSprite -> i64u -> i64u
+
+@trusted
+private extern "usleep" def c_sleep :: i32u -> i32
+
+private const ATLAS_DIM: i64 = 1024
+private const MAX_DIM: i64 = 4096
+private const OUTDATED: i32 = -1000001004
+private const SUBOPTIMAL: i32 = 1000001003
+private const TIMEOUT: i32 = 2
+private const WHOLE: i64u = 18446744073709551615
+
+/// Vulkan デバイス・計算パイプラインと表示面を保持します。再描画が必要なら retry が真です。
+record Renderer {
+    inst: i64u,
+    physical: i64u,
+    device: i64u,
+    queue: i64u,
+    family: i32u,
+    pool: i64u,
+    command: i64u,
+    shader: i64u,
+    set_layout: i64u,
+    layout: i64u,
+    pipeline: i64u,
+    descriptor: i64u,
+    set: i64u,
+    sampler: i64u,
+    surface: i64u,
+    swapchain: i64u,
+    fence: i64u,
+    width: i64,
+    height: i64,
+    format: i32,
+    retry: bool,
+}
+
+private record Buffer {
+    handle: i64u,
+    memory: i64u,
+    ptr: i64u,
+    size: i64u,
+}
+
+private record Image {
+    handle: i64u,
+    memory: i64u,
+    view: i64u,
+    width: i64,
+    height: i64,
+    layers: i64,
+}
+
+private record Atlas {
+    pages: Vec<[ubyte]>,
+    dim: i64,
+    x: i64,
+    y: i64,
+    row: i64,
+}
+
+private record Entry {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+private record Frame {
+    output: Image,
+    atlas: Image,
+    stage: Buffer,
+    read: Buffer,
+    data: [Buffer],
+}
+
+private pure def buf :: i64 -> [ubyte] = \n ->
+    Array.init n (\_ -> 0uy)
+
+private def ptr8 :: ref mut [ubyte] -> i64u = \data ->
+    let dummy = [0uy]
+    addr_u8 data (ref dummy) 0ul
+
+private def ptr64 :: ref mut [i64u] -> i64u = \data ->
+    let dummy = [0uy]
+    addr_u64 data (ref dummy) 0ul
+
+private def ptrz :: ref ZUtf8String -> i64u = \text ->
+    let dummy = [0uy]
+    addr_z text (ref dummy) 0ul
+
+private def put32 :: i64 -> i32u -> ref mut [ubyte] -> unit = \off value data ->
+    Bytes.store_u32_le off value data
+
+private def put64 :: i64 -> i64u -> ref mut [ubyte] -> unit = \off value data ->
+    Bytes.store_u64_le off value data
+
+private def get32 :: i64 -> ref [ubyte] -> i32u = \off data ->
+    Bytes.load_u32_le off data
+
+private def get64 :: i64 -> ref [ubyte] -> i64u = \off data ->
+    Bytes.load_u64_le off data
+
+private def putz :: i64 -> ref ZUtf8String -> ref mut [ubyte] -> unit = \off text data ->
+    put64 off (ptrz text) data
+
+private def inst :: ref mut [i64u] -> i64u = \names ->
+    let mut info = buf 64
+    put32 0 1 (ref mut info)
+    put32 48 (names.length as i32u) (ref mut info)
+    if names.length > 0 then put64 56 (ptr64 names) (ref mut info) else ()
+    let mut out = 0ul
+    if vk_instance (ref info) 0ul (ref mut out) == 0 then out else 0ul
+
+private pure def queue_ok :: i32u -> bool -> bool = \flags window ->
+    flags / 2 % 2 == 1 && (not window || flags % 2 == 1)
+
+private def family :: i64u -> i64u -> i32u = \physical surface ->
+    if physical == 0ul then 0xffffffff
+    else
+        let mut count: i32u = 64
+        let mut props = buf (64 * 24)
+        vk_queues physical (ref mut count) (ref mut props)
+        let n = if count > 64 then 64 else count as i64
+        let mut found = 0xffffffff
+        for i in 0 ..< n do
+            if found == 0xffffffff && queue_ok (get32 (i * 24) (ref props)) (surface != 0ul) then
+                if surface == 0ul then found = i as i32u
+                else
+                    let mut support: i32u = 0
+                    if vk_support physical (i as i32u) surface (ref mut support) == 0 && support != 0 then found = i as i32u else ()
+            else ()
+        found
+
+private def physical :: i64u -> i64u -> (i64u * i32u) = \inst surface ->
+    if inst == 0ul then (0ul, 0xffffffff)
+    else
+        let mut count: i32u = 32
+        let mut devices = Array.init 32 (\_ -> 0ul)
+        let status = vk_devices inst (ref mut count) (ref mut devices)
+        let n = if count > 32 then 32 else count as i64
+        let mut found = 0ul
+        let mut selected = 0xffffffff
+        if status == 0 || status == 5 then
+            for i in 0 ..< n do
+                if found == 0ul && devices[i] != 0ul then
+                    let candidate = family devices[i] surface
+                    if candidate != 0xffffffff then
+                        found = devices[i]
+                        selected = candidate
+                    else ()
+                else ()
+        else ()
+        (found, selected)
+
+private def device :: i64u -> i32u -> bool -> i64u = \physical family window ->
+    let mut priority = buf 4
+    put32 0 0x3f800000 (ref mut priority)
+    let mut queue = buf 40
+    put32 0 2 (ref mut queue)
+    put32 20 family (ref mut queue)
+    put32 24 1 (ref mut queue)
+    put64 32 (ptr8 (ref mut priority)) (ref mut queue)
+    let mut info = buf 72
+    put32 0 3 (ref mut info)
+    put32 20 1 (ref mut info)
+    put64 24 (ptr8 (ref mut queue)) (ref mut info)
+    let mut names = [ptrz (ZUtf8String.literal "VK_KHR_swapchain")]
+    if window then
+        put32 48 1 (ref mut info)
+        put64 56 (ptr64 (ref mut names)) (ref mut info)
+    else ()
+    let mut out = 0ul
+    if vk_device physical (ref info) 0ul (ref mut out) == 0 then out else 0ul
+
+private def pool :: i64u -> i32u -> i64u = \device family ->
+    let mut info = buf 24
+    put32 0 39 (ref mut info)
+    put32 16 2 (ref mut info)
+    put32 20 family (ref mut info)
+    let mut out = 0ul
+    if vk_pool device (ref info) 0ul (ref mut out) == 0 then out else 0ul
+
+private def command :: i64u -> i64u -> i64u = \device pool ->
+    if device == 0ul || pool == 0ul then 0ul
+    else
+        let mut info = buf 32
+        put32 0 40 (ref mut info)
+        put64 16 pool (ref mut info)
+        put32 24 0 (ref mut info)
+        put32 28 1 (ref mut info)
+        let mut out = [0ul]
+        if vk_commands device (ref info) (ref mut out) == 0 then out[0] else 0ul
+
+private def memory_type :: i64u -> i32u -> i32u -> i32u = \physical bits flags ->
+    let mut props = buf 520
+    vk_memory_props physical (ref mut props)
+    let count = get32 0 (ref props)
+    let mut found = 0xffffffff
+    for i in 0 ..< (count as i64) do
+        let mut bit: i32u = 1
+        for _ in 0 ..< i do bit *= 2
+        let value = get32 (4 + i * 8) (ref props)
+        let matches = if flags == 6 then value / 2 % 2 == 1 && value / 4 % 2 == 1 else value % 2 == 1
+        if found == 0xffffffff && bits / bit % 2 == 1 && matches then found = i as i32u else ()
+    found
+
+private def alloc :: i64u -> i64u -> i64u -> i32u -> i32u -> i64u = \device physical size bits flags ->
+    let mut kind = memory_type physical bits flags
+    if kind == 0xffffffff && flags == 1 then kind = memory_type physical bits 6 else ()
+    if kind == 0xffffffff then 0ul
+    else
+        let mut info = buf 32
+        put32 0 5 (ref mut info)
+        put64 16 size (ref mut info)
+        put32 24 kind (ref mut info)
+        let mut out = 0ul
+        if vk_alloc device (ref info) 0ul (ref mut out) == 0 then out else 0ul
+
+private def buffer :: i64u -> i64u -> i64u -> i32u -> bool -> Maybe<Buffer> = \device physical size usage host ->
+    let n = if size == 0ul then 4ul else size
+    let mut info = buf 56
+    put32 0 12 (ref mut info)
+    put64 24 n (ref mut info)
+    put32 32 usage (ref mut info)
+    let mut handle = 0ul
+    if vk_buffer device (ref info) 0ul (ref mut handle) != 0 then Maybe.None
+    else
+        let mut req = buf 24
+        vk_buffer_req device handle (ref mut req)
+        let flags = if host then 6 else 1
+        let memory = alloc device physical (get64 0 (ref req)) (get32 16 (ref req)) flags
+        if memory == 0ul || vk_bind_buffer device handle memory 0ul != 0 then
+            vk_destroy_buffer device handle 0ul
+            if memory != 0ul then vk_free device memory 0ul else ()
+            Maybe.None
+        else
+            let mut ptr = 0ul
+            if host && vk_map device memory 0ul n 0 (ref mut ptr) != 0 then
+                vk_destroy_buffer device handle 0ul
+                vk_free device memory 0ul
+                Maybe.None
+            else Maybe.Some (Buffer { handle: handle, memory: memory, ptr: ptr, size: n })
+
+private def drop_buffer :: i64u -> ref Buffer -> unit = \device b ->
+    if b.ptr != 0ul then vk_unmap device b.memory else ()
+    vk_destroy_buffer device b.handle 0ul
+    vk_free device b.memory 0ul
+
+private def view :: i64u -> i64u -> i32u -> i64 -> i64 -> i64u = \device image format kind layers ->
+    let mut info = buf 80
+    put32 0 15 (ref mut info)
+    put64 24 image (ref mut info)
+    put32 32 (kind as i32u) (ref mut info)
+    put32 36 format (ref mut info)
+    put32 56 1 (ref mut info)
+    put32 64 1 (ref mut info)
+    put32 72 (layers as i32u) (ref mut info)
+    let mut out = 0ul
+    if vk_view device (ref info) 0ul (ref mut out) == 0 then out else 0ul
+
+private def image :: i64u -> i64u -> i64 -> i64 -> i64 -> i32u -> Maybe<Image> = \device physical w h layers usage ->
+    let mut info = buf 88
+    let format = if usage / 4 % 2 == 1 then 44 else 37
+    put32 0 14 (ref mut info)
+    put32 20 1 (ref mut info)
+    put32 24 format (ref mut info)
+    put32 28 (w as i32u) (ref mut info)
+    put32 32 (h as i32u) (ref mut info)
+    put32 36 1 (ref mut info)
+    put32 40 1 (ref mut info)
+    put32 44 (layers as i32u) (ref mut info)
+    put32 48 1 (ref mut info)
+    put32 56 usage (ref mut info)
+    let mut handle = 0ul
+    if vk_image device (ref info) 0ul (ref mut handle) != 0 then Maybe.None
+    else
+        let mut req = buf 24
+        vk_image_req device handle (ref mut req)
+        let memory = alloc device physical (get64 0 (ref req)) (get32 16 (ref req)) 1
+        if memory == 0ul || vk_bind_image device handle memory 0ul != 0 then
+            vk_destroy_image device handle 0ul
+            if memory != 0ul then vk_free device memory 0ul else ()
+            Maybe.None
+        else
+            let kind = if usage == 6 then 5 else 1
+            let iv = view device handle format kind layers
+            if iv == 0ul then
+                vk_destroy_image device handle 0ul
+                vk_free device memory 0ul
+                Maybe.None
+            else Maybe.Some (Image { handle: handle, memory: memory, view: iv, width: w, height: h, layers: layers })
+
+private def drop_image :: i64u -> ref Image -> unit = \device img ->
+    vk_destroy_view device img.view 0ul
+    vk_destroy_image device img.handle 0ul
+    vk_free device img.memory 0ul
+
+private def sampler :: i64u -> i64u = \device ->
+    let mut info = buf 80
+    put32 0 31 (ref mut info)
+    put32 20 1 (ref mut info)
+    put32 24 1 (ref mut info)
+    put32 32 2 (ref mut info)
+    put32 36 2 (ref mut info)
+    put32 40 2 (ref mut info)
+    put32 52 0x3f800000 (ref mut info)
+    let mut out = 0ul
+    if vk_sampler device (ref info) 0ul (ref mut out) == 0 then out else 0ul
+
+private def pack_quads :: ref [Primitive.QuadInstance] -> [ubyte] = \items ->
+    let mut out = buf (items.length * 80)
+    for i in 0 ..< items.length do
+        let off = i * 80
+        let _ = copy_quad (ref mut out[off ..< off + 80]) (ref items[i]) 80ul
+    out
+
+private def pack_sprites :: ref [Primitive.SpriteInstance] -> [ubyte] = \items ->
+    let mut out = buf (items.length * 64)
+    for i in 0 ..< items.length do
+        let off = i * 64
+        let _ = copy_sprite (ref mut out[off ..< off + 64]) (ref items[i]) 64ul
+    out
+
+private def pack_shadows :: ref [Primitive.ShadowInstance] -> [ubyte] = \items ->
+    let mut out = buf (items.length * 80)
+    for i in 0 ..< items.length do
+        let off = i * 80
+        let _ = copy_shadow (ref mut out[off ..< off + 80]) (ref items[i]) 80ul
+    out
+
+private def pack_underlines :: ref [Primitive.UnderlineInstance] -> [ubyte] = \items ->
+    let mut out = buf (items.length * 80)
+    for i in 0 ..< items.length do
+        let off = i * 80
+        let _ = copy_underline (ref mut out[off ..< off + 80]) (ref items[i]) 80ul
+    out
+
+private def pack_paths :: ref [Primitive.PathInstance] -> [ubyte] = \items ->
+    let mut out = buf (items.length * 80)
+    for i in 0 ..< items.length do
+        let off = i * 80
+        let _ = copy_path (ref mut out[off ..< off + 80]) (ref items[i]) 80ul
+    out
+
+private def pack_images :: ref [Primitive.PolychromeSprite] -> [ubyte] = \items ->
+    let mut out = buf (items.length * 64)
+    for i in 0 ..< items.length do
+        let off = i * 64
+        let _ = copy_image (ref mut out[off ..< off + 64]) (ref items[i]) 64ul
+    out
+
+private def atlas :: i64 -> Atlas = \dim ->
+    Atlas { pages: Vec.of_array [buf (dim * dim * 4)], dim: dim, x: 1, y: 1, row: 0 }
+
+private def place :: i64 -> i64 -> ref [ubyte] -> own Atlas -> (Atlas * Maybe<Entry>) = \w h src atlas ->
+    if w <= 0 || h <= 0 || w + 2 > atlas.dim || h + 2 > atlas.dim || src.length < w * h * 4 then
+        (atlas, Maybe.None)
+    else
+        let mut x = atlas.x
+        let mut y = atlas.y
+        let mut row = atlas.row
+        let mut pages = atlas.pages
+        if x + w + 1 > atlas.dim then
+            x = 1
+            y += row + 2
+            row = 0
+        else ()
+        if y + h + 1 > atlas.dim then
+            Vec.push (buf (atlas.dim * atlas.dim * 4)) (ref mut pages)
+            x = 1
+            y = 1
+            row = 0
+        else ()
+        let page = Vec.len (ref pages) - 1
+        let mut pixels =
+            match Vec.pop_mut (ref mut pages) with
+            | Maybe.Some p -> p
+            | Maybe.None -> unreachable ()
+        for py in 0 ..< h do
+            for px in 0 ..< w do
+                let src_i = (py * w + px) * 4
+                let dst_i = ((y + py) * atlas.dim + x + px) * 4
+                pixels[dst_i] = src[src_i]
+                pixels[dst_i + 1] = src[src_i + 1]
+                pixels[dst_i + 2] = src[src_i + 2]
+                pixels[dst_i + 3] = src[src_i + 3]
+        Vec.push pixels (ref mut pages)
+        let next_row = if h > row then h else row
+        let inv = 1.0f / (atlas.dim as f32)
+        let entry = Entry {
+            x: (page as f32) + (x as f32) * inv,
+            y: (y as f32) * inv,
+            w: (w as f32) * inv,
+            h: (h as f32) * inv,
+        }
+        (Atlas { pages: pages, dim: atlas.dim, x: x + w + 2, y: y, row: next_row }, Maybe.Some entry)
+
+private pure def premul :: i64 -> i64 -> ubyte = \value alpha ->
+    ((value * alpha + 127) / 255) as ubyte
+
+private pure def bgra :: ref Primitive.ImageDrawCmd -> [ubyte] = \cmd ->
+    let mut out = buf (cmd.width * cmd.height * 4)
+    for i in 0 ..< cmd.width * cmd.height do
+        let p = i * 4
+        let a = cmd.rgba[p + 3] as i64
+        out[p] = premul (cmd.rgba[p + 2] as i64) a
+        out[p + 1] = premul (cmd.rgba[p + 1] as i64) a
+        out[p + 2] = premul (cmd.rgba[p] as i64) a
+        out[p + 3] = cmd.rgba[p + 3]
+    out
+
+private def dimension :: ref [Maybe<TextSystem.Bitmap>] -> ref [Primitive.ImageDrawCmd] -> i64 = \texts images ->
+    let mut max = ATLAS_DIM
+    for text in texts do
+        match text with
+        | Maybe.Some bmp ->
+            if bmp.width + 2 > max then max = bmp.width + 2 else ()
+            if bmp.height + 2 > max then max = bmp.height + 2 else ()
+        | Maybe.None -> ()
+    for image in images do
+        if image.width > 0 && image.height > 0 && image.rgba.length >= image.width * image.height * 4 then
+            if image.width + 2 > max then max = image.width + 2 else ()
+            if image.height + 2 > max then max = image.height + 2 else ()
+        else ()
+    let mut dim = ATLAS_DIM
+    while dim < max && dim < MAX_DIM do dim *= 2
+    dim
+
+private pure def groups :: ref Primitive.SceneBatch -> [(i64 * i64)] = \scene ->
+    if scene.layers.length > 0 then
+        let mut out: Vec<(i64 * i64)> = Vec.empty()
+        for group in scene.layers do Vec.push group (ref mut out)
+        Vec.to_array out
+    else
+        let q = Int.clamp scene.quad_front 0 scene.quads.length
+        let t = Int.clamp scene.text_front 0 scene.texts.length
+        [(q, t), (scene.quads.length - q, scene.texts.length - t)]
+
+private def prepare :: f64 -> ref Primitive.SceneBatch -> (Atlas * [Primitive.SpriteInstance] * [Primitive.PolychromeSprite] * [i64]) = \scale scene ->
+    let rasters = Array.init scene.texts.length (\i ->
+        let cmd = ref scene.texts[i]
+        TextSystem.raster cmd.font_size scale (ref cmd.text))
+    let mut atlas = atlas (dimension (ref rasters) (ref scene.images))
+    let mut sprites: Vec<Primitive.SpriteInstance> = Vec.empty()
+    let mut counts: Vec<i64> = Vec.empty()
+    let mut images: Vec<Primitive.PolychromeSprite> = Vec.empty()
+    let mut start = 0
+    for (_, count) in groups scene do
+        let before = Vec.len (ref sprites)
+        let end = Int.clamp (start + count) start scene.texts.length
+        for i in start ..< end do
+            let cmd = ref scene.texts[i]
+            match rasters[i] with
+            | Maybe.None -> ()
+            | Maybe.Some bmp ->
+                let (next, entry) = place bmp.width bmp.height (ref bmp.bgra) atlas
+                atlas = next
+                match entry with
+                | Maybe.None -> ()
+                | Maybe.Some e ->
+                    Vec.push (Primitive.SpriteInstance {
+                        x: cmd.origin.x as f32, y: cmd.origin.y as f32,
+                        width: (bmp.width as f32) / (scale as f32), height: (bmp.height as f32) / (scale as f32),
+                        uv_x: e.x, uv_y: e.y, uv_w: e.w, uv_h: e.h,
+                        r: cmd.color.r, g: cmd.color.g, b: cmd.color.b, a: cmd.color.a, clip: cmd.clip,
+                    }) (ref mut sprites)
+        Vec.push (Vec.len (ref sprites) - before) (ref mut counts)
+        start = end
+    for cmd in scene.images do
+        if cmd.width <= 0 || cmd.height <= 0 || cmd.rgba.length < cmd.width * cmd.height * 4 then ()
+        else
+            let pixels = bgra (ref cmd)
+            let (next, entry) = place cmd.width cmd.height (ref pixels) atlas
+            atlas = next
+            match entry with
+            | Maybe.None -> ()
+            | Maybe.Some e ->
+                Vec.push (Primitive.PolychromeSprite {
+                    x: cmd.bounds.origin.x as f32, y: cmd.bounds.origin.y as f32,
+                    width: cmd.bounds.size.width as f32, height: cmd.bounds.size.height as f32,
+                    uv_x: e.x, uv_y: e.y, uv_w: e.w, uv_h: e.h,
+                    r: 1.0, g: 1.0, b: 1.0, a: cmd.alpha, clip: cmd.clip,
+                }) (ref mut images)
+    (atlas, Vec.to_array sprites, Vec.to_array images, Vec.to_array counts)
+
+private def buffers :: i64u -> i64u -> ref [[ubyte]] -> Maybe<[Buffer]> = \device physical data ->
+    let mut out: Vec<Buffer> = Vec.empty()
+    let mut failed = false
+    for bytes in data do
+        if failed then ()
+        else
+            match buffer device physical (bytes.length as i64u) 32 true with
+            | Maybe.None -> failed = true
+            | Maybe.Some b ->
+                if bytes.length > 0 then
+                    let _ = copy_in b.ptr (ref bytes) (bytes.length as i64u)
+                else
+                    let zero = [0uy, 0uy, 0uy, 0uy]
+                    let _ = copy_in b.ptr (ref zero) 4ul
+                Vec.push b (ref mut out)
+    if failed then
+        for i in 0 ..< Vec.len (ref out) do drop_buffer device (Vec.at i (ref out))
+        Maybe.None
+    else Maybe.Some (Vec.to_array out)
+
+private def frame :: i64 -> i64 -> ref Atlas -> ref [[ubyte]] -> ref Renderer -> Maybe<Frame> = \w h atlas data r ->
+    // ponytail: フレームごとにアトラスとバッファを再構築する。計測で必要になればキャッシュする。
+    let pages = Vec.len (ref atlas.pages)
+    let size = atlas.dim * atlas.dim * 4
+    let out = image r.device r.physical w h 1 9
+    let tex = image r.device r.physical atlas.dim atlas.dim pages 6
+    let stage = buffer r.device r.physical ((size * pages) as i64u) 1 true
+    let read = buffer r.device r.physical ((w * h * 4) as i64u) 2 true
+    match (out, tex, stage, read) with
+    | (Maybe.Some output, Maybe.Some texture, Maybe.Some stage, Maybe.Some read) ->
+        for i in 0 ..< pages do
+            let _ = copy_in (stage.ptr + ((i * size) as i64u)) (Vec.at i (ref atlas.pages)) (size as i64u)
+        match buffers r.device r.physical data with
+        | Maybe.Some data ->
+            Maybe.Some (Frame { output: output, atlas: texture, stage: stage, read: read, data: data })
+        | Maybe.None ->
+            drop_buffer r.device (ref stage)
+            drop_buffer r.device (ref read)
+            drop_image r.device (ref output)
+            drop_image r.device (ref texture)
+            Maybe.None
+    | _ ->
+        match out with
+        | Maybe.Some i -> drop_image r.device (ref i)
+        | Maybe.None -> ()
+        match tex with
+        | Maybe.Some i -> drop_image r.device (ref i)
+        | Maybe.None -> ()
+        match stage with
+        | Maybe.Some b -> drop_buffer r.device (ref b)
+        | Maybe.None -> ()
+        match read with
+        | Maybe.Some b -> drop_buffer r.device (ref b)
+        | Maybe.None -> ()
+        Maybe.None
+
+private def drop_frame :: i64u -> ref Frame -> unit = \device f ->
+    for b in f.data do drop_buffer device (ref b)
+    drop_buffer device (ref f.stage)
+    drop_buffer device (ref f.read)
+    drop_image device (ref f.output)
+    drop_image device (ref f.atlas)
+
+private def update :: ref Renderer -> ref Frame -> unit = \r f ->
+    let mut writes = buf (8 * 64)
+    let mut images = buf (2 * 24)
+    let mut buffers = buf (6 * 24)
+    put64 8 f.output.view (ref mut images)
+    put32 16 1 (ref mut images)
+    put64 24 r.sampler (ref mut images)
+    put64 32 f.atlas.view (ref mut images)
+    put32 40 5 (ref mut images)
+    for i in 0 ..< f.data.length do
+        let off = i * 24
+        put64 off f.data[i].handle (ref mut buffers)
+        put64 (off + 16) f.data[i].size (ref mut buffers)
+    for i in 0 ..< 8 do
+        let off = i * 64
+        put32 off 35 (ref mut writes)
+        put64 (off + 16) r.set (ref mut writes)
+        put32 (off + 24) (i as i32u) (ref mut writes)
+        put32 (off + 32) 1 (ref mut writes)
+        if i < 2 then
+            put32 (off + 36) (if i == 0 then 3 else 1) (ref mut writes)
+            put64 (off + 40) (ptr8 (ref mut images) + (i as i64u) * 24ul) (ref mut writes)
+        else
+            put32 (off + 36) 7 (ref mut writes)
+            put64 (off + 48) (ptr8 (ref mut buffers) + ((i - 2) as i64u) * 24ul) (ref mut writes)
+    vk_update r.device 8 (ref writes) 0 0ul
+
+private def barrier :: i64u -> i64u -> i32u -> i32u -> i32 -> i32 -> i32u -> i32u -> i64 -> unit = \cmd image src dst old next src_stage dst_stage layers ->
+    let mut info = buf 72
+    put32 0 45 (ref mut info)
+    put32 16 src (ref mut info)
+    put32 20 dst (ref mut info)
+    put32 24 (old as i32u) (ref mut info)
+    put32 28 (next as i32u) (ref mut info)
+    put32 32 0xffffffff (ref mut info)
+    put32 36 0xffffffff (ref mut info)
+    put64 40 image (ref mut info)
+    put32 48 1 (ref mut info)
+    put32 56 1 (ref mut info)
+    put32 64 (layers as i32u) (ref mut info)
+    vk_barrier cmd src_stage dst_stage 0 0 0ul 0 0ul 1 (ref info)
+
+private def region :: i64 -> i64 -> i64 -> [ubyte] = \w h layers ->
+    let mut info = buf 56
+    put32 16 1 (ref mut info)
+    put32 28 (layers as i32u) (ref mut info)
+    put32 44 (w as i32u) (ref mut info)
+    put32 48 (h as i32u) (ref mut info)
+    put32 52 1 (ref mut info)
+    info
+
+private def submit :: ref Renderer -> bool = \r ->
+    let mut commands = [r.command]
+    let mut info = buf 72
+    put32 0 4 (ref mut info)
+    put32 40 1 (ref mut info)
+    put64 48 (ptr64 (ref mut commands)) (ref mut info)
+    vk_submit r.queue 1 (ref info) 0ul == 0 && vk_wait r.queue == 0
+
+private def finish :: i64 -> i64 -> i64u -> ref Renderer -> ref Frame -> Maybe<[ubyte]> = \w h target r f ->
+    if vk_end r.command != 0 || not (submit r) then
+        drop_frame r.device f
+        Maybe.None
+    elif target == 0ul then
+        let mut pixels = buf (w * h * 4)
+        let _ = copy_out (ref mut pixels) f.read.ptr (pixels.length as i64u)
+        for i in 0 ..< w * h do
+            let p = i * 4
+            let b = pixels[p]
+            pixels[p] = pixels[p + 2]
+            pixels[p + 2] = b
+        drop_frame r.device f
+        Maybe.Some pixels
+    else
+        drop_frame r.device f
+        Maybe.Some []
+
+private def begin :: ref Renderer -> bool = \r ->
+    let _ = vk_reset r.command 0
+    let mut info = buf 32
+    put32 0 42 (ref mut info)
+    put32 16 1 (ref mut info)
+    vk_begin r.command (ref info) == 0
+
+private def push :: i64 -> i64 -> i64 -> i64 -> i64 -> bool -> i64 -> i64 -> ref Primitive.SceneBatch -> ref Renderer -> unit = \q_start q_count t_start t_count images first w h scene r ->
+    let sx = if scene.viewport.width > 0.0 then (w as f32) / (scene.viewport.width as f32) else 1.0f
+    let sy = if scene.viewport.height > 0.0 then (h as f32) / (scene.viewport.height as f32) else 1.0f
+    let p = Push {
+        viewport_w: scene.viewport.width as f32, viewport_h: scene.viewport.height as f32,
+        scale_x: sx, scale_y: sy, quad_start: q_start as i32u, text_start: t_start as i32u,
+        quad_count: q_count as i32u, sprite_count: t_count as i32u,
+        shadow_count: scene.shadows.length as i32u, underline_count: scene.underlines.length as i32u,
+        path_count: scene.paths.length as i32u, image_count: images as i32u,
+        clear_r: scene.clear_color.r, clear_g: scene.clear_color.g, clear_b: scene.clear_color.b, clear_a: scene.clear_color.a,
+        first: if first then 1 else 0,
+    }
+    vk_push r.command r.layout 32 0 68 (ref p)
+
+private def draw_layers :: i64 -> i64 -> i64 -> ref [i64] -> ref Primitive.SceneBatch -> ref Renderer -> ref Frame -> unit = \w h images counts scene r f ->
+    let mut q = 0
+    let mut t = 0
+    let mut drawn = false
+    let layers = groups scene
+    for i in 0 ..< layers.length do
+        let (quads, _) = layers[i]
+        let texts = if i < counts.length then counts[i] else 0
+        let end = Int.clamp (q + quads) q scene.quads.length
+        if i == 0 || end > q || texts > 0 then
+            if drawn then barrier r.command f.output.handle 96 96 1 1 2048 2048 1 else ()
+            push q (end - q) t texts images (i == 0) w h scene r
+            vk_dispatch r.command (((w + 7) / 8) as i32u) (((h + 7) / 8) as i32u) 1
+            drawn = true
+        else ()
+        q = end
+        t += texts
+
+private def render :: i64 -> i64 -> i64u -> ref Primitive.SceneBatch -> own Renderer -> (Renderer * Maybe<[ubyte]>) = \w h target scene renderer ->
+    if w <= 0 || h <= 0 then (renderer, Maybe.None)
+    else
+        let sx = if scene.viewport.width > 0.0 then (w as f64) / scene.viewport.width else 1.0
+        let sy = if scene.viewport.height > 0.0 then (h as f64) / scene.viewport.height else 1.0
+        let scale = if sx > sy then sx else sy
+        let (atlas, sprites, images, counts) = prepare scale scene
+        let data = [
+            pack_quads (ref scene.quads), pack_sprites (ref sprites), pack_shadows (ref scene.shadows),
+            pack_underlines (ref scene.underlines), pack_paths (ref scene.paths), pack_images (ref images),
+        ]
+        match frame w h (ref atlas) (ref data) (ref renderer) with
+        | Maybe.None -> (renderer, Maybe.None)
+        | Maybe.Some f ->
+            if not (begin (ref renderer)) then
+                drop_frame renderer.device (ref f)
+                (renderer, Maybe.None)
+            else
+                let cmd = renderer.command
+                barrier cmd f.output.handle 0 96 0 1 1 2048 1
+                barrier cmd f.atlas.handle 0 4096 0 7 1 4096 f.atlas.layers
+                let reg = region atlas.dim atlas.dim f.atlas.layers
+                vk_copy_image cmd f.stage.handle f.atlas.handle 7 1 (ref reg)
+                barrier cmd f.atlas.handle 4096 32 7 5 4096 2048 f.atlas.layers
+                update (ref renderer) (ref f)
+                vk_bind_pipeline cmd 1 renderer.pipeline
+                let sets = [renderer.set]
+                vk_bind_sets cmd 1 renderer.layout 0 1 (ref sets) 0 0ul
+                draw_layers w h images.length (ref counts) scene (ref renderer) (ref f)
+                barrier cmd f.output.handle 96 2048 1 6 2048 4096 1
+                if target == 0ul then
+                    let read_region = region w h 1
+                    vk_copy_buffer cmd f.output.handle 6 f.read.handle 1 (ref read_region)
+                else
+                    barrier cmd target 0 4096 0 7 1 4096 1
+                    if renderer.format == 37 then
+                        let mut copy = buf 68
+                        put32 0 1 (ref mut copy)
+                        put32 12 1 (ref mut copy)
+                        put32 28 1 (ref mut copy)
+                        put32 40 1 (ref mut copy)
+                        put32 56 (w as i32u) (ref mut copy)
+                        put32 60 (h as i32u) (ref mut copy)
+                        put32 64 1 (ref mut copy)
+                        vk_copy cmd f.output.handle 6 target 7 1 (ref copy)
+                    else
+                        let mut blit = buf 80
+                        put32 0 1 (ref mut blit)
+                        put32 12 1 (ref mut blit)
+                        put32 28 (w as i32u) (ref mut blit)
+                        put32 32 (h as i32u) (ref mut blit)
+                        put32 36 1 (ref mut blit)
+                        put32 40 1 (ref mut blit)
+                        put32 52 1 (ref mut blit)
+                        put32 68 (w as i32u) (ref mut blit)
+                        put32 72 (h as i32u) (ref mut blit)
+                        put32 76 1 (ref mut blit)
+                        vk_blit cmd f.output.handle 6 target 7 1 (ref blit) 0
+                    barrier cmd target 4096 0 7 1000001002 4096 8192 1
+                let pixels = finish w h target (ref renderer) (ref f)
+                (renderer, pixels)
+
+/// オフスクリーン BGRA8 イメージへ Scene を描画し、ピクセルを読み戻します。
+def offscreen :: i64 -> i64 -> ref Primitive.SceneBatch -> own Renderer -> (Renderer * Maybe<[ubyte]>) = \w h scene renderer ->
+    render w h 0ul scene renderer
+
+private pure def mode :: ref [i32] -> i32 = \modes ->
+    let mut found = -1
+    for m in modes do
+        if m == 2 then found = 2
+        elif found < 0 then found = m
+        else ()
+    found
+
+private def present_mode :: i64u -> i64u -> i32 = \physical surface ->
+    let mut count: i32u = 16
+    let mut modes = Array.init 16 (\_ -> -1)
+    let status = vk_modes physical surface (ref mut count) (ref mut modes)
+    if status != 0 && status != 5 then -1
+    else
+        let n = if count > 16 then 16 else count as i64
+        mode (ref modes[0 ..< n])
+
+private def swapchain :: i64 -> i64 -> ref Renderer -> (i64u * i64 * i64 * i32) = \w h r ->
+    if r.surface == 0ul then (0ul, 0, 0, 0)
+    else
+        let mut caps = buf 52
+        if vk_caps r.physical r.surface (ref mut caps) != 0 then (0ul, 0, 0, 0)
+        else
+            let mut count: i32u = 16
+            let mut formats = Array.init 32 (\_ -> 0)
+            if vk_formats r.physical r.surface (ref mut count) (ref mut formats) != 0 then (0ul, 0, 0, 0)
+            else
+                let mut format = -1
+                let mut space = 0
+                for i in 0 ..< (count as i64) do
+                    if formats[i * 2] == 37 && formats[i * 2 + 1] == 0 then
+                        format = 37
+                        space = formats[i * 2 + 1]
+                    elif format < 0 && formats[i * 2] == 44 && formats[i * 2 + 1] == 0 then
+                        format = 44
+                        space = formats[i * 2 + 1]
+                    else ()
+                let mode = present_mode r.physical r.surface
+                if format < 0 || mode < 0 then (0ul, 0, 0, 0)
+                else
+                    let min = get32 0 (ref caps)
+                    let max = get32 4 (ref caps)
+                    let mut n = if min < 2 then 2 else min
+                    if max > 0 && n > max then n = max else ()
+                    let current_w = get32 8 (ref caps)
+                    let current_h = get32 12 (ref caps)
+                    let width = if current_w != 0xffffffff && current_w > 0 then current_w else w as i32u
+                    let height = if current_h != 0xffffffff && current_h > 0 then current_h else h as i32u
+                    let mut info = buf 104
+                    put32 0 1000001000 (ref mut info)
+                    put64 24 r.surface (ref mut info)
+                    put32 32 n (ref mut info)
+                    put32 36 (format as i32u) (ref mut info)
+                    put32 40 (space as i32u) (ref mut info)
+                    put32 44 width (ref mut info)
+                    put32 48 height (ref mut info)
+                    put32 52 1 (ref mut info)
+                    put32 56 2 (ref mut info)
+                    put32 80 (get32 40 (ref caps)) (ref mut info)
+                    let alpha = get32 44 (ref caps)
+                    let composite = if alpha % 2 == 1 then 1 elif alpha / 2 % 2 == 1 then 2 elif alpha / 4 % 2 == 1 then 4 else 8
+                    put32 84 composite (ref mut info)
+                    put32 88 (mode as i32u) (ref mut info)
+                    put32 92 1 (ref mut info)
+                    put64 96 r.swapchain (ref mut info)
+                    let mut out = 0ul
+                    if vk_swapchain r.device (ref info) 0ul (ref mut out) == 0 then (out, width as i64, height as i64, format) else (0ul, 0, 0, 0)
+
+private def fence :: i64u -> i64u = \device ->
+    let mut info = buf 24
+    put32 0 8 (ref mut info)
+    let mut out = 0ul
+    if vk_fence device (ref info) 0ul (ref mut out) == 0 then out else 0ul
+
+private def fence_wait :: i64u -> i64u -> i32 = \device fence ->
+    let mut fences = [fence]
+    vk_wait_fences device 1 (ref fences) 1 WHOLE
+
+private def target :: ref Renderer -> (i64u * i32u * i32) = \r ->
+    if r.fence == 0ul then (0ul, 0, -1)
+    else
+        let mut fences = [r.fence]
+        let reset = vk_reset_fences r.device 1 (ref fences)
+        let mut index: i32u = 0
+        if reset != 0 then (0ul, 0, reset)
+        else
+            let acquired = vk_acquire r.device r.swapchain 1000000000ul 0ul r.fence (ref mut index)
+            if acquired != 0 && acquired != SUBOPTIMAL then (0ul, 0, acquired)
+            else
+                let waited = fence_wait r.device r.fence
+                if waited != 0 then (0ul, 0, waited)
+                else
+                    let mut count: i32u = 32
+                    let mut images = Array.init 32 (\_ -> 0ul)
+                    let status = vk_swap_images r.device r.swapchain (ref mut count) (ref mut images)
+                    if status != 0 then (0ul, 0, status)
+                    elif index >= count then (0ul, 0, -1)
+                    else (images[index as i64], index, acquired)
+
+private def present :: i32u -> ref Renderer -> i32 = \index r ->
+    let mut swaps = [r.swapchain]
+    let mut indices = buf 4
+    put32 0 index (ref mut indices)
+    let mut info = buf 64
+    put32 0 1000001001 (ref mut info)
+    put32 32 1 (ref mut info)
+    put64 40 (ptr64 (ref mut swaps)) (ref mut info)
+    put64 48 (ptr8 (ref mut indices)) (ref mut info)
+    vk_present r.queue (ref info)
+
+private def reset :: own Renderer -> Renderer = \r ->
+    if r.swapchain != 0ul then
+        let _ = vk_device_wait r.device
+        vk_destroy_swapchain r.device r.swapchain 0ul
+    else ()
+    { r with swapchain = 0ul, width = 0, height = 0, format = 0, retry = true }
+
+private pure def retry :: i32 -> bool = \status ->
+    status == OUTDATED || status == SUBOPTIMAL || status == TIMEOUT
+
+private def draw_once :: i64 -> i64 -> ref Primitive.SceneBatch -> own Renderer -> (Renderer * i32) = \w h scene renderer ->
+    let mut r = renderer
+    if r.surface != 0ul && r.swapchain == 0ul then
+        let (swap, width, height, format) = swapchain w h (ref r)
+        r = { r with swapchain = swap, width = width, height = height, format = format }
+    else ()
+    if r.surface == 0ul || r.swapchain == 0ul then (r, -1)
+    else
+        let (image, index, acquired) = target (ref r)
+        if image == 0ul then (r, acquired)
+        else
+            let (next, pixels) = render r.width r.height image scene r
+            match pixels with
+            | Maybe.None -> (next, -1)
+            | Maybe.Some _ ->
+                let status = present index (ref next)
+                if status != 0 then (next, status)
+                else (next, acquired)
+
+/// SDL の Vulkan 表示面へ Scene を描画し、次の画像を表示します。
+def draw :: i64 -> i64 -> ref Primitive.SceneBatch -> own Renderer -> (Renderer * bool) = \w h scene renderer ->
+    let mut r = renderer
+    if r.swapchain != 0ul && (r.width != w || r.height != h) then
+        r = reset r
+    else ()
+    let (next, status) = draw_once w h scene r
+    if status == OUTDATED || status == SUBOPTIMAL then
+        let (again, final) = draw_once w h scene (reset next)
+        if final == 0 then ({ again with retry = false }, true)
+        elif final == OUTDATED || final == SUBOPTIMAL then (reset again, false)
+        elif final == TIMEOUT then ({ again with retry = true }, false)
+        else ({ again with retry = false }, false)
+    elif status == 0 then ({ next with retry = false }, true)
+    elif status == TIMEOUT then ({ next with retry = true }, false)
+    elif next.surface != 0ul && next.swapchain == 0ul then ({ next with retry = true }, false)
+    else
+        ({ next with retry = false }, false)
+
+private def set_layout :: i64u -> i64u = \device ->
+    let mut bindings = buf (8 * 24)
+    for i in 0 ..< 8 do
+        let off = i * 24
+        let kind = if i == 0 then 3 elif i == 1 then 1 else 7
+        put32 off (i as i32u) (ref mut bindings)
+        put32 (off + 4) kind (ref mut bindings)
+        put32 (off + 8) 1 (ref mut bindings)
+        put32 (off + 12) 32 (ref mut bindings)
+    let mut info = buf 32
+    put32 0 32 (ref mut info)
+    put32 20 8 (ref mut info)
+    put64 24 (ptr8 (ref mut bindings)) (ref mut info)
+    let mut out = 0ul
+    if vk_set_layout device (ref info) 0ul (ref mut out) == 0 then out else 0ul
+
+private def pipeline_layout :: i64u -> i64u -> i64u = \device set ->
+    if device == 0ul || set == 0ul then 0ul
+    else
+        let mut sets = [set]
+        let mut range = buf 12
+        put32 0 32 (ref mut range)
+        put32 8 68 (ref mut range)
+        let mut info = buf 48
+        put32 0 30 (ref mut info)
+        put32 20 1 (ref mut info)
+        put64 24 (ptr64 (ref mut sets)) (ref mut info)
+        put32 32 1 (ref mut info)
+        put64 40 (ptr8 (ref mut range)) (ref mut info)
+        let mut out = 0ul
+        if vk_pipeline_layout device (ref info) 0ul (ref mut out) == 0 then out else 0ul
+
+private def shader :: i64u -> i64u = \device ->
+    let mut code = Shaders.code ()
+    let mut info = buf 40
+    put32 0 16 (ref mut info)
+    put64 24 (code.length as i64u) (ref mut info)
+    put64 32 (ptr8 (ref mut code)) (ref mut info)
+    let mut out = 0ul
+    if vk_shader device (ref info) 0ul (ref mut out) == 0 then out else 0ul
+
+private def pipeline :: i64u -> i64u -> i64u -> i64u = \device module layout ->
+    if device == 0ul || module == 0ul || layout == 0ul then 0ul
+    else
+        let mut info = buf 96
+        put32 0 29 (ref mut info)
+        put32 24 18 (ref mut info)
+        put32 44 32 (ref mut info)
+        put64 48 module (ref mut info)
+        putz 56 (ZUtf8String.literal "main") (ref mut info)
+        put64 72 layout (ref mut info)
+        put32 88 0xffffffff (ref mut info)
+        let mut out = 0ul
+        if vk_pipeline device 0ul 1 (ref info) 0ul (ref mut out) == 0 then out else 0ul
+
+private def descriptor_pool :: i64u -> i64u = \device ->
+    let mut sizes = buf 24
+    put32 0 3 (ref mut sizes)
+    put32 4 1 (ref mut sizes)
+    put32 8 1 (ref mut sizes)
+    put32 12 1 (ref mut sizes)
+    put32 16 7 (ref mut sizes)
+    put32 20 6 (ref mut sizes)
+    let mut info = buf 40
+    put32 0 33 (ref mut info)
+    put32 20 1 (ref mut info)
+    put32 24 3 (ref mut info)
+    put64 32 (ptr8 (ref mut sizes)) (ref mut info)
+    let mut out = 0ul
+    if vk_pool_desc device (ref info) 0ul (ref mut out) == 0 then out else 0ul
+
+private def set :: i64u -> i64u -> i64u -> i64u = \device pool layout ->
+    if device == 0ul || pool == 0ul || layout == 0ul then 0ul
+    else
+        let mut layouts = [layout]
+        let mut info = buf 40
+        put32 0 34 (ref mut info)
+        put64 16 pool (ref mut info)
+        put32 24 1 (ref mut info)
+        put64 32 (ptr64 (ref mut layouts)) (ref mut info)
+        let mut out = [0ul]
+        if vk_sets device (ref info) (ref mut out) == 0 then out[0] else 0ul
+
+private def init :: i64u -> i64u -> Maybe<Renderer> = \inst surface ->
+    if inst == 0ul then Maybe.None
+    else
+        let (physical, family) = physical inst surface
+        if physical == 0ul || family == 0xffffffff then
+            if surface != 0ul then vk_destroy_surface inst surface 0ul else ()
+            vk_destroy_instance inst 0ul
+            Maybe.None
+        else
+            let device = device physical family (surface != 0ul)
+            if device == 0ul then
+                if surface != 0ul then vk_destroy_surface inst surface 0ul else ()
+                vk_destroy_instance inst 0ul
+                Maybe.None
+            else
+                let mut queue = 0ul
+                vk_queue device family 0 (ref mut queue)
+                let pool = if queue != 0ul then pool device family else 0ul
+                let command = if pool != 0ul then command device pool else 0ul
+                let shader = if command != 0ul then shader device else 0ul
+                let set_layout = if shader != 0ul then set_layout device else 0ul
+                let layout = if set_layout != 0ul then pipeline_layout device set_layout else 0ul
+                let pipeline = if layout != 0ul then pipeline device shader layout else 0ul
+                let descriptor = if pipeline != 0ul then descriptor_pool device else 0ul
+                let set = if descriptor != 0ul then set device descriptor set_layout else 0ul
+                let sampler = if set != 0ul then sampler device else 0ul
+                let fence = if sampler != 0ul && surface != 0ul then fence device else 0ul
+                let r = Renderer {
+                    inst: inst, physical: physical, device: device, queue: queue, family: family,
+                    pool: pool, command: command, shader: shader, set_layout: set_layout, layout: layout,
+                    pipeline: pipeline, descriptor: descriptor, set: set, sampler: sampler,
+                    surface: surface, swapchain: 0ul, fence: fence, width: 0, height: 0, format: 0, retry: false,
+                }
+                if sampler == 0ul || (surface != 0ul && fence == 0ul) then
+                    close r
+                    Maybe.None
+                else Maybe.Some r
+
+/// ヘッドレス Vulkan デバイスと計算パイプラインを初期化します。
+def create :: unit -> Maybe<Renderer> = \() ->
+    let mut extensions: [i64u] = []
+    init (inst (ref mut extensions)) 0ul
+
+/// SDL ウィンドウの Vulkan 表示面とデバイスを初期化します。
+def open :: i64u -> Maybe<Renderer> = \window ->
+    if window == 0ul || sdl_vulkan 0ul != 0 then Maybe.None
+    else
+        let mut count: i32u = 16
+        let mut extensions = Array.init 16 (\_ -> 0ul)
+        if sdl_extensions window (ref mut count) (ref mut extensions) == 0 then Maybe.None
+        else
+            let mut names = Array.init (count as i64) (\i -> extensions[i])
+            let inst = inst (ref mut names)
+            if inst == 0ul then Maybe.None
+            else
+                let mut surface = 0ul
+                if sdl_surface window inst (ref mut surface) == 0 then
+                    vk_destroy_instance inst 0ul
+                    Maybe.None
+                else init inst surface
+
+/// Vulkan リソースを解放します。
+def close :: own Renderer -> unit = \r ->
+    if r.device != 0ul then
+        let _ = vk_device_wait r.device
+    else ()
+    if r.device != 0ul && r.swapchain != 0ul then vk_destroy_swapchain r.device r.swapchain 0ul else ()
+    if r.device != 0ul && r.fence != 0ul then vk_destroy_fence r.device r.fence 0ul else ()
+    if r.inst != 0ul && r.surface != 0ul then vk_destroy_surface r.inst r.surface 0ul else ()
+    if r.device != 0ul && r.sampler != 0ul then vk_destroy_sampler r.device r.sampler 0ul else ()
+    if r.device != 0ul && r.descriptor != 0ul then vk_destroy_desc_pool r.device r.descriptor 0ul else ()
+    if r.device != 0ul && r.pipeline != 0ul then vk_destroy_pipeline r.device r.pipeline 0ul else ()
+    if r.device != 0ul && r.layout != 0ul then vk_destroy_pipeline_layout r.device r.layout 0ul else ()
+    if r.device != 0ul && r.set_layout != 0ul then vk_destroy_set_layout r.device r.set_layout 0ul else ()
+    if r.device != 0ul && r.shader != 0ul then vk_destroy_shader r.device r.shader 0ul else ()
+    if r.device != 0ul && r.pool != 0ul then vk_destroy_pool r.device r.pool 0ul else ()
+    if r.device != 0ul then vk_destroy_device r.device 0ul else ()
+    if r.inst != 0ul then vk_destroy_instance r.inst 0ul else ()
+
+test "Linux Vulkan creates a headless device" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some r -> close r
+
+test "Linux Vulkan queue modes and dependent handles are guarded" =
+    assert (family 0ul 0ul == 0xffffffff)
+    assert (queue_ok 2 false && not (queue_ok 2 true))
+    assert (queue_ok 3 true && not (queue_ok 1 true))
+    assert (command 0ul 0ul == 0ul)
+    assert (pipeline_layout 0ul 0ul == 0ul)
+    assert (pipeline 0ul 0ul 0ul == 0ul)
+    assert (set 0ul 0ul 0ul == 0ul)
+    assert (mode (ref [0, 1, 2]) == 2)
+    assert (mode (ref [1, 0]) == 1)
+    let empty: [i32] = []
+    assert (mode (ref empty) == -1)
+    assert (retry OUTDATED && retry SUBOPTIMAL && retry TIMEOUT && not (retry 0))
+
+test "Linux Vulkan acquire fence waits for delayed completion" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some r ->
+        let device = r.device
+        let queue = r.queue
+        let fence = fence device
+        assert (fence != 0ul)
+        tzroutine {
+            let _ = c_sleep 1200000
+            let mut info = buf 72
+            put32 0 4 (ref mut info)
+            let _ = vk_submit queue 1 (ref info) fence
+        }
+        assert (fence_wait device fence == 0)
+        let mut fences = [fence]
+        assert (vk_reset_fences device 1 (ref fences) == 0)
+        vk_destroy_fence device fence 0ul
+        close r
+
+test "Linux Vulkan offscreen quad and Japanese sprite pixels" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some r0 ->
+        let q = Primitive.quad (Geom.bounds 16.0 16.0 64.0 64.0) (Color.hex 0xff0000) (Color.hex 0x00ff00) 8.0 4.0
+        let text = Primitive.TextDrawCmd {
+            text: "灯り", origin: Geom.point 8.0 88.0, font_size: 20.0,
+            color: Color.hex 0xffffff, clip: Primitive.clear(),
+        }
+        let scene = Primitive.SceneBatch {
+            viewport: Geom.size 128.0 128.0, clear_color: Color.hex 0x0000ff,
+            quads: [q], texts: [text], quad_front: 1, text_front: 1, layers: [],
+            shadows: [], underlines: [], paths: [], images: [], animation: false,
+        }
+        let (r1, pixels) = offscreen 128 128 (ref scene) r0
+        match pixels with
+        | Maybe.None -> assert false
+        | Maybe.Some px ->
+            let bg = (4 * 128 + 4) * 4
+            assert (px[bg] > 200uy && px[bg + 2] < 30uy)
+            let center = (48 * 128 + 48) * 4
+            assert (px[center + 2] > 200uy && px[center + 1] < 30uy)
+            let border = (18 * 128 + 48) * 4
+            assert (px[border + 1] > 180uy)
+            let mut white = 0
+            for y in 88 ..< 120 do
+                for x in 8 ..< 60 do
+                    let p = (y * 128 + x) * 4
+                    if px[p] > 100uy && px[p + 1] > 100uy && px[p + 2] > 100uy then white += 1 else ()
+            assert (white > 20)
+        close r1
+
+test "Linux Vulkan atlas pages retain two large images and text" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some r0 ->
+        let red = Array.init (600 * 600 * 4) (\i -> if i % 4 == 0 || i % 4 == 3 then 255uy else 0uy)
+        let green = Array.init (600 * 600 * 4) (\i -> if i % 4 == 1 || i % 4 == 3 then 255uy else 0uy)
+        let a = Primitive.image "red" 600 600 red (Geom.bounds 0.0 0.0 16.0 16.0)
+        let b = Primitive.image "green" 600 600 green (Geom.bounds 16.0 0.0 16.0 16.0)
+        let text = Primitive.TextDrawCmd {
+            text: "灯", origin: Geom.point 0.0 20.0, font_size: 14.0,
+            color: Color.hex 0xffffff, clip: Primitive.clear(),
+        }
+        let scene = Primitive.SceneBatch {
+            viewport: Geom.size 32.0 48.0, clear_color: Color.black(), quads: [], texts: [text],
+            quad_front: 0, text_front: 1, layers: [], shadows: [], underlines: [], paths: [], images: [a, b], animation: false,
+        }
+        let (atlas, _, images, _) = prepare 1.0 (ref scene)
+        assert (Vec.len (ref atlas.pages) == 2 && images.length == 2 && images[1].uv_x >= 1.0f)
+        let (r1, pixels) = offscreen 32 48 (ref scene) r0
+        match pixels with
+        | Maybe.None -> assert false
+        | Maybe.Some px ->
+            let red_i = (8 * 32 + 8) * 4
+            let green_i = (8 * 32 + 24) * 4
+            assert (px[red_i + 2] > 220uy && px[red_i + 1] < 20uy)
+            assert (px[green_i + 1] > 220uy && px[green_i + 2] < 20uy)
+            let mut white = 0
+            for y in 20 ..< 40 do
+                for x in 0 ..< 16 do
+                    let p = (y * 32 + x) * 4
+                    if px[p] > 100uy && px[p + 1] > 100uy && px[p + 2] > 100uy then white += 1 else ()
+            assert (white > 5)
+        close r1
+
+test "Linux Vulkan sampled RGB applies tint alpha and oversized images fit" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some r0 ->
+        let rgba = Array.init (1100 * 1100 * 4) (\i -> if i % 4 == 0 || i % 4 == 3 then 255uy else 0uy)
+        let image = Primitive.image "large" 1100 1100 rgba (Geom.bounds 0.0 0.0 8.0 8.0)
+        let tinted = { image with alpha = 0.5f }
+        let scene = Primitive.SceneBatch {
+            viewport: Geom.size 8.0 8.0, clear_color: Color.clear(), quads: [], texts: [],
+            quad_front: 0, text_front: 0, layers: [], shadows: [], underlines: [], paths: [], images: [tinted], animation: false,
+        }
+        let (atlas, _, images, _) = prepare 1.0 (ref scene)
+        assert (atlas.dim == 2048 && images.length == 1)
+        let (r1, pixels) = offscreen 8 8 (ref scene) r0
+        match pixels with
+        | Maybe.None -> assert false
+        | Maybe.Some px ->
+            let p = (4 * 8 + 4) * 4
+            assert (px[p + 2] >= 120uy && px[p + 2] <= 135uy && px[p + 3] >= 120uy && px[p + 3] <= 135uy)
+        close r1
+
+test "Linux Vulkan shadow underline path and color sprite pixels" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some r0 ->
+        let shadow = Primitive.shadow (Geom.point 2.0 2.0) 3.0 4.0 (Color.hex 0xff0000) (Geom.bounds 8.0 8.0 24.0 24.0)
+        let solid = Primitive.underline Primitive.UnderlineStyle.Solid 2.0 0.0 8.0 (Color.hex 0x00ff00) (Geom.bounds 55.0 10.0 30.0 8.0)
+        let wave = Primitive.underline Primitive.UnderlineStyle.Wave 2.0 3.0 12.0 (Color.hex 0xffff00) (Geom.bounds 55.0 25.0 30.0 10.0)
+        let path = Primitive.path 4.0 (Color.hex 0x0000ff) (Geom.point 10.0 60.0) (Geom.point 45.0 60.0)
+        let image = Primitive.image "rgb" 2 2 [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255] (Geom.bounds 70.0 55.0 32.0 32.0)
+        let scene = Primitive.SceneBatch {
+            viewport: Geom.size 128.0 96.0, clear_color: Color.black(), quads: [], texts: [],
+            quad_front: 0, text_front: 0, layers: [], shadows: [shadow], underlines: [solid, wave],
+            paths: [path], images: [image], animation: false,
+        }
+        let (r1, px) = offscreen 128 96 (ref scene) r0
+        match px with
+        | Maybe.None -> assert false
+        | Maybe.Some pixels ->
+            let shadow_i = (20 * 128 + 20) * 4
+            let blur = (20 * 128 + 38) * 4
+            let solid_i = (14 * 128 + 65) * 4
+            let wave_i = (30 * 128 + 55) * 4
+            let path_i = (60 * 128 + 25) * 4
+            let off = (66 * 128 + 25) * 4
+            let red = (63 * 128 + 78) * 4
+            let green = (63 * 128 + 94) * 4
+            let blue = (79 * 128 + 78) * 4
+            let yellow = (79 * 128 + 94) * 4
+            assert (pixels[shadow_i + 2] > 180uy && pixels[shadow_i] < 30uy)
+            assert (pixels[blur + 2] > 40uy && pixels[blur + 2] < 220uy)
+            assert (pixels[solid_i + 1] > 180uy && pixels[solid_i] < 30uy)
+            assert (pixels[wave_i + 2] > 180uy && pixels[wave_i + 1] > 180uy)
+            assert (pixels[path_i] > 180uy && pixels[path_i + 2] < 30uy)
+            assert (pixels[off] < 30uy)
+            assert (pixels[red + 2] > 180uy && pixels[red + 1] < 30uy)
+            assert (pixels[green + 1] > 180uy && pixels[green + 2] < 30uy)
+            assert (pixels[blue] > 180uy && pixels[blue + 2] < 30uy)
+            assert (pixels[yellow + 2] > 180uy && pixels[yellow + 1] > 180uy)
+        close r1
+
+test "Linux Vulkan painter layers interleave quads and text in order" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some r0 ->
+        let red = Primitive.quad (Geom.bounds 0.0 0.0 32.0 32.0) (Color.hex 0xff0000) (Color.clear()) 0.0 0.0
+        let blue = Primitive.quad (Geom.bounds 0.0 0.0 32.0 32.0) (Color.hex 0x0000ff) (Color.clear()) 0.0 0.0
+        let text = Primitive.TextDrawCmd {
+            text: "灯", origin: Geom.point 4.0 4.0, font_size: 18.0,
+            color: Color.hex 0xffffff, clip: Primitive.clear(),
+        }
+        let base = Primitive.SceneBatch {
+            viewport: Geom.size 32.0 32.0, clear_color: Color.black(), quads: [], texts: [text],
+            quad_front: 0, text_front: 1, layers: [(0, 1)], shadows: [], underlines: [], paths: [], images: [], animation: false,
+        }
+        let (r1, baseline) = offscreen 32 32 (ref base) r0
+        match baseline with
+        | Maybe.None -> assert false
+        | Maybe.Some px ->
+            let mut white = 0
+            for y in 4 ..< 28 do
+                for x in 4 ..< 28 do
+                    let p = (y * 32 + x) * 4
+                    if px[p] > 100uy && px[p + 1] > 100uy && px[p + 2] > 100uy then white += 1 else ()
+            assert (white > 5)
+        let layered = { base with quads = [red, blue], quad_front = 1, text_front = 0, layers = [(1, 0), (0, 1), (1, 0)] }
+        let (_, _, _, counts) = prepare 1.0 (ref layered)
+        assert (counts.length == 3 && counts[0] == 0 && counts[1] == 1 && counts[2] == 0)
+        let (r2, pixels) = offscreen 32 32 (ref layered) r1
+        match pixels with
+        | Maybe.None -> assert false
+        | Maybe.Some px ->
+            let mut white = 0
+            for y in 4 ..< 28 do
+                for x in 4 ..< 28 do
+                    let p = (y * 32 + x) * 4
+                    if px[p] > 100uy && px[p + 1] > 100uy && px[p + 2] > 100uy then white += 1 else ()
+                    assert (px[p] > 220uy && px[p + 1] < 20uy && px[p + 2] < 20uy)
+            assert (white == 0)
+        close r2

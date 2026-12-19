@@ -1,0 +1,68 @@
+namespace Akari::Linux
+
+@trusted
+private extern "getenv" def getenv :: ref ZUtf8String -> Maybe<ZUtf8String>
+
+@trusted
+@link("gio-2.0")
+private extern "g_settings_schema_source_get_default" def source :: unit -> i64u
+
+@trusted
+@link("gio-2.0")
+private extern "g_settings_schema_source_lookup" def lookup :: i64u -> ref ZUtf8String -> i32 -> i64u
+
+@trusted
+@link("gio-2.0")
+private extern "g_settings_schema_has_key" def has_key :: i64u -> ref ZUtf8String -> i32
+
+@trusted
+@link("gio-2.0")
+private extern "g_settings_schema_unref" def schema_unref :: i64u -> unit
+
+@trusted
+@link("gio-2.0")
+private extern "g_settings_new_full" def settings :: i64u -> i64u -> i64u -> i64u
+
+@trusted
+@link("gio-2.0")
+private extern "g_settings_get_boolean" def boolean :: i64u -> ref ZUtf8String -> i32
+
+@trusted
+@link("gobject-2.0")
+private extern "g_object_unref" def unref :: i64u -> unit
+
+private pure def parse :: ref string -> Maybe<bool> = \value ->
+    if value == "1" || value == "true" || value == "yes" then Maybe.Some true
+    elif value == "0" || value == "false" || value == "no" then Maybe.Some false
+    else Maybe.None
+
+/// GNOME の enable-animations を読み、設定がなければアニメーションを有効にします。
+def reduced :: unit -> bool = \() ->
+    match getenv (ZUtf8String.literal "AKARI_REDUCED_MOTION") with
+    | Maybe.Some z ->
+        let text = String.from_utf8 (ref (ZUtf8String.utf8 (ref z)))
+        match parse (ref text) with
+        | Maybe.Some value -> value
+        | Maybe.None -> setting ()
+    | Maybe.None -> setting ()
+
+private def setting :: unit -> bool = \() ->
+    let source = source ()
+    if source == 0ul then false
+    else
+        let schema = lookup source (ZUtf8String.literal "org.gnome.desktop.interface") 1
+        if schema == 0ul then false
+        elif has_key schema (ZUtf8String.literal "enable-animations") == 0 then
+            schema_unref schema
+            false
+        else
+            let settings = settings schema 0ul 0ul
+            let reduced = if settings == 0ul then false else boolean settings (ZUtf8String.literal "enable-animations") == 0
+            if settings != 0ul then unref settings else ()
+            schema_unref schema
+            reduced
+
+test "Linux reduced motion override parsing" =
+    assert (parse (ref "1") == Maybe.Some true)
+    assert (parse (ref "false") == Maybe.Some false)
+    assert (parse (ref "unknown") == Maybe.None)
