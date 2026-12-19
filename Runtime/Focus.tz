@@ -106,6 +106,18 @@ const X: i64 = 7
 /// macOS の Z キーコードです。
 const Z: i64 = 6
 
+/// macOS の左矢印キーコードです。
+const LEFT: i64 = 123
+
+/// macOS の右矢印キーコードです。
+const RIGHT: i64 = 124
+
+/// macOS の下矢印キーコードです。
+const DOWN: i64 = 125
+
+/// macOS の上矢印キーコードです。
+const UP: i64 = 126
+
 /// 修飾なしのキーを構築します。
 pure def key :: i64 -> Key = \code ->
     Key { code: code, cmd: false, ctrl: false, alt: false, shift: false }
@@ -466,8 +478,17 @@ def press :: Key -> own Id -> own ImeState -> own Node<'msg> -> KeyResult<'msg> 
             | Maybe.None -> (current, synced, false)
         else
             (current, synced, false)
-    let outcome = if traversed then { out with handled = true } else out
-    KeyResult { focus: next, ime: next_ime, outcome: outcome }
+    let horizontal =
+        not marked && not out.handled && not out.stopped && not k.cmd && not k.ctrl && not k.alt
+        && (k.code == LEFT || k.code == RIGHT) && next_ime.focused_id != ""
+    let (edited_ime, edited) =
+        if horizontal then
+            let delta = if k.code == LEFT then -1 else 1
+            (ImeState.step delta k.shift next_ime, true)
+        else
+            (next_ime, false)
+    let outcome = if traversed || edited then { out with handled = true } else out
+    KeyResult { focus: next, ime: edited_ime, outcome: outcome }
 
 private pure def sample :: Node<i64> =
     Node.col [

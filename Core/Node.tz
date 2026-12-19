@@ -19,13 +19,14 @@ record BoxData<'msg> {
     behavior: Scroll.HitboxBehavior,
 }
 
-/// 単行テキスト入力要素のデータを保持します。
+/// テキスト入力要素のデータを保持します。
 record InputData<'msg> {
     id: string,
     focus: Focus.Id,
     context: Focus.KeyContext,
     placeholder: string,
     value: string,
+    multiline: bool,
     style: Style,
     events: Vec<Event<'msg>>,
 }
@@ -118,6 +119,12 @@ def mask :: own Node<'msg> -> Node<'msg> = \node ->
 def hitbox :: Scroll.HitboxBehavior -> own Node<'msg> -> Node<'msg> = \behavior node ->
     match node with
     | Box d -> Box ({ d with behavior = behavior })
+    | _ -> node
+
+/// 入力欄で改行・行折り返し・複数行選択を有効にします。
+def multiline :: own Node<'msg> -> Node<'msg> = \node ->
+    match node with
+    | TextInput d -> TextInput ({ d with multiline = true })
     | _ -> node
 
 /// 固定幅を設定します。
@@ -228,6 +235,7 @@ def input :: own string -> own string -> own string -> Node<'msg> = \in_id ph va
         context: "",
         placeholder: ph,
         value: val,
+        multiline: false,
         style: st,
         events: Vec.empty(),
     })
@@ -280,6 +288,7 @@ def rec map :: own (pure ('a -> 'b)) -> own Node<'a> -> Node<'b> = \f node ->
             context: d.context,
             placeholder: d.placeholder,
             value: d.value,
+            multiline: d.multiline,
             style: d.style,
             events: dst_evs,
         })

@@ -22,8 +22,26 @@ record PlacedText {
     font_size: f64,
     marked: Maybe<(i64 * i64)>,
     caret_index: Maybe<i64>,
+    trailing: bool,
+    selection: Maybe<(i64 * i64)>,
+    multiline: bool,
+    lines: [Line],
     clip: Maybe<Geom.Bounds>,
 }
+
+/// テキストの 1 行または折り返しフラグメントと UTF-16 範囲です。
+record Line {
+    start: i64,
+    end: i64,
+    bounds: Geom.Bounds,
+} deriving (Eq, Display)
+
+/// 候補範囲の最初のフラグメントと、OS へ返す調整済み UTF-16 範囲です。
+record Range {
+    bounds: Geom.Bounds,
+    loc: i64,
+    len: i64,
+} deriving (Eq, Display)
 
 /// ヒットテストおよび入力ディスパッチ対象のスロットです。
 record Slot<'msg> {
@@ -53,7 +71,11 @@ private pure def char_advance :: i16u -> f64 -> f64 = \unit sz ->
     elif unit < 0x0080us then
         sz * 0.56
     else
-        sz * 1.0
+        let category = Unicode.category (Utf8Char.of_u32_unchecked (unit as i32u))
+        if category == Unicode.Category.Mn || category == Unicode.Category.Mc || category == Unicode.Category.Me || category == Unicode.Category.Cf then
+            0.0
+        else
+            sz * 1.0
 
 /// UTF-16 コード単位幅から指定位置までの水平オフセットを計算します（ヘッドレス検証・フォールバック用）。
 pure def advance :: f64 -> i64 -> ref string -> f64 = \font_size idx text ->
@@ -69,6 +91,406 @@ pure def advance :: f64 -> i64 -> ref string -> f64 = \font_size idx text ->
 pure def measure :: f64 -> ref string -> Geom.Size = \font_size text ->
     let w = advance font_size text.length text
     Geom.size w (font_size * 1.35)
+
+/// 水平位置から最も近い書記素境界の UTF-16 インデックスを返します。
+pure def index_at :: f64 -> f64 -> ref string -> i64 = \font_size x text ->
+    if x <= 0.0 then 0
+    else
+        let mut i = 0
+        let offsets = Unicode.grapheme_boundaries text
+        let mut best = 0
+        let mut distance = if x < 0.0 then (- x) else x
+        let mut off = 0.0
+        for j in 1 ..< offsets.length do
+            let next = offsets[j]
+            while i < next do
+                off += char_advance text[i] font_size
+                i += 1
+            let diff = if off > x then off - x else x - off
+            if diff < distance then
+                best = i
+                distance = diff
+            else
+                ()
+        best
+
+private pure def line_end :: i64 -> ref string -> i64 = \start text ->
+    let mut end = start
+    while end < text.length && text[end] != 0x000aus && text[end] != 0x000dus do
+        end += 1
+    end
+
+private pure def newline :: i64 -> ref string -> i64 = \end text ->
+    if end >= text.length then end
+    elif text[end] == 0x000dus && end + 1 < text.length && text[end + 1] == 0x000aus then end + 2
+    else end + 1
+
+private pure def is_space :: i16u -> bool = \unit ->
+    unit == 0x0020us || unit == 0x0009us
+
+private def wrap_width :: own (f64 -> ref string -> Geom.Size) -> f64 -> i64 -> i64 -> ref string -> f64 = \mfn sz start end text ->
+    let part = ImeState.slice start end text
+    (mfn sz (ref part)).width
+
+private pure def boundary_index :: i64 -> ref [i64] -> i64 = \idx offsets ->
+    let mut lo = 0
+    let mut hi = offsets.length
+    while lo + 1 < hi do
+        let mid = lo + (hi - lo) / 2
+        if offsets[mid] <= idx then lo = mid else hi = mid
+    lo
+
+private pure def boundary_at :: i64 -> ref [i64] -> i64 = \idx offsets ->
+    offsets[boundary_index idx offsets]
+
+private def break_binary :: own (f64 -> ref string -> Geom.Size) -> f64 -> f64 -> i64 -> i64 -> i64 -> i64 -> f64 -> ref [i64] -> ref string -> (i64 * f64) = \mfn sz width start lo hi best best_w offsets text ->
+    let mut left = lo
+    let mut right = hi
+    let mut pos = best
+    let mut w = best_w
+    while left + 1 < right do
+        let mid = left + (right - left + 1) / 2
+        let candidate = boundary_at mid offsets
+        if candidate <= pos then
+            left = mid
+        else
+            let measured = wrap_width mfn sz start candidate text
+            if measured <= width then
+                pos = candidate
+                w = measured
+                left = mid
+            else
+                right = candidate
+    (pos, w)
+
+private def break_search :: own (f64 -> ref string -> Geom.Size) -> f64 -> f64 -> i64 -> i64 -> ref [i64] -> ref string -> (i64 * f64) = \mfn sz width start end offsets text ->
+    let span = end - start
+    let guess = if sz <= 0.0 then 1 elif width >= sz * (span as f64) then span else (width / sz) as i64
+    let mut step = if guess < 1 then 1 elif guess < span then guess else span
+    let mut lo = start
+    let mut hi = end
+    let mut best = start
+    let mut best_w = 0.0
+    let mut probe = true
+    while probe do
+        let raw = if step < span then start + step else end
+        let pos = boundary_at raw offsets
+        if pos <= best then
+            lo = raw
+            if raw >= end then probe = false
+            else step = if step > span / 2 then span else step * 2
+        else
+            let w = wrap_width mfn sz start pos text
+            if w <= width then
+                best = pos
+                best_w = w
+                lo = raw
+                if pos >= end then probe = false
+                else step = if step > span / 2 then span else step * 2
+            else
+                hi = pos
+                probe = false
+    if best == start then
+        let current = boundary_index start offsets
+        let first = if current + 1 < offsets.length then offsets[current + 1] else end
+        let w = wrap_width mfn sz start first text
+        if w > width || first >= hi then (first, w)
+        else break_binary mfn sz width start first hi first w offsets text
+    elif best == end then
+        (end, best_w)
+    else
+        break_binary mfn sz width start lo hi best best_w offsets text
+
+private def wrap :: own (f64 -> ref string -> Geom.Size) -> f64 -> f64 -> i64 -> i64 -> ref [i64] -> ref string -> (i64 * f64) = \mfn sz width start end offsets text ->
+    let (best, best_w) = break_search mfn sz width start end offsets text
+    if best == end then
+        (end, best_w)
+    else
+        let mut i = best
+        let mut space = start
+        while i > start do
+            i -= 1
+            if space == start && is_space text[i] && boundary_at (i + 1) offsets == i + 1 then space = i + 1 else ()
+        if space > start && space < best then
+            (space, wrap_width mfn sz start space text)
+        else
+            (best, best_w)
+
+/// 改行と利用可能幅から、書記素を分割しない行フラグメントを構築します。
+def lines :: own (f64 -> ref string -> Geom.Size) -> f64 -> f64 -> ref string -> [Line] = \mfn sz width text ->
+    let mut out: Vec<Line> = Vec.empty()
+    let mut start = 0
+    let offsets = Unicode.grapheme_boundaries text
+    let mut stop = line_end start text
+    let mut y = 0.0
+    let height = sz * 1.35
+    let mut running = true
+    while running do
+        let (end, w) =
+            if width > 0.0 && stop > start then wrap mfn sz width start stop (ref offsets) text
+            else (stop, wrap_width mfn sz start stop text)
+        Vec.push (Line { start: start, end: end, bounds: Geom.bounds 0.0 y w height }) (ref mut out)
+        y += height
+        if end < stop then
+            start = end
+        elif stop < text.length then
+            start = newline stop text
+            stop = line_end start text
+        else
+            running = false
+    Vec.to_array out
+
+private def single :: own (f64 -> ref string -> Geom.Size) -> f64 -> ref string -> [Line] = \mfn sz text ->
+    let w = (mfn sz text).width
+    [Line { start: 0, end: text.length, bounds: Geom.bounds 0.0 0.0 w (sz * 1.35) }]
+
+private pure def at_bias :: i64 -> bool -> ref [Line] -> i64 = \idx trailing lines ->
+    let mut found = 0
+    let mut locked = false
+    for i in 0 ..< lines.length do
+        let line = ref lines[i]
+        if not locked && idx >= line.start && (idx <= line.end || i == lines.length - 1) then
+            found = i
+            if trailing && idx == line.end && i + 1 < lines.length && lines[i + 1].start == idx then locked = true else ()
+        else
+            ()
+    found
+
+private pure def at :: i64 -> ref [Line] -> i64 = \idx lines ->
+    at_bias idx false lines
+
+private pure def gap :: i64 -> ref [Line] -> bool = \i lines ->
+    i + 1 < lines.length && lines[i].end < lines[i + 1].start
+
+private def width_at :: own (f64 -> i64 -> ref string -> f64) -> f64 -> i64 -> ref string -> f64 = \adv sz idx text ->
+    if idx <= 0 then 0.0 else adv sz idx text
+
+/// 指定 UTF-16 位置の行内キャレット座標を、折り返し境界の前行末尾も選べる形で返します。
+def point_bias :: own (f64 -> i64 -> ref string -> f64) -> f64 -> i64 -> bool -> ref [Line] -> ref string -> Geom.Point = \adv sz idx trailing lines text ->
+    if lines.length == 0 then Geom.point 0.0 0.0
+    else
+        let line = ref lines[at_bias idx trailing lines]
+        let fragment = ImeState.slice line.start (Int.clamp idx line.start line.end) text
+        Geom.point (width_at adv sz fragment.length (ref fragment)) line.bounds.origin.y
+
+/// 指定 UTF-16 位置の行内キャレット座標を返します。
+def point :: own (f64 -> i64 -> ref string -> f64) -> f64 -> i64 -> ref [Line] -> ref string -> Geom.Point = \adv sz idx lines text ->
+    point_bias adv sz idx false lines text
+
+/// 選択範囲の各行のハイライト矩形を返します。改行のみの範囲にも幅を確保します。
+def rects :: own (f64 -> i64 -> ref string -> f64) -> f64 -> i64 -> i64 -> ref [Line] -> ref string -> [Geom.Bounds] = \adv sz loc len lines text ->
+    let mut out: Vec<Geom.Bounds> = Vec.empty()
+    let stop = Int.clamp (loc + len) 0 text.length
+    for i in 0 ..< lines.length do
+        let line = ref lines[i]
+        let lo = if loc > line.start then loc else line.start
+        let hi = if stop < line.end then stop else line.end
+        if len > 0 && lo < hi then
+            let pfx = ImeState.slice line.start lo text
+            let part = ImeState.slice line.start hi text
+            let x0 = width_at adv sz pfx.length (ref pfx)
+            let x1 = width_at adv sz part.length (ref part)
+            let w = if x1 > x0 then x1 - x0 else 2.0
+            Vec.push (Geom.bounds x0 line.bounds.origin.y w line.bounds.size.height) (ref mut out)
+        elif len > 0 && loc == line.end && stop > line.end && gap i lines then
+            let part = ImeState.slice line.start line.end text
+            let x = width_at adv sz part.length (ref part)
+            Vec.push (Geom.bounds x line.bounds.origin.y 2.0 line.bounds.size.height) (ref mut out)
+        elif len > 0 && lo == hi && line.start == line.end && loc <= line.start && stop > line.start then
+            Vec.push (Geom.bounds 0.0 line.bounds.origin.y 2.0 line.bounds.size.height) (ref mut out)
+        else
+            ()
+    Vec.to_array out
+
+/// 指定範囲の最初の行フラグメントと実際に使用する範囲を返します。
+def range :: own (f64 -> i64 -> ref string -> f64) -> f64 -> i64 -> i64 -> ref [Line] -> ref string -> Range = \adv sz loc len lines text ->
+    if lines.length == 0 then Range { bounds: Geom.bounds 0.0 0.0 0.0 (sz * 1.3), loc: 0, len: 0 }
+    else
+        let start = Int.clamp loc 0 text.length
+        let count = Int.clamp len 0 (text.length - start)
+        let idx = at start lines
+        let line = ref lines[idx]
+        let end = if start + count < line.end then start + count else line.end
+        let actual = if end > start then end - start
+                     elif count > 0 && start < text.length && start == line.end && gap idx lines then 1
+                     else 0
+        let pfx = ImeState.slice line.start start text
+        let part = ImeState.slice line.start (if end > start then end else start) text
+        let x0 = width_at adv sz pfx.length (ref pfx)
+        let x1 = width_at adv sz part.length (ref part)
+        let b = Geom.bounds x0 line.bounds.origin.y (if x1 > x0 then x1 - x0 else 0.0) (sz * 1.3)
+        Range { bounds: b, loc: start, len: actual }
+
+/// 座標から最も近い書記素境界と、折り返し前行末尾かを返します。
+def index_bias :: own (f64 -> f64 -> ref string -> i64) -> f64 -> Geom.Point -> ref [Line] -> ref string -> (i64 * bool) = \ifn sz pt lines text ->
+    if lines.length == 0 then (0, false)
+    else
+        let mut found = 0
+        for i in 0 ..< lines.length do
+            if pt.y >= lines[i].bounds.origin.y then found = i else ()
+        let line = ref lines[found]
+        let part = ImeState.slice line.start line.end text
+        let raw = line.start + ifn sz pt.x (ref part)
+        let idx = ImeState.boundary raw text
+        let trailing = idx == line.end && found + 1 < lines.length && lines[found + 1].start == idx
+        (idx, trailing)
+
+/// 座標から行内の最も近い書記素境界を返します。
+def index :: own (f64 -> f64 -> ref string -> i64) -> f64 -> Geom.Point -> ref [Line] -> ref string -> i64 = \ifn sz pt lines text ->
+    let (idx, _) = index_bias ifn sz pt lines text
+    idx
+
+/// 座標に対応するフォーカス入力欄の UTF-16 書記素境界と折り返し側を返します。
+def caret_bias :: own (f64 -> f64 -> ref string -> i64) -> Geom.Point -> ref Focus.Id -> ref Layout<'msg> -> (i64 * bool) = \ifn pt input_id layout ->
+    let mut found = (-1, false)
+    for i in 0 ..< layout.texts.length do
+        let t = ref layout.texts[i]
+        if t.input_id != "" && t.input_id == deref input_id then
+            let rel = Geom.point (pt.x - t.bounds.origin.x) (pt.y - t.bounds.origin.y)
+            found = index_bias ifn t.font_size rel (ref t.lines) (ref t.text)
+        else
+            ()
+    found
+
+/// 座標に対応するフォーカス入力欄の UTF-16 書記素境界を返します。
+def caret :: own (f64 -> f64 -> ref string -> i64) -> Geom.Point -> ref Focus.Id -> ref Layout<'msg> -> i64 = \ifn pt input_id layout ->
+    let (idx, _) = caret_bias ifn pt input_id layout
+    idx
+
+/// 複数行入力の上下キーを処理し、同じ列へ移動して必要なら選択を拡張します。
+def vertical :: own (f64 -> i64 -> ref string -> f64) -> own (f64 -> f64 -> ref string -> i64) -> Focus.Key -> ref Layout<'msg> -> own ImeState -> (ImeState * bool) = \adv ifn k layout ime ->
+    if (k.code != Focus.UP && k.code != Focus.DOWN) || k.cmd || k.ctrl || k.alt || ImeState.is_marked (ref ime) then
+        (ime, false)
+    else
+        let mut next = ime
+        let mut handled = false
+        for i in 0 ..< layout.texts.length do
+            let t = ref layout.texts[i]
+            if t.input_id == next.focused_id && t.multiline then
+                let (edited, yes) = vertical_lines adv ifn k t.font_size (ref t.lines) (ref t.text) next
+                next = edited
+                handled = yes
+            else
+                ()
+        (next, handled)
+
+private def vertical_lines :: own (f64 -> i64 -> ref string -> f64) -> own (f64 -> f64 -> ref string -> i64) -> Focus.Key -> f64 -> ref [Line] -> ref string -> own ImeState -> (ImeState * bool) = \adv ifn k sz rows text ime ->
+    let caret = ImeState.caret (ref ime)
+    let current = at_bias caret ime.trailing rows
+    let target = current + (if k.code == Focus.UP then -1 else 1)
+    if target >= 0 && target < rows.length then
+        let origin = point_bias adv sz caret ime.trailing rows text
+        let (idx, trailing) = index_bias ifn sz (Geom.point origin.x rows[target].bounds.origin.y) rows text
+        (ImeState.move idx k.shift ime |> ImeState.bias trailing, true)
+    else
+        (ime, true)
+
+private def nav_input :: own (f64 -> ref string -> Geom.Size) -> own (f64 -> i64 -> ref string -> f64) -> own (f64 -> f64 -> ref string -> i64) -> Focus.Key -> f64 -> ref ImeState -> ref Node.InputData<'msg> -> (i64 * bool * bool) = \mfn adv ifn k width ime d ->
+    if d.id == ime.focused_id && d.multiline then
+        let inner = width - d.style.padding.left - d.style.padding.right
+        let rows = lines mfn d.style.font_size (if inner > 0.0 then inner else 0.0) (ref ime.buffer)
+        let (next, handled) = vertical_lines adv ifn k d.style.font_size (ref rows) (ref ime.buffer) (ImeState.clone ime)
+        (ImeState.caret (ref next), handled, next.trailing)
+    else
+        (ImeState.caret ime, false, ime.trailing)
+
+private def rec nav_info :: own (f64 -> ref string -> Geom.Size) -> own string -> own string -> own Node<'msg> -> (Node<'msg> * f64 * f64) = \mfn fid buffer node ->
+    match node with
+    | Node.Text d ->
+        let w = Maybe.or (mfn d.style.font_size (ref d.content)).width d.style.width
+        let g = d.style.flex_grow
+        (Node.Text d, w, g)
+    | Node.TextInput d ->
+        let w =
+            if d.style.width != Maybe.None then Maybe.or 0.0 d.style.width
+            elif d.style.flex_grow > 0.0 then 0.0
+            else
+                let m =
+                    if d.id == fid && buffer != "" then mfn d.style.font_size (ref buffer)
+                    elif d.value != "" then mfn d.style.font_size (ref d.value)
+                    else mfn d.style.font_size (ref d.placeholder)
+                let w = m.width + d.style.padding.left + d.style.padding.right + 4.0
+                if w < 180.0 then 180.0 else w
+        let g = d.style.flex_grow
+        (Node.TextInput d, w, g)
+    | Node.Box d ->
+        let n = Vec.len (ref d.children)
+        let (kids, widths, _, sum, _) = nav_metrics mfn fid buffer d.children
+        let mut max = 0.0
+        for i in 0 ..< n do
+            let w = deref (Vec.at i (ref widths))
+            if w > max then max = w else ()
+        let gaps = if n > 1 then d.style.gap * ((n - 1) as f64) else 0.0
+        let content = match d.style.direction with
+                      | Style.Direction.Row -> sum + gaps
+                      | Style.Direction.Column -> max
+        let w = Maybe.or (content + d.style.padding.left + d.style.padding.right) d.style.width
+        let g = d.style.flex_grow
+        (Node.Box ({ d with children = kids }), w, g)
+    | _ -> (node, 0.0, 0.0)
+
+private def rec nav_metrics :: own (f64 -> ref string -> Geom.Size) -> own string -> own string -> own Vec<Node<'msg>> -> (Vec<Node<'msg>> * Vec<f64> * Vec<f64> * f64 * f64) = \mfn fid buffer children ->
+    let mut src = reverse_nodes children
+    let mut kids: Vec<Node<'msg>> = Vec.empty()
+    let mut widths: Vec<f64> = Vec.empty()
+    let mut grows: Vec<f64> = Vec.empty()
+    let mut fixed = 0.0
+    let mut grow = 0.0
+    while not (Vec.is_empty (ref src)) do
+        match Vec.pop_mut (ref mut src) with
+        | Maybe.Some child ->
+            let (node, w, g) = nav_info mfn $"{fid}" $"{buffer}" child
+            Vec.push node (ref mut kids)
+            Vec.push w (ref mut widths)
+            Vec.push g (ref mut grows)
+            fixed += w
+            grow += g
+        | Maybe.None -> ()
+    (kids, widths, grows, fixed, grow)
+
+private def rec nav_children :: own (f64 -> ref string -> Geom.Size) -> own (f64 -> i64 -> ref string -> f64) -> own (f64 -> f64 -> ref string -> i64) -> Focus.Key -> f64 -> bool -> ref Scroll.State -> ref ImeState -> own Node.BoxData<'msg> -> (i64 * bool * bool) = \mfn adv ifn k available root scroll ime d ->
+    let width = if root then available else Maybe.or available d.style.width
+    let inner = width - d.style.padding.left - d.style.padding.right
+    let n = Vec.len (ref d.children)
+    let (kids, widths, grows, fixed, grow_sum) = nav_metrics mfn $"{ime.focused_id}" $"{ime.buffer}" d.children
+    let gaps = if n > 1 then d.style.gap * ((n - 1) as f64) else 0.0
+    let extra = if inner > fixed + gaps then inner - fixed - gaps else 0.0
+    let mut children = reverse_nodes kids
+    let mut found = (ImeState.caret ime, false, ime.trailing)
+    let mut i = 0
+    while not (Vec.is_empty (ref children)) do
+        match Vec.pop_mut (ref mut children) with
+        | Maybe.Some child ->
+            let g = deref (Vec.at i (ref grows))
+            let share = if d.style.direction == Style.Direction.Row && grow_sum > 0.0 && g > 0.0 then extra * (g / grow_sum) else 0.0
+            let w = match d.style.direction with
+                    | Style.Direction.Row -> deref (Vec.at i (ref widths)) + share
+                    | Style.Direction.Column -> inner
+            let (_, handled, _) = found
+            if not handled then found = nav_node mfn adv ifn k w false scroll child ime else ()
+        | Maybe.None -> ()
+        i += 1
+    found
+
+private def rec nav_node :: own (f64 -> ref string -> Geom.Size) -> own (f64 -> i64 -> ref string -> f64) -> own (f64 -> f64 -> ref string -> i64) -> Focus.Key -> f64 -> bool -> ref Scroll.State -> own Node<'msg> -> ref ImeState -> (i64 * bool * bool) = \mfn adv ifn k available root scroll node ime ->
+    match node with
+    | Node.TextInput d ->
+        let width = if root then available else Maybe.or available d.style.width
+        nav_input mfn adv ifn k width ime (ref d)
+    | Node.Box d -> nav_children mfn adv ifn k available root scroll ime d
+    | _ -> (ImeState.caret ime, false, ime.trailing)
+
+/// ノードとスクロール状態から上下キーの移動先と折り返し側を計算します。
+def nav_bias :: own (f64 -> ref string -> Geom.Size) -> own (f64 -> i64 -> ref string -> f64) -> own (f64 -> f64 -> ref string -> i64) -> Focus.Key -> Geom.Size -> own Scroll.State -> own ImeState -> own Node<'msg> -> (i64 * bool * bool) = \mfn adv ifn k vp scroll ime node ->
+    if (k.code != Focus.UP && k.code != Focus.DOWN) || k.cmd || k.ctrl || k.alt || ImeState.is_marked (ref ime) then
+        (ImeState.caret (ref ime), false, ime.trailing)
+    else
+        nav_node mfn adv ifn k vp.width true (ref scroll) node (ref ime)
+
+/// ノードとスクロール状態から上下キーの移動先を計算し、注入済み計測関数を使います。
+def nav :: own (f64 -> ref string -> Geom.Size) -> own (f64 -> i64 -> ref string -> f64) -> own (f64 -> f64 -> ref string -> i64) -> Focus.Key -> Geom.Size -> own Scroll.State -> own ImeState -> own Node<'msg> -> (i64 * bool) = \mfn adv ifn k vp scroll ime node ->
+    let (idx, handled, _) = nav_bias mfn adv ifn k vp scroll ime node
+    (idx, handled)
 
 private union MeasuredNode<'msg> =
     | MEmpty of Geom.Size
@@ -100,7 +522,9 @@ private pure def overflow :: ref MeasuredNode<'msg> -> Geom.Size = \node ->
     match node with
     | MEmpty _ -> Geom.size 0.0 0.0
     | MText (sz, _) -> sz
-    | MInput (_, { style = st }) -> Geom.size (Maybe.or 0.0 st.width) (Maybe.or 0.0 st.height)
+    | MInput (sz, { style = st, multiline = multi }) ->
+        if multi then Geom.size (Maybe.or sz.width st.width) (Maybe.or sz.height st.height)
+        else Geom.size (Maybe.or 0.0 st.width) (Maybe.or 0.0 st.height)
     | MBox (_, st, _, _, _, _, over) ->
         let w = Maybe.or over.width st.width
         let h = Maybe.or over.height st.height
@@ -124,7 +548,46 @@ private def reverse_measured :: own Vec<MeasuredNode<'msg>> -> Vec<MeasuredNode<
         | Maybe.None -> ()
     rev
 
-private def measure_input :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> own Node.InputData<'msg> -> MeasuredNode<'msg> = \mfn ime d ->
+private def row_remeasure :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> f64 -> f64 -> f64 -> f64 -> own Vec<MeasuredNode<'msg>> -> (Vec<MeasuredNode<'msg>> * f64 * f64) = \mfn ime width fixed gaps grow_sum kids ->
+    let extra = if width > fixed + gaps then width - fixed - gaps else 0.0
+    let mut src = reverse_measured kids
+    let mut out: Vec<MeasuredNode<'msg>> = Vec.empty()
+    let mut cross = 0.0
+    let mut extent = 0.0
+    while not (Vec.is_empty (ref src)) do
+        match Vec.pop_mut (ref mut src) with
+        | Maybe.Some child ->
+            let (_, g) = measured_size_grow (ref child)
+            let next =
+                match child with
+                | MInput (basis, d) ->
+                    if d.multiline && d.style.height == Maybe.None && g > 0.0 then
+                        let share = if grow_sum > 0.0 then extra * (g / grow_sum) else 0.0
+                        let w = basis.width + share
+                        let wrapped = input_height mfn ime w (ref d)
+                        let h = if basis.height > wrapped then basis.height else wrapped
+                        MInput (Geom.size basis.width h, d)
+                    else
+                        MInput (basis, d)
+                | other -> other
+            let (csz, _) = measured_size_grow (ref next)
+            let over = overflow (ref next)
+            if csz.height > cross then cross = csz.height else ()
+            if over.height > extent then extent = over.height else ()
+            Vec.push next (ref mut out)
+        | Maybe.None -> ()
+    (out, cross, extent)
+
+private def input_height :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> f64 -> ref Node.InputData<'msg> -> f64 = \mfn ime width d ->
+    let active = ime.focused_id == d.id && d.id != ""
+    let value = if active then $"{ime.buffer}" elif d.value != "" then $"{d.value}" else $"{d.placeholder}"
+    let pad = d.style.padding
+    let available = width - pad.left - pad.right
+    let count = (lines mfn d.style.font_size (if available > 0.0 then available else 0.0) (ref value)).length
+    let h = if count == 0 then d.style.font_size * 1.35 else (count as f64) * d.style.font_size * 1.35
+    h + pad.top + pad.bottom
+
+private def measure_input :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> f64 -> bool -> own Node.InputData<'msg> -> MeasuredNode<'msg> = \mfn ime available stretch d ->
     let active = ime.focused_id == d.id && d.id != ""
     let sz = d.style.font_size
     let m =
@@ -136,12 +599,21 @@ private def measure_input :: own (f64 -> ref string -> Geom.Size) -> ref ImeStat
             mfn sz (ref d.placeholder)
     let pad = d.style.padding
     let min_w = m.width + pad.left + pad.right + 4.0
-    let min_h = sz * 1.35 + pad.top + pad.bottom
-    let w = Maybe.or (if min_w < 180.0 then 180.0 else min_w) d.style.width
+    let auto_w =
+        if stretch && available > 0.0 then available
+        elif not stretch && d.style.flex_grow > 0.0 then 0.0
+        elif min_w < 180.0 then 180.0
+        else min_w
+    let w = Maybe.or auto_w d.style.width
+    let min_h =
+        if d.multiline then
+            input_height mfn ime w (ref d)
+        else
+            sz * 1.35 + pad.top + pad.bottom
     let h = Maybe.or min_h d.style.height
     MInput (Geom.size w h, d)
 
-private def rec measure_tree :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> own Node<'msg> -> MeasuredNode<'msg> = \mfn ime node ->
+private def rec measure_tree :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> f64 -> bool -> own Node<'msg> -> MeasuredNode<'msg> = \mfn ime available stretch node ->
     match node with
     | Node.Empty -> MEmpty (Geom.size 0.0 0.0)
     | Node.Text d ->
@@ -149,12 +621,15 @@ private def rec measure_tree :: own (f64 -> ref string -> Geom.Size) -> ref ImeS
         let w = Maybe.or m.width d.style.width
         let h = Maybe.or m.height d.style.height
         MText (Geom.size w h, d)
-    | Node.TextInput d -> measure_input mfn ime d
-    | Node.Box d -> measure_box mfn ime d
+    | Node.TextInput d -> measure_input mfn ime available stretch d
+    | Node.Box d -> measure_box mfn ime available stretch d
 
-private def rec measure_box :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> own Node.BoxData<'msg> -> MeasuredNode<'msg> = \mfn ime d ->
+private def rec measure_box :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> f64 -> bool -> own Node.BoxData<'msg> -> MeasuredNode<'msg> = \mfn ime available stretch d ->
     let st = d.style
     let pad = st.padding
+    let hint = Maybe.or (if stretch then available else 0.0) st.width
+    let inner_hint = if hint > 0.0 then hint - pad.left - pad.right else 0.0
+    let child_stretch = st.direction == Style.Direction.Column && inner_hint > 0.0
     let count = Vec.len (ref d.children)
     let mut rev = reverse_nodes d.children
     let mut kids: Vec<MeasuredNode<'msg>> = Vec.with_cap count
@@ -162,11 +637,12 @@ private def rec measure_box :: own (f64 -> ref string -> Geom.Size) -> ref ImeSt
     let mut cross_max = 0.0
     let mut overflow_main = 0.0
     let mut overflow_cross = 0.0
+    let mut grow_sum = 0.0
     while not (Vec.is_empty (ref rev)) do
         match Vec.pop_mut (ref mut rev) with
         | Maybe.Some ch ->
-            let mch = measure_tree mfn ime ch
-            let (csz, _) = measured_size_grow (ref mch)
+            let mch = measure_tree mfn ime inner_hint child_stretch ch
+            let (csz, g) = measured_size_grow (ref mch)
             let (m_add, c_val) =
                 match st.direction with
                 | Style.Direction.Row -> (csz.width, csz.height)
@@ -177,19 +653,26 @@ private def rec measure_box :: own (f64 -> ref string -> Geom.Size) -> ref ImeSt
                 | Style.Direction.Row -> (over.width, over.height)
                 | Style.Direction.Column -> (over.height, over.width)
             main_sum += m_add
+            grow_sum += g
             overflow_main += if o_main > m_add then o_main else m_add
             if c_val > cross_max then cross_max = c_val else ()
             if o_cross > overflow_cross then overflow_cross = o_cross else ()
             Vec.push mch (ref mut kids)
         | Maybe.None -> ()
     let gaps = if count > 1 then st.gap * ((count - 1) as f64) else 0.0
+    let (kids, cross_max, overflow_cross) =
+        if st.direction == Style.Direction.Row && inner_hint > 0.0 && grow_sum > 0.0 then
+            let (next, cross, extent) = row_remeasure mfn ime inner_hint main_sum gaps grow_sum kids
+            (next, if cross > cross_max then cross else cross_max, if extent > overflow_cross then extent else overflow_cross)
+        else
+            (kids, cross_max, overflow_cross)
     let (auto_w, auto_h) =
         match st.direction with
         | Style.Direction.Row ->
             (main_sum + gaps + pad.left + pad.right, cross_max + pad.top + pad.bottom)
         | Style.Direction.Column ->
             (cross_max + pad.left + pad.right, main_sum + gaps + pad.top + pad.bottom)
-    let w = Maybe.or auto_w st.width
+    let w = Maybe.or (if stretch && available > 0.0 then available else auto_w) st.width
     let h = Maybe.or auto_h st.height
     let over =
         if d.scroll then Geom.size 0.0 0.0
@@ -217,7 +700,7 @@ private record LayoutAcc<'msg> {
     slots: Vec<Slot<'msg>>,
 }
 
-private def place_input :: ref ImeState -> Geom.Bounds -> Maybe<Geom.Bounds> -> own Node.InputData<'msg> -> own LayoutAcc<'msg> -> LayoutAcc<'msg> = \ime rect clip d acc ->
+private def place_input :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> Geom.Bounds -> Maybe<Geom.Bounds> -> own Node.InputData<'msg> -> own LayoutAcc<'msg> -> LayoutAcc<'msg> = \mfn ime rect clip d acc ->
     let active = ime.focused_id == d.id && d.id != ""
     let val = if active then $"{ime.buffer}" else d.value
     let pb = PlacedBox {
@@ -238,9 +721,13 @@ private def place_input :: ref ImeState -> Geom.Bounds -> Maybe<Geom.Bounds> -> 
     let marked = if active then ime.marked else Maybe.None
     let caret =
         if active then
-            Maybe.Some (Int.clamp ime.selected_loc 0 val.length)
+            Maybe.Some (ImeState.caret (ref ime))
         else
             Maybe.None
+    let selection =
+        if active && ime.selected_len > 0 then Maybe.Some (ime.selected_loc, ime.selected_len) else Maybe.None
+    let width = if d.multiline then inner.size.width else 0.0
+    let text_lines = if d.multiline then lines mfn d.style.font_size width (ref disp) else single mfn d.style.font_size (ref disp)
     let pt = PlacedText {
         input_id: $"{d.id}",
         text: disp,
@@ -249,6 +736,10 @@ private def place_input :: ref ImeState -> Geom.Bounds -> Maybe<Geom.Bounds> -> 
         font_size: d.style.font_size,
         marked: marked,
         caret_index: caret,
+        trailing: active && ime.trailing,
+        selection: selection,
+        multiline: d.multiline,
+        lines: text_lines,
         clip: clip,
     }
     let next_boxes = acc.boxes |> Vec.add pb
@@ -315,13 +806,14 @@ private pure def child_bounds :: Style.Direction -> Geom.Bounds -> f64 -> Geom.S
         let w = if stretch_col then Maybe.or inner.size.width exp_w else bsz.width
         (Geom.bounds inner.origin.x cursor w h, h)
 
-private def rec place_measured :: ref ImeState -> Maybe<ref Scroll.State> -> Geom.Bounds -> Maybe<Geom.Bounds> -> own MeasuredNode<'msg> -> own LayoutAcc<'msg> -> LayoutAcc<'msg> = \ime scroll rect clip mnode acc_in ->
+private def rec place_measured :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> Maybe<ref Scroll.State> -> Geom.Bounds -> Maybe<Geom.Bounds> -> own MeasuredNode<'msg> -> own LayoutAcc<'msg> -> LayoutAcc<'msg> = \mfn ime scroll rect clip mnode acc_in ->
     match mnode with
     | MEmpty _ -> acc_in
     | MText (_, d) ->
         if d.content == "" then
             acc_in
         else
+            let text_lines = single mfn d.style.font_size (ref d.content)
             let pt = PlacedText {
                 input_id: "",
                 text: d.content,
@@ -330,14 +822,18 @@ private def rec place_measured :: ref ImeState -> Maybe<ref Scroll.State> -> Geo
                 font_size: d.style.font_size,
                 marked: Maybe.None,
                 caret_index: Maybe.None,
+                trailing: false,
+                selection: Maybe.None,
+                multiline: false,
+                lines: text_lines,
                 clip: clip,
             }
             { acc_in with texts = acc_in.texts |> Vec.add pt }
-    | MInput (_, d) -> place_input ime rect clip d acc_in
+    | MInput (_, d) -> place_input mfn ime rect clip d acc_in
     | MBox (_, st, node_id, evs, kids, meta, _) ->
-        place_box ime scroll rect clip st node_id evs kids $"{meta.focus}" meta.scroll meta.behavior acc_in
+        place_box mfn ime scroll rect clip st node_id evs kids $"{meta.focus}" meta.scroll meta.behavior acc_in
 
-private def rec place_box :: ref ImeState -> Maybe<ref Scroll.State> -> Geom.Bounds -> Maybe<Geom.Bounds> -> Style -> own string -> own Vec<Node.Event<'msg>> -> own Vec<MeasuredNode<'msg>> -> own Focus.Id -> bool -> Scroll.HitboxBehavior -> own LayoutAcc<'msg> -> LayoutAcc<'msg> = \ime scroll rect clip st node_id evs kids fid scrollable behavior acc_in ->
+private def rec place_box :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> Maybe<ref Scroll.State> -> Geom.Bounds -> Maybe<Geom.Bounds> -> Style -> own string -> own Vec<Node.Event<'msg>> -> own Vec<MeasuredNode<'msg>> -> own Focus.Id -> bool -> Scroll.HitboxBehavior -> own LayoutAcc<'msg> -> LayoutAcc<'msg> = \mfn ime scroll rect clip st node_id evs kids fid scrollable behavior acc_in ->
     let pb = PlacedBox {
         id: $"{node_id}",
         focus: fid,
@@ -384,21 +880,36 @@ private def rec place_box :: ref ImeState -> Maybe<ref Scroll.State> -> Geom.Bou
             let share = if grow_sum > 0.0 && g > 0.0 then extra * (g / grow_sum) else 0.0
             let (crect, step) =
                 child_bounds st.direction area cursor bsz share (measured_explicit (ref ch))
-            cursor += step + st.gap
-            acc = place_measured ime scroll crect child_clip ch acc
+            match ch with
+            | MInput (sz, d) ->
+                if d.multiline && d.style.height == Maybe.None then
+                    let wrapped = input_height mfn ime crect.size.width (ref d)
+                    let h = if crect.size.height > wrapped then crect.size.height else wrapped
+                    let b = Geom.bounds crect.origin.x crect.origin.y crect.size.width h
+                    let next = match st.direction with
+                               | Style.Direction.Column -> h
+                               | Style.Direction.Row -> step
+                    cursor += next + st.gap
+                    acc = place_measured mfn ime scroll b child_clip (MInput (sz, d)) acc
+                else
+                    cursor += step + st.gap
+                    acc = place_measured mfn ime scroll crect child_clip (MInput (sz, d)) acc
+            | other ->
+                cursor += step + st.gap
+                acc = place_measured mfn ime scroll crect child_clip other acc
         | Maybe.None -> ()
         k += 1
     acc
 
 private def compute_with :: own (f64 -> ref string -> Geom.Size) -> ref ImeState -> Maybe<ref Scroll.State> -> Geom.Size -> own Node<'msg> -> Layout<'msg> = \mfn ime scroll viewport root ->
-    let measured = measure_tree mfn ime root
+    let measured = measure_tree mfn ime viewport.width true root
     let root_rect = Geom.bounds 0.0 0.0 viewport.width viewport.height
     let init_acc = LayoutAcc {
         boxes: Vec.empty(),
         texts: Vec.empty(),
         slots: Vec.empty(),
     }
-    let fin = place_measured ime scroll root_rect Maybe.None measured init_acc
+    let fin = place_measured mfn ime scroll root_rect Maybe.None measured init_acc
     Layout {
         viewport: viewport,
         boxes: Vec.to_array fin.boxes,
@@ -509,7 +1020,7 @@ private def scroll_tree :: unit -> MeasuredNode<i64> = \() ->
 private def scroll_layout :: ref ImeState -> ref Scroll.State -> Layout<i64> = \ime state ->
     let acc = LayoutAcc { boxes: Vec.empty(), texts: Vec.empty(), slots: Vec.empty() }
     let rect = Geom.bounds 10.0 10.0 100.0 80.0
-    let fin = place_measured ime (Maybe.Some state) rect Maybe.None (scroll_tree ()) acc
+    let fin = place_measured measure ime (Maybe.Some state) rect Maybe.None (scroll_tree ()) acc
     Layout {
         viewport: Geom.size 100.0 80.0,
         boxes: Vec.to_array fin.boxes,
@@ -616,3 +1127,194 @@ test "Scroll Clip unmasked descendant overflow reaches its ancestor mask" =
         |> Node.mask
     let nested_layout = nested |> compute measure (ref ime) (Geom.size 100.0 50.0)
     assert (nested_layout.boxes[0].content.width == 100.0)
+
+test "TextInput multiline wrapping and candidate fragments respect UTF-16" =
+    let text = "ab cd\n😀é"
+    let rows = lines measure 10.0 25.0 (ref text)
+    assert (rows.length == 3)
+    assert (rows[0].start == 0 && rows[0].end == 3)
+    assert (rows[1].start == 3 && rows[1].end == 5)
+    assert (rows[2].start == 6 && rows[2].end == 10)
+    let candidate = range advance 10.0 3 7 (ref rows) (ref text)
+    assert (candidate.loc == 3 && candidate.len == 2)
+    assert (candidate.bounds.origin.y == 13.5)
+    let selected = rects advance 10.0 0 10 (ref rows) (ref text)
+    assert (selected.length == 3)
+    let pt = point advance 10.0 10 (ref rows) (ref text)
+    assert (pt.y == 27.0 && pt.x > 0.0)
+    let idx = index index_at 10.0 (Geom.point 0.0 13.5) (ref rows) (ref text)
+    assert (idx == 3)
+private pure def metric_len :: ref string -> i64 = \s ->
+    s.length
+
+test "TextInput wrapping fast path and binary break search bound metric calls" =
+    let calls = Arc.new (Atomic.create 0)
+    let counter = Arc.share (ref calls)
+    let chars = Arc.new (Atomic.create 0)
+    let units = Arc.share (ref chars)
+    let mfn = \sz s ->
+        Atomic.store (Arc.get (ref counter)) (Atomic.load (Arc.get (ref counter)) + 1)
+        Atomic.store (Arc.get (ref units)) (Atomic.load (Arc.get (ref units)) + metric_len s)
+        measure sz s
+    let short = "abc"
+    let fast = lines mfn 10.0 100.0 (ref short)
+    assert (fast.length == 1 && Atomic.load (Arc.get (ref calls)) == 1 && Atomic.load (Arc.get (ref chars)) == 3)
+    Atomic.store (Arc.get (ref calls)) 0
+    Atomic.store (Arc.get (ref chars)) 0
+    let text = String.of_u16 (Array.init 1000 (\_ -> 0x0078us))
+    let rows = lines mfn 10.0 100.0 (ref text)
+    assert (rows.length > 50 && rows[rows.length - 1].end == 1000)
+    assert (Atomic.load (Arc.get (ref calls)) < 800)
+    assert (Atomic.load (Arc.get (ref chars)) < 8000)
+    let paragraph = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nnext"
+    let hard = lines measure 10.0 50.0 (ref paragraph)
+    assert (hard.length > 2 && hard[hard.length - 1].start == paragraph.length - 4)
+
+test "TextInput unconstrained column height uses final width before sibling placement" =
+    let value = String.of_u16 (Array.init 20 (\_ -> 0x0078us))
+    let tree: Node<i64> = Node.col [
+        Node.input "in" "" value |> Node.multiline |> Node.font_size 10.0,
+        Node.col [] |> Node.id "after" |> Node.height 5.0,
+    ]
+    let ime = ImeState.empty()
+    let layout = tree |> compute measure (ref ime) (Geom.size 81.0 200.0)
+    assert (layout.boxes[1].bounds.size.width == 81.0)
+    assert (layout.boxes[1].bounds.size.height == 47.0)
+    assert (layout.boxes[2].bounds.origin.y == 47.0)
+
+test "TextInput nested column height and content propagate to ancestors" =
+    let value = String.of_u16 (Array.init 20 (\_ -> 0x0078us))
+    let tree: Node<i64> = Node.col [
+        Node.col [Node.input "in" "" value |> Node.multiline |> Node.font_size 10.0] |> Node.id "nested",
+        Node.col [] |> Node.id "after" |> Node.height 5.0,
+    ]
+    let ime = ImeState.empty()
+    let layout = tree |> compute measure (ref ime) (Geom.size 81.0 200.0)
+    assert (layout.boxes[1].bounds.size.height == 47.0)
+    assert (layout.boxes[1].content.height == 47.0)
+    assert (layout.boxes[3].bounds.origin.y == 47.0)
+    assert (layout.boxes[0].content.height == 52.0)
+
+test "TextInput hit index scans once and wrapping keeps the last fitting boundary" =
+    let text = String.of_u16 (Array.init 2000 (\_ -> 0x0078us))
+    assert (index_at 10.0 5600.0 (ref text) == 1000)
+    let short = "xxxxxxxx"
+    let rows = lines measure 10.0 30.0 (ref short)
+    assert (rows.length == 2 && rows[0].end == 5 && rows[1].start == 5)
+    let newline = "a\nb"
+    let hard = lines measure 10.0 0.0 (ref newline)
+    let marker = rects advance 10.0 1 1 (ref hard) (ref newline)
+    assert (marker.length == 1 && marker[0].origin.x > 5.5 && marker[0].origin.x < 5.7 && marker[0].size.width == 2.0)
+
+private def metric :: f64 -> ref string -> Geom.Size = \sz s ->
+    let mut width = 0.0
+    for u in 0 ..< s.length do
+        width += if s[u] == 0x0057us then 20.0 else 5.0
+    Geom.size width (sz * 1.35)
+
+private def metric_advance :: f64 -> i64 -> ref string -> f64 = \_ idx s ->
+    let mut width = 0.0
+    for u in 0 ..< idx do
+        width += if s[u] == 0x0057us then 20.0 else 5.0
+    width
+test "TextInput Unicode Indic Hangul and Arabic clusters wrap and hit together" =
+    let text = String.of_u16 [0x0915us, 0x093fus, 0x1100us, 0x1161us, 0x0628us, 0x0651us]
+    let rows = lines measure 10.0 10.0 (ref text)
+    assert (rows.length == 3 && rows[0].end == 2 && rows[1].end == 4 && rows[2].end == 6)
+    assert (index_at 10.0 15.0 (ref text) == 2 && index_at 10.0 25.0 (ref text) == 4)
+
+
+private def metric_index :: f64 -> f64 -> ref string -> i64 = \_ x s ->
+    let mut i = 0
+    let mut width = 0.0
+    while i < s.length && width < x do
+        width += if s[i] == 0x0057us then 20.0 else 5.0
+        i += 1
+    i
+
+test "TextInput vertical navigation uses injected metrics and soft wraps" =
+    let text = "iiiiWWWW"
+    let node: Node<i64> = Node.input "in" "" text |> Node.multiline |> Node.font_size 10.0 |> Node.width 50.0
+    let ime = ImeState.empty() |> ImeState.focus "in" "iiiiWWWW" |> ImeState.move 4 false
+    let layout = node |> compute metric (ref ime) (Geom.size 50.0 100.0)
+    let (next, handled) = vertical metric_advance metric_index (Focus.key Focus.DOWN) (ref layout) (ImeState.clone (ref ime))
+    assert (handled && ImeState.caret (ref next) == 5)
+
+test "TextInput navigation uses flex-grown allocated widths" =
+    let text = "iiiiWWWW"
+    let ime = ImeState.empty() |> ImeState.focus "in" $"{text}" |> ImeState.move 4 false
+    let row: Node<i64> = Node.row [
+        Node.col [] |> Node.width 50.0,
+        Node.input "in" "" $"{text}" |> Node.multiline |> Node.font_size 10.0 |> Node.grow 1.0,
+    ]
+    let (idx, handled) = nav metric metric_advance metric_index (Focus.key Focus.DOWN) (Geom.size 100.0 100.0) (Scroll.empty()) ime row
+    assert (handled && idx == 5)
+
+test "TextInput root navigation uses viewport width but nested styles remain explicit" =
+    let text = "xxxxxxxx"
+    let ime = ImeState.empty() |> ImeState.focus "in" $"{text}" |> ImeState.move 0 false
+    let input: Node<i64> = Node.input "in" "" $"{text}" |> Node.multiline |> Node.font_size 10.0 |> Node.width 23.0 |> Node.pad 0.0
+    let (root_idx, root_handled) = nav measure advance index_at (Focus.key Focus.DOWN) (Geom.size 100.0 100.0) (Scroll.empty()) (ImeState.clone (ref ime)) input
+    assert (root_handled && root_idx == 0)
+    let box: Node<i64> = Node.col [Node.input "in" "" $"{text}" |> Node.multiline |> Node.font_size 10.0 |> Node.pad 0.0] |> Node.width 23.0
+    let (box_idx, box_handled) = nav measure advance index_at (Focus.key Focus.DOWN) (Geom.size 100.0 100.0) (Scroll.empty()) (ImeState.clone (ref ime)) box
+    assert (box_handled && box_idx == 0)
+    let nested: Node<i64> = Node.col [
+        Node.col [Node.input "in" "" $"{text}" |> Node.multiline |> Node.font_size 10.0 |> Node.pad 0.0] |> Node.width 23.0,
+    ]
+    let (nested_idx, nested_handled) = nav measure advance index_at (Focus.key Focus.DOWN) (Geom.size 100.0 100.0) (Scroll.empty()) ime nested
+    assert (nested_handled && nested_idx == 4)
+
+test "TextInput multiline Row rewrap updates measured height and sibling placement" =
+    let text = String.of_u16 (Array.init 100 (\_ -> 0x0078us))
+    let node: Node<i64> = Node.col [
+        Node.row [Node.input "in" "" text |> Node.multiline |> Node.font_size 10.0 |> Node.pad 0.0 |> Node.grow 1.0] |> Node.id "row" |> Node.width 100.0,
+        Node.col [] |> Node.id "spacer" |> Node.height 5.0,
+    ]
+    let ime = ImeState.empty()
+    let layout = node |> compute measure (ref ime) (Geom.size 200.0 300.0)
+    assert (layout.boxes[1].bounds.size.height == 81.0 && layout.boxes[1].content.height == 81.0)
+    assert (layout.boxes[3].bounds.origin.y == 81.0)
+
+test "TextInput shared soft-wrap boundaries preserve leading and trailing affinity" =
+    let text = "abcdefgh"
+    let node: Node<i64> = Node.input "in" "" $"{text}" |> Node.multiline |> Node.font_size 10.0 |> Node.width 23.0 |> Node.pad 0.0
+    let ime = ImeState.empty() |> ImeState.focus "in" $"{text}"
+    let layout = node |> compute measure (ref ime) (Geom.size 23.0 100.0)
+    let rows = ref layout.texts[0].lines
+    assert (rows.length == 2 && rows[0].end == rows[1].start)
+    let (leading, lead_bias) = index_bias index_at 10.0 (Geom.point 0.0 13.5) rows (ref text)
+    let (trailing, trail_bias) = index_bias index_at 10.0 (Geom.point 23.0 0.0) rows (ref text)
+    assert (leading == 4 && not lead_bias && trailing == 4 && trail_bias)
+    let (next, handled) = vertical advance index_at (Focus.key Focus.UP) (ref layout) (ImeState.clone (ref ime))
+    assert (handled && ImeState.caret (ref next) == 4 && next.trailing)
+    let node2: Node<i64> = Node.input "in" "" $"{text}" |> Node.multiline |> Node.font_size 10.0 |> Node.width 23.0 |> Node.pad 0.0
+    let drawn = node2 |> compute measure (ref next) (Geom.size 23.0 100.0)
+    let scene = Primitive.compile (Color.clear()) advance (ref drawn)
+    let caret = scene.quads[scene.quads.length - 1]
+    assert (caret.y == 0.0 && caret.x > 20.0)
+
+test "TextInput single-line pasted newlines stay in one fragment" =
+    let node: Node<i64> = Node.col [Node.input "in" "" "" |> Node.width 0.0 |> Node.pad 0.0]
+    let (ime, _) = ImeState.empty() |> ImeState.focus "in" "" |> ImeState.paste "a\nb"
+    let layout = node |> compute measure (ref ime) (Geom.size 100.0 100.0)
+    assert (layout.texts[0].text == "a\nb" && layout.texts[0].lines.length == 1)
+    assert (layout.texts[0].lines[0].start == 0 && layout.texts[0].lines[0].end == 3)
+
+test "TextInput ordinary text newlines stay in one measured fragment" =
+    let node: Node<i64> = Node.col [
+        Node.text "a\nb" |> Node.font_size 10.0,
+        Node.col [] |> Node.id "after" |> Node.height 5.0,
+    ]
+    let ime = ImeState.empty()
+    let layout = node |> compute measure (ref ime) (Geom.size 100.0 100.0)
+    assert (layout.texts[0].lines.length == 1 && layout.texts[0].lines[0].end == 3)
+    assert (layout.boxes[1].bounds.origin.y == 13.5)
+
+test "TextInput multiline flex growth preserves allocated height" =
+    let node: Node<i64> = Node.col [
+        Node.input "in" "" "a" |> Node.multiline |> Node.font_size 10.0 |> Node.pad 0.0 |> Node.grow 1.0,
+    ]
+    let ime = ImeState.empty()
+    let layout = node |> compute measure (ref ime) (Geom.size 100.0 200.0)
+    assert (layout.boxes[1].bounds.size.height == 200.0 && layout.texts[0].lines.length == 1)
