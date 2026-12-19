@@ -52,6 +52,8 @@ record Target {
     is_input: bool,
     behavior: Scroll.HitboxBehavior,
     click: bool,
+    front: bool,
+    layer: i64,
 } deriving (Eq, Display)
 
 /// 宣言順の対話対象と祖先経路です。
@@ -170,8 +172,8 @@ pure def bound :: ref Event -> ref Binding -> bool = \ev b ->
             if deref (Vec.at i (ref ev.contexts)) == b.context then found = true else ()
         found
 
-private pure def target :: own Id -> own string -> own string -> own KeyContext -> i64 -> i64 -> bool -> Scroll.HitboxBehavior -> bool -> Target = \fid input_id val ctx parent box is_input behavior click ->
-    Target { id: fid, input_id: input_id, value: val, context: ctx, parent: parent, box: box, is_input: is_input, behavior: behavior, click: click }
+private pure def target :: own Id -> own string -> own string -> own KeyContext -> i64 -> i64 -> bool -> Scroll.HitboxBehavior -> bool -> i64 -> Target = \fid input_id val ctx parent box is_input behavior click layer ->
+    Target { id: fid, input_id: input_id, value: val, context: ctx, parent: parent, box: box, is_input: is_input, behavior: behavior, click: click, front: layer > 0, layer: layer }
 
 private pure def input_focus :: ref Node.InputData<'msg> -> Id = \d ->
     if d.focus == "" then $"{d.id}" else $"{d.focus}"
@@ -191,20 +193,24 @@ private def has_click :: ref Vec<Node.Event<'msg>> -> bool = \events ->
         | Node.Event.Click _ -> true
         | _ -> false) events
 
-private def rec scan_node :: i64 -> own Node<'msg> -> own Registry -> (Node<'msg> * Registry) = \parent node tree ->
+private def rec scan_node :: i64 -> i64 -> i64 -> own Scroll.State -> Geom.Size -> own HashMap<string, Geom.Bounds> -> own Node<'msg> -> own Registry -> (Node<'msg> * Registry * HashMap<string, Geom.Bounds> * i64) = \parent layer next_layer scroll vp bounds node tree ->
     match node with
     | Node.Box d ->
         let idx = Vec.len (ref tree.nodes)
-        let entry = target $"{d.focus}" "" "" $"{d.context}" parent idx false d.behavior (has_click (ref d.events))
+        let entry = target $"{d.focus}" "" "" $"{d.context}" parent idx false d.behavior (has_click (ref d.events)) layer
         let mut registry = { tree with nodes = tree.nodes |> Vec.add entry }
         let mut kids = reverse d.children
         let mut children: Vec<Node<'msg>> = Vec.with_cap (Vec.len (ref kids))
+        let mut map = bounds
+        let mut next = next_layer
         while not (Vec.is_empty (ref kids)) do
             match Vec.pop_mut (ref mut kids) with
             | Maybe.Some child ->
-                let (rebuilt, next) = scan_node idx child registry
+                let (rebuilt, registry_next, next_map, next_id) = scan_node idx layer next (Scroll.clone (ref scroll)) vp map child registry
                 Vec.push rebuilt (ref mut children)
-                registry = next
+                registry = registry_next
+                map = next_map
+                next = next_id
             | Maybe.None -> ()
         let rebuilt = Node.Box (Node.BoxData {
             id: d.id,
@@ -216,20 +222,81 @@ private def rec scan_node :: i64 -> own Node<'msg> -> own Registry -> (Node<'msg
             scroll: d.scroll,
             behavior: d.behavior,
         })
-        (rebuilt, registry)
+        (rebuilt, registry, map, next)
     | Node.TextInput d ->
         let idx = Vec.len (ref tree.nodes)
-        let entry = target (input_focus (ref d)) $"{d.id}" $"{d.value}" $"{d.context}" parent idx true Scroll.HitboxBehavior.Normal (has_click (ref d.events))
-        (Node.TextInput d, { tree with nodes = tree.nodes |> Vec.add entry })
-    | Node.Empty -> (Node.Empty, tree)
-    | Node.Text d -> (Node.Text d, tree)
+        let entry = target (input_focus (ref d)) $"{d.id}" $"{d.value}" $"{d.context}" parent idx true Scroll.HitboxBehavior.Normal (has_click (ref d.events)) layer
+        (Node.TextInput d, { tree with nodes = tree.nodes |> Vec.add entry }, bounds, next_layer)
+    | Node.UniformList d ->
+        let idx = Vec.len (ref tree.nodes)
+        let entry = target "" "" "" "" parent idx false Scroll.HitboxBehavior.Normal false layer
+        let mut registry = { tree with nodes = tree.nodes |> Vec.add entry }
+        let offset = Scroll.get (ref d.id) (ref scroll)
+        let configured = Maybe.or d.height d.style.height
+        let allocated = HashMap.get $"{d.id}" (ref bounds)
+        let height = match allocated with
+                     | Maybe.Some rect -> if rect.size.height > 0.0 then rect.size.height else UniformList.height configured vp.height (parent < 0)
+                     | Maybe.None -> UniformList.height configured vp.height (parent < 0)
+        let (start, end) = UniformList.range d.count d.row offset.y height d.overscan
+        let cached = d.start == start && Vec.len (ref d.children) == end - start
+        let mut src = reverse d.children
+        let mut children: Vec<Node<'msg>> = Vec.empty()
+        let mut map = bounds
+        let mut next = next_layer
+        for i in start ..< end do
+            let child =
+                if cached then
+                    match Vec.pop_mut (ref mut src) with
+                    | Maybe.Some value -> value
+                    | Maybe.None -> d.render i
+                else
+                    d.render i
+            let (rebuilt, registry_next, next_map, next_id) = scan_node idx layer next (Scroll.clone (ref scroll)) vp map child registry
+            Vec.push rebuilt (ref mut children)
+            registry = registry_next
+            map = next_map
+            next = next_id
+        (Node.UniformList (Node.ListData {
+            id: d.id,
+            style: d.style,
+            count: d.count,
+            row: d.row,
+            height: d.height,
+            overscan: d.overscan,
+            render: d.render,
+            start: start,
+            children: children,
+        }), registry, map, next)
+    | Node.Anchored d ->
+        let mut children = d.children
+        match Vec.pop_mut (ref mut children) with
+        | Maybe.Some child ->
+            let (rebuilt, registry, map, next) = scan_node parent next_layer (next_layer + 1) scroll vp bounds child tree
+            (Node.Anchored (Node.AnchorData { anchor: d.anchor, size: d.size, children: Vec.of_array [rebuilt] }), registry, map, next)
+        | Maybe.None -> (Node.Anchored (Node.AnchorData { anchor: d.anchor, size: d.size, children: Vec.empty() }), tree, bounds, next_layer)
+    | Node.Empty -> (Node.Empty, tree, bounds, next_layer)
+    | Node.Text d -> (Node.Text d, tree, bounds, next_layer)
 
 /// ノードから宣言順の対話対象と祖先経路を取得し、ノードを再利用できる形で返します。
 def scan :: own Node<'msg> -> (Node<'msg> * Registry) = \node ->
-    scan_node (- 1) node (Registry { nodes: Vec.empty() })
+    let (rebuilt, bounds) = Flex.lists_scroll Flex.measure (Geom.size 0.0 0.0) (Scroll.empty()) (ImeState.empty()) node
+    let (out, tree, _, _) = scan_node (- 1) 0 1 (Scroll.empty()) (Geom.size 0.0 0.0) bounds rebuilt (Registry { nodes: Vec.empty() })
+    (out, tree)
+
+/// スクロール状態を反映し、仮想リストの可視行だけを対話対象へ登録します。
+def scan_scroll :: ref Scroll.State -> Geom.Size -> own Node<'msg> -> (Node<'msg> * Registry) = \scroll vp node ->
+    let (rebuilt, bounds) = Flex.lists_scroll Flex.measure vp (Scroll.clone scroll) (ImeState.empty()) node
+    let (out, tree, _, _) = scan_node (- 1) 0 1 (Scroll.clone scroll) vp bounds rebuilt (Registry { nodes: Vec.empty() })
+    (out, tree)
+
+/// 計測関数と IME 状態を共有して、可視リスト行を対話対象へ登録します。
+def scan_metric :: own (f64 -> ref string -> Geom.Size) -> Geom.Size -> own Scroll.State -> own ImeState -> own Node<'msg> -> (Node<'msg> * Registry) = \mfn vp scroll ime node ->
+    let (rebuilt, bounds) = Flex.lists_scroll mfn vp (Scroll.clone (ref scroll)) ime node
+    let (out, tree, _, _) = scan_node (- 1) 0 1 scroll vp bounds rebuilt (Registry { nodes: Vec.empty() })
+    (out, tree)
 
 private pure def copy_target :: ref Target -> Target = \t ->
-    target $"{t.id}" $"{t.input_id}" $"{t.value}" $"{t.context}" t.parent t.box t.is_input t.behavior t.click
+    target $"{t.id}" $"{t.input_id}" $"{t.value}" $"{t.context}" t.parent t.box t.is_input t.behavior t.click t.layer
 
 /// 指定 ID の対象を返します。入力欄の既存 ID もフォーカス ID として使えます。
 pure def get :: ref Id -> ref Registry -> Maybe<Target> = \fid tree ->
@@ -274,25 +341,36 @@ pure def tab :: bool -> ref Id -> ref Registry -> Maybe<Target> = \back fid tree
 
 /// 座標にある最前面の対話対象を返します。クリップ済み矩形と非対話ブロッカーを照会します。
 def hit :: Geom.Point -> own (i64 -> Maybe<Geom.Bounds>) -> ref Registry -> Maybe<Target> = \pt bounds tree ->
-    let mut i = Vec.len (ref tree.nodes)
     let mut found: Maybe<Target> = Maybe.None
-    let mut done = false
-    while i > 0 && not done do
-        i -= 1
+    let mut blocked = false
+    let mut last = 0
+    for i in 0 ..< Vec.len (ref tree.nodes) do
         let t = Vec.at i (ref tree.nodes)
-        match bounds t.box with
-        | Maybe.Some b ->
-            if b |> Geom.contains pt then
-                if t.id != "" then
-                    found = Maybe.Some (copy_target t)
-                    done = true
-                elif Scroll.blocks false t.behavior || t.click then
-                    done = true
-                else
-                    ()
+        if t.layer > last then last = t.layer else ()
+    for pass in 0 ..< last + 1 do
+        let layer = last - pass
+        let mut i = Vec.len (ref tree.nodes)
+        let mut done = false
+        while i > 0 && not done && not blocked && found == Maybe.None do
+            i -= 1
+            let t = Vec.at i (ref tree.nodes)
+            if t.layer == layer then
+                match bounds t.box with
+                | Maybe.Some b ->
+                    if b |> Geom.contains pt then
+                        if t.id != "" then
+                            found = Maybe.Some (copy_target t)
+                            done = true
+                        elif Scroll.blocks false t.behavior || t.click then
+                            done = true
+                        else
+                            ()
+                    else
+                        ()
+                | Maybe.None -> ()
             else
                 ()
-        | Maybe.None -> ()
+        if layer > 0 && done && found == Maybe.None then blocked = true else ()
     found
 
 /// 対象へフォーカスを移し、入力欄以外では IME 状態を空にします。
@@ -443,6 +521,25 @@ private def rec route :: ref Vec<i64> -> ref Event -> ref mut i64 -> ref mut boo
             fire ev bubble stopped handled messages
         else
             ()
+    | Node.UniformList d ->
+        let current = deref idx
+        deref idx = current + 1
+        let (start, end) = UniformList.range d.count d.row 0.0 d.height d.overscan
+        let cached = Vec.len (ref d.children) > 0
+        let mut src = reverse d.children
+        if cached then
+            while not (Vec.is_empty (ref src)) do
+                match Vec.pop_mut (ref mut src) with
+                | Maybe.Some child -> route indices ev idx stopped handled messages child
+                | Maybe.None -> ()
+        else
+            for i in start ..< end do
+                route indices ev idx stopped handled messages (d.render i)
+    | Node.Anchored d ->
+        let mut children = d.children
+        match Vec.pop_mut (ref mut children) with
+        | Maybe.Some child -> route indices ev idx stopped handled messages child
+        | Maybe.None -> ()
     | _ -> ()
 
 private def route_key :: bool -> Key -> ref Id -> ref Registry -> own Node<'msg> -> Outcome<'msg> = \marked k fid tree node ->
@@ -463,9 +560,7 @@ def dispatch :: bool -> Key -> ref Id -> own Node<'msg> -> Outcome<'msg> = \mark
     let (rebuilt, tree) = scan node
     route_key marked k fid (ref tree) rebuilt
 
-/// キーを送信し、未処理の Tab は宣言順へ移動します。IME 未確定中は両方を抑止します。
-def press :: Key -> own Id -> own ImeState -> own Node<'msg> -> KeyResult<'msg> = \k fid ime node ->
-    let (rebuilt, tree) = scan node
+private def press_tree :: Key -> own Id -> own ImeState -> own Node<'msg> -> own Registry -> KeyResult<'msg> = \k fid ime rebuilt tree ->
     let marked = ImeState.is_marked (ref ime)
     let (current, synced) = if marked then (fid, ime) else sync (ref tree) fid ime
     let out = route_key marked k (ref current) (ref tree) rebuilt
@@ -489,6 +584,20 @@ def press :: Key -> own Id -> own ImeState -> own Node<'msg> -> KeyResult<'msg> 
             (next_ime, false)
     let outcome = if traversed || edited then { out with handled = true } else out
     KeyResult { focus: next, ime: edited_ime, outcome: outcome }
+
+/// キーを送信し、未処理の Tab は宣言順へ移動します。IME 未確定中は両方を抑止します。
+def press :: Key -> own Id -> own ImeState -> own Node<'msg> -> KeyResult<'msg> = \k fid ime node ->
+    let (rebuilt, tree) = scan node
+    press_tree k fid ime rebuilt tree
+
+/// 現在のスクロール位置で可視行を確定し、キー配送とフォーカス移動を行います。
+def press_scroll :: own Scroll.State -> Geom.Size -> Key -> own Id -> own ImeState -> own Node<'msg> -> KeyResult<'msg> = \scroll vp k fid ime node ->
+    press_metric Flex.measure scroll vp k fid ime node
+
+/// 計測関数を共有して可視行を確定し、キー配送とフォーカス移動を行います。
+def press_metric :: own (f64 -> ref string -> Geom.Size) -> own Scroll.State -> Geom.Size -> Key -> own Id -> own ImeState -> own Node<'msg> -> KeyResult<'msg> = \mfn scroll vp k fid ime node ->
+    let (rebuilt, tree) = scan_metric mfn vp scroll (ImeState.clone (ref ime)) node
+    press_tree k fid ime rebuilt tree
 
 private pure def sample :: Node<i64> =
     Node.col [
@@ -518,6 +627,22 @@ test "focus scan tab order and stable explicit ids" =
     | Maybe.None -> assert false
     let (fid, ime) = sync (ref tree) "two" (ImeState.empty())
     assert (fid == "two" && ime.focused_id == "second")
+
+test "UniformList root focus registry uses allocated viewport height" =
+    let node: Node<i64> = Node.list "list" 100000 20.0 60.0 0 (\i -> Node.button $"row-{i}" "R" i)
+    let (_, tree) = scan_scroll (ref (Scroll.empty())) (Geom.size 100.0 100.0) node
+    assert (Vec.len (ref tree.nodes) == 6)
+    assert (get (ref "row-4") (ref tree) != Maybe.None)
+
+test "UniformList numeric focus layers descend and reverse declaration within a layer" =
+    let low = Target { id: "low", input_id: "", value: "", context: "", parent: -1, box: 0, is_input: false, behavior: Scroll.HitboxBehavior.Normal, click: true, front: true, layer: 1 }
+    let first = Target { id: "first", input_id: "", value: "", context: "", parent: -1, box: 1, is_input: false, behavior: Scroll.HitboxBehavior.Normal, click: true, front: false, layer: 2 }
+    let last = Target { id: "last", input_id: "", value: "", context: "", parent: -1, box: 2, is_input: false, behavior: Scroll.HitboxBehavior.Normal, click: true, front: false, layer: 2 }
+    let tree = Registry { nodes: Vec.of_array [low, first, last] }
+    let found = hit (Geom.point 10.0 10.0) (\_ -> Maybe.Some (Geom.bounds 0.0 0.0 20.0 20.0)) (ref tree)
+    match found with
+    | Maybe.Some t -> assert (t.id == "last" && t.layer == 2)
+    | Maybe.None -> assert false
 
 test "focus key capture bubble stop and context matching" =
     let node: Node<i64> =
