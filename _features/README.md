@@ -13,7 +13,7 @@
 
 | ID | チケット | 優先度 | 規模 | 依存 | 状態 |
 | --- | --- | --- | --- | --- | --- |
-| FW01 | [Wave 1: Phase 2・3 の機能を macOS で実装し、Windows・Linux のバックエンドへ広げる（`PX01`・`F05`〜`F16` の一括実装）](FW01-wave1-phase2-3-features-and-windows-linux-backends.md) | P1 | XL | PX01, F05〜F16 | todo |
+| FW01 | [Wave 1: Phase 2・3 の機能を macOS で実装し、Windows・Linux のバックエンドへ広げる（`PX01`・`F05`〜`F16` の一括実装）](_completed/FW01-wave1-phase2-3-features-and-windows-linux-backends.md) | P1 | XL | PX01, F05〜F16 | done（F12〜F15 は環境待ち） |
 
 ## Phase 1: 最小縦断スライス（macOS カウンター＋日本語単行入力）
 
@@ -36,19 +36,21 @@
 
 | ID | チケット | 優先度 | 規模 | 依存 | 状態 |
 | --- | --- | --- | --- | --- | --- |
-| F08 | [複数行 TextInput・範囲選択・システムクリップボード連携](F08-multiline-text-input-and-clipboard.md) | P2 | M | F05, F06 | todo |
-| F09 | [固定行高 UniformList 仮想スクロールと Anchored ポップオーバー配置](F09-uniform-list-and-anchored-overlay.md) | P2 | M | F06 | todo |
-| F10 | [Shadow・Underline・Path・画像 Sprite とアニメーション補間](F10-extended-scene-primitives-and-animation.md) | P2 | L | F03, F07 | todo |
+| F08 | [複数行 TextInput・範囲選択・システムクリップボード連携](_completed/F08-multiline-text-input-and-clipboard.md) | P2 | M | F05, F06 | done |
+| F09 | [固定行高 UniformList 仮想スクロールと Anchored ポップオーバー配置](_completed/F09-uniform-list-and-anchored-overlay.md) | P2 | M | F06 | done |
+| F10 | [Shadow・Underline・Path・画像 Sprite とアニメーション補間](_completed/F10-extended-scene-primitives-and-animation.md) | P2 | L | F03, F07 | done |
 
 ## Phase 5: マルチプラットフォーム展開（Windows / Linux）
 
-> Phase 4 のキャッシュ最適化は [_performances/PX01](../_performances/PX01-frame-and-alloc-benchmarks.md) の計測結果に基づいて必要な施策のみ起票します。`F11` は Tsuzuri 本体のターゲット別ソース選択・条件付きコンパイル機能（`E31`・`E32`）の完了後に着手します。
+> Phase 4 のキャッシュ最適化は [_performances/PX01](../_performances/_completed/PX01-frame-and-alloc-benchmarks.md) の計測結果に基づいて必要な施策のみ起票します。`F11` は Tsuzuri 本体のターゲット別ソース選択・条件付きコンパイル機能（`E31`・`E32`）を使います。
 
 | ID | チケット | 優先度 | 規模 | 依存 | 状態 |
 | --- | --- | --- | --- | --- | --- |
-| F11 | [マルチプラットフォーム `[sources]` 分離・`@cfg` バックエンド接続・Windows E2E 基盤](F11-multiplatform-sources-and-backend-dispatch.md) | P2 | S | F04（＋Tsuzuri E31, E32） | todo |
-| F12 | [Win32 ウィンドウ管理・Direct3D 11 Quad / クリップ描画・メインスレッド通知の実装](F12-windows-win32-window-and-d3d11-quad.md) | P3 | M | F06, F07, F11 | todo |
-| F13 | [DirectWrite テキスト計測・グリフアトラスと Direct3D 11 Sprite 描画の実装](F13-windows-directwrite-glyph-atlas-and-sprite.md) | P3 | M | F12 | todo |
-| F14 | [Windows IMM32 日本語 IME・システムクリップボード・counter_ime 統合](F14-windows-imm32-ime-and-clipboard.md) | P3 | M | F05, F08, F13 | todo |
-| F15 | [Windows 拡張 Scene プリミティブ HLSL シェーダと VSync アニメーション対応](F15-windows-extended-primitives-and-animation.md) | P3 | M | F10, F13 | todo |
-| F16 | [Linux バックエンド（Wayland/X11・Vulkan・HarfBuzz/FreeType・text-input-v3）](F16-linux-wayland-vulkan-ime.md) | P3 | L | F05, F06, F07, F08, F10, F11 | todo |
+| F11 | [マルチプラットフォーム `[sources]` 分離・`@cfg` バックエンド接続・Windows E2E 基盤](_completed/F11-multiplatform-sources-and-backend-dispatch.md) | P2 | S | F04（＋Tsuzuri E31, E32） | done |
+| F12 | [Win32 ウィンドウ管理・Direct3D 11 Quad / クリップ描画・メインスレッド通知の実装](F12-windows-win32-window-and-d3d11-quad.md) | P3 | M | F06, F07, F11 | blocked |
+| F13 | [DirectWrite テキスト計測・グリフアトラスと Direct3D 11 Sprite 描画の実装](F13-windows-directwrite-glyph-atlas-and-sprite.md) | P3 | M | F12 | blocked |
+| F14 | [Windows IMM32 日本語 IME・システムクリップボード・counter_ime 統合](F14-windows-imm32-ime-and-clipboard.md) | P3 | M | F05, F08, F13 | blocked |
+| F15 | [Windows 拡張 Scene プリミティブ HLSL シェーダと VSync アニメーション対応](F15-windows-extended-primitives-and-animation.md) | P3 | M | F10, F13 | blocked |
+| F16 | [Linux バックエンド（Wayland/X11・Vulkan・HarfBuzz/FreeType・text-input-v3）](_completed/F16-linux-wayland-vulkan-ime.md) | P3 | L | F05, F06, F07, F08, F10, F11 | done |
+
+Windows の実 VM はロックされ、利用者が不在のためネイティブ E2E を再開できません。`F12` の実装は warm worktree に未コミットで保留し、`F13`〜`F15` は依存停止としています。再開条件は [FW01](_completed/FW01-wave1-phase2-3-features-and-windows-linux-backends.md) に記録しています。

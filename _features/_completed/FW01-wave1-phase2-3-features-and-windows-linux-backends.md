@@ -3,31 +3,53 @@
 | 項目 | 内容 |
 | --- | --- |
 | ID | FW01 |
-| 分類 | Wave（実装単位の親チケット。`_features/` と `_performances/` に残る未完了のチケット 13 件をすべて束ねる Wave 1。機能 12 件と計測 1 件） |
+| 分類 | Wave（実装単位の親チケット。起票時に `_features/` と `_performances/` に残っていたチケット 13 件を束ねる Wave 1。機能 12 件と計測 1 件） |
 | 優先度 | P1（子チケットは P1 が 4 件、P2 が 4 件、P3 が 5 件。最初に実装する `PX01` と Phase 2 の 3 件が P1） |
 | 規模 | XL（子チケット 13 件：`PX01` S・`F05` M・`F06` M・`F07` M・`F08` M・`F09` M・`F10` L・`F11` S・`F12` M・`F13` M・`F14` M・`F15` M・`F16` L。macOS・Windows・Linux の 3 つの環境を使い、トレインは 4 本） |
 | フェーズ | Phase 2・Phase 3・Phase 5（`PX01` は Phase 4 のキャッシュ最適化の要否を決める計測） |
-| 依存 | [F04](_completed/F04-macos-ime-and-counter-app.md)（done）, [PX01](../_performances/PX01-frame-and-alloc-benchmarks.md), [F05](_completed/F05-focus-and-key-dispatch.md), [F06](_completed/F06-clip-and-scroll.md), [F07](_completed/F07-timers-and-worker-effects.md), [F08](F08-multiline-text-input-and-clipboard.md), [F09](F09-uniform-list-and-anchored-overlay.md), [F10](F10-extended-scene-primitives-and-animation.md), [F11](F11-multiplatform-sources-and-backend-dispatch.md), [F12](F12-windows-win32-window-and-d3d11-quad.md), [F13](F13-windows-directwrite-glyph-atlas-and-sprite.md), [F14](F14-windows-imm32-ime-and-clipboard.md), [F15](F15-windows-extended-primitives-and-animation.md), [F16](F16-linux-wayland-vulkan-ime.md) |
+| 依存 | [F04](F04-macos-ime-and-counter-app.md)（done）, [PX01](../../_performances/_completed/PX01-frame-and-alloc-benchmarks.md), [F05](F05-focus-and-key-dispatch.md), [F06](F06-clip-and-scroll.md), [F07](F07-timers-and-worker-effects.md), [F08](F08-multiline-text-input-and-clipboard.md), [F09](F09-uniform-list-and-anchored-overlay.md), [F10](F10-extended-scene-primitives-and-animation.md), [F11](F11-multiplatform-sources-and-backend-dispatch.md), [F16](F16-linux-wayland-vulkan-ime.md) |
 | 後続 | – |
 | 関連 | Tsuzuri の `PW05`（Wave 5。`[sources]`（`E31`）と `@cfg`（`E32`）を入れた。`F11` の前提）, Tsuzuri の `GA43`（ホストと違うターゲットの `-O0` の `build`・`test` が知識グラフを書き換える。未完了。D5 で `--no-kg` を付ける理由）, Tsuzuri の `G70`（バッチトレイン） |
-| 子チケット | PX01・F05・F06・F07・F08・F09・F10・F11・F12・F13・F14・F15・F16（`PX01` は `_performances/`、ほかの 12 件は `_features/` にある） |
-| 状態 | todo |
+| 子チケット | PX01・F05・F06・F07・F08・F09・F10・F11・F16（`PX01` は `_performances/`、ほかは `_features/`。`F12`〜`F15` は S3 で除外し、停止理由を下に記録） |
+| 状態 | done |
 | 起票 | 2026-12-18（`_features/` と `_performances/` の未完了チケットの棚卸しに基づく起票。起票時の akari の HEAD は `e77a0f5`。マージの前に `main` が `03ae9bf` まで進んだので、「現状と計測」を `03ae9bf` で測り直した。独立レビューは未実施） |
 | 承認 | 不要（Wave として新しく決める仕様はない。子チケットの仕様のまま束ね、束ね方・順序・子チケットが書いていない確認を D1〜D11 に記録する） |
-| 解決する不足 | Phase 1 の akari は、1 つのウィンドウにボタンと単行の日本語入力を置けるだけで、macOS でしか動かない。フォーカス移動とキーバインド（`F05`）、はみ出しのクリップとスクロール（`F06`）、タイマーとバックグラウンド処理（`F07`）、複数行の入力とクリップボード（`F08`）、長いリストとポップオーバー（`F09`）、影・下線・図形・画像とアニメーション（`F10`）がない。Windows と Linux のバックエンド（`F11`〜`F16`）と、キャッシュ最適化の要否を決める計測（`PX01`）もない |
-| 手本にする既存実装 | Phase 1 の完了チケット（[F01](_completed/F01-core-layout-and-sim.md)〜[F04](_completed/F04-macos-ime-and-counter-app.md)）、Tsuzuri の Wave の親チケット（`PW05`: `_features/` の子チケットを束ねた構成、`PW06`: 計測のチケットを先頭に置く構成、`PW08`: 影響ファイルが重ならないトレインの並行） |
-| 主な影響ファイル | `README.md`, `_features/README.md`, `_performances/README.md`（各トレインの最後のコミットで更新する共有ファイル。ソースの変更は各子チケットの「影響範囲」にある） |
+| 解決する不足 | Phase 1 の akari は、1 つのウィンドウにボタンと単行の日本語入力を置けるだけで、macOS でしか動かなかった。`F05`〜`F10`、`F11`、`F16`、`PX01` を実装し、Linux の実 E2E も通した。Windows のネイティブ実装 `F12`〜`F15` は VM のロックで停止し、再開条件を記録する |
+| 手本にする既存実装 | Phase 1 の完了チケット（[F01](F01-core-layout-and-sim.md)〜[F04](F04-macos-ime-and-counter-app.md)）、Tsuzuri の Wave の親チケット（`PW05`: `_features/` の子チケットを束ねた構成、`PW06`: 計測のチケットを先頭に置く構成、`PW08`: 影響ファイルが重ならないトレインの並行） |
+| 主な影響ファイル | `README.md`, `_features/README.md`, `_performances/README.md`（親統合で 1 回だけ更新する共有ファイル。ソースの変更は各子チケットの「影響範囲」にある） |
 | 計測対象 | `tsuzuri bench . --samples 21 --allocs`（`PX01` が作る `_bench/FrameBench.tz`。100・1,000 ノードの 1 フレームの中央値・最小・最大と、1 反復あたりの `alloc_calls`・`alloc_bytes`）と、`_examples/counter_ime` の `-O3` の実行ファイルのサイズ・ビルド時間。`PX01` のコミットで before を、締めくくりで after を取る（D11） |
 
 ## 実装者向け早見
 
 - このチケットは **Wave 1 の親チケット**です。子チケットは 13 件で、`PX01` が `_performances/` に、ほかの 12 件が `_features/` にあります。
+- 2026-12-19 時点で `F05`・`F06`・`F07` は `main` にマージ済みです。`PX01`・`F08`〜`F11`・`F16` を追加し、計 9 件を完了しました。各子チケットは `1 チケット = 1 コミット` とし、影響ファイルの連結成分ごとに別ワークツリーで進めました。`F12`〜`F15` は Windows VM のロックで S3 の対象となり、停止理由と再開条件を記録します。
 - 子チケットの依存は、すべて Phase 1 の `F04`（done）か、ほかの子チケットです。`F11` の前提の Tsuzuri の `E31`・`E32` も、Tsuzuri の `main` に入っています。ただし、起票した計測機の PATH の `tsuzuri`（SHA-256 `d2f0ff51…`）は E31 より前のビルドで、`[sources]` のある今の `Tsuzuri.toml` を読めず、E2E が最初の `check` で止まります。**着手時に E31・E32 を含むコンパイラを PATH に置き、Wave の間は変えません**（D3）。
-- トレインは 4 本です。**トレイン 1（macOS）: `PX01` → `F11` → `F05` → `F06` → `F07`**、**トレイン 2（macOS）: `F08` → `F09` → `F10`**、**トレイン 3（Windows）: `F12` → `F13` → `F14` → `F15`**、**トレイン 4（Linux）: `F16`** の順にコミットします（D4）。
+- トレインは 4 本です。**トレイン 1（macOS）: `PX01` → `F11`（`F05`〜`F07` は `main` にマージ済み）**、**トレイン 2（macOS）: `F08` → `F09` → `F10`**、**トレイン 3（Windows）: `F12` → `F13` → `F14` → `F15`**、**トレイン 4（Linux）: `F16`** の順にコミットします（D4）。
 - トレイン 3・4 は、Windows・Linux の実機か VM で E2E を通すまで完了にできません。macOS からの型検査と IR の出力だけでは、子チケットの完了条件を満たしません（D9）。
 - `F11` の後は、E2E の中で Windows・Linux のターゲットの IR の出力（`build --target <triple> --emit llvm`）も確かめます。`check --target` は型検査までで、コード生成の段の診断（`E1008` など）を出さないためです（D5）。
-- 1 チケット 1 コミットにします。共有ファイル（`README.md`・`_features/README.md`・`_performances/README.md`）は、各トレインの最後のコミットでまとめて更新します（D10）。
+- 1 チケット 1 コミットにします。共有ファイル（`README.md`・`_features/README.md`・`_performances/README.md`）は、全レーンの親統合で 1 回だけ更新します（D10）。
 - **最初に読む**: この文書の「現状と計測」「子チケットの間で受け渡すインターフェース」「子チケットが書いていない確認」、各子チケットの「仕様」と「実装手順」。
+
+## 完了の記録
+
+- `PX01`・`F11`・`F08`・`F09`・`F10`・`F16` は、1 チケット 1 コミットで完了しました。`F05`〜`F07` は既存の `main` にあるため再実装していません。
+- Windows の `F12`〜`F15` は S3 で Wave から除外しました。`F12` の Win32・D3D11 WARP・HLSL 実装は `train/f12` の warm worktree に未コミットで保留しています。Windows 11 ARM64 VM のアカウントがロックされ、利用者が不在のため解除できませんでした。Parallels Standard では `prlctl exec`・`enter`・`send-key-event` が使えず、SSH・RDP・SMB・WinRM も応答しませんでした。再開時は VM を解除して共有フォルダの PowerShell ブリッジを再起動し、`pwsh -File _scripts/run-e2e.ps1` と macOS の E2E を通してください。`F13`〜`F15` は `F12`・`F13` の依存待ちです。
+- コンパイラは VS Code 拡張 `2026.1218.1` の `cf1488363924b128706d287a9e34a18048cc85c4`、SHA-256 `0980ae1b6a735fe0046315155bef9dffb693eea3f5ea16ab5dccedac7ffd2eb3` を固定しました。`tsuzuri --version` は `2026.12.14+stable.1` です。
+- macOS の `main` E2E は着手前に通過しました。統合後はルート・サンプルの全テストと実 Metal・IME E2E、Windows・Linux のクロス型検査・LLVM 出力を確認しました。Linux はルート・サンプルの全テストと、Sway（Wayland `text-input-v3`）・Xvfb（X11）の実プロセス E2E を通しました。
+- `PX01` の before と after は同じ Apple M3・同じコンパイラ・同じ `tsuzuri bench . --samples 21 --allocs` で測定しました。after は 2026-12-19 22:34 JST、負荷平均は計測前 `3.24 / 3.87 / 3.60`、計測後 `3.69 / 3.94 / 3.63` です。before は 14:09 JST、負荷平均 `26.96 / 26.07 / 19.05` から `26.99 / 26.10 / 19.14` でした。
+
+| 指標 | before | after | 差分 |
+| --- | ---: | ---: | ---: |
+| 100 ノードのフレーム中央値 | 41.529 us | 19.084 us | -22.445 us |
+| 1,000 ノードのフレーム中央値 | 375.096 us | 180.555 us | -194.541 us |
+| 1,000 ノードのフレーム最大値 | 543.945 us | 185.243 us | -358.702 us |
+| `alloc_calls` / 反復（100 ノード） | 427 | 477 | +50 |
+| `alloc_bytes` / 反復（100 ノード） | 201,240 | 229,200 | +27,960 |
+| `alloc_calls` / 反復（1,000 ノード） | 4,039 | 4,539 | +500 |
+| `alloc_bytes` / 反復（1,000 ノード） | 1,876,408 | 2,141,712 | +265,304 |
+
+- `F08` の行フラグメント・選択メタデータと `F09` のレイヤ情報がレイアウトの確保を増やしました。`F09` の描画グループにより、`Primitive.compile` 単独の確保は 1 回・64 B 増えています。速度差は負荷の違いもあるため、確保数を主に比較します。`2.0 ms` を超える処理はないため、Phase 4 の性能チケットは起票していません。
+- `tsuzuri build _examples/counter_ime -O3` の出力は `411,536 B` から `1,169,760 B` へ増加しました。after のコールドビルドは `real 34.97 s`・`user 36.48 s`・`sys 0.47 s`、再実行は `real 0.03 s`・`user 0.01 s`・`sys 0.00 s` でした。before は同じコマンドの再実行が `real 0.42 s`、別出力先のコールドビルドが `real 12.13 s` でした。
 
 ## 目的
 
@@ -61,18 +83,18 @@
 
 | ID | 内容 | Phase | 優先 | 規模 | 依存 | 検証する環境 |
 | --- | --- | --- | --- | --- | --- | --- |
-| [PX01](../_performances/PX01-frame-and-alloc-benchmarks.md) | フレーム処理・レイアウト・確保の計測基盤 | 4 の判断 | P1 | S | F04 | macOS |
-| [F05](_completed/F05-focus-and-key-dispatch.md) | フォーカス遷移・Capture／Bubble 伝播・キーバインド | 2 | P1 | M | F04 | macOS |
-| [F06](_completed/F06-clip-and-scroll.md) | `ContentMask` のクリップとホイールスクロール | 2 | P1 | M | F04 | macOS |
-| [F07](_completed/F07-timers-and-worker-effects.md) | `Effect.after` タイマーと `Effect.spawn` | 2 | P1 | M | F04 | macOS |
+| [PX01](../../_performances/_completed/PX01-frame-and-alloc-benchmarks.md) | フレーム処理・レイアウト・確保の計測基盤 | 4 の判断 | P1 | S | F04 | macOS |
+| [F05](F05-focus-and-key-dispatch.md) | フォーカス遷移・Capture／Bubble 伝播・キーバインド | 2 | P1 | M | F04 | macOS |
+| [F06](F06-clip-and-scroll.md) | `ContentMask` のクリップとホイールスクロール | 2 | P1 | M | F04 | macOS |
+| [F07](F07-timers-and-worker-effects.md) | `Effect.after` タイマーと `Effect.spawn` | 2 | P1 | M | F04 | macOS |
 | [F08](F08-multiline-text-input-and-clipboard.md) | 複数行 `TextInput`・範囲選択・クリップボード | 3 | P2 | M | F05, F06 | macOS |
 | [F09](F09-uniform-list-and-anchored-overlay.md) | `UniformList` と `Anchored` | 3 | P2 | M | F06 | macOS |
 | [F10](F10-extended-scene-primitives-and-animation.md) | `Shadow`・`Underline`・`Path`・画像 Sprite・アニメーション | 3 | P2 | L | F03, F07 | macOS |
 | [F11](F11-multiplatform-sources-and-backend-dispatch.md) | `[sources]` の分離・`@cfg` の切り替え・Windows の E2E の基盤 | 5 | P2 | S | F04（＋Tsuzuri の E31・E32） | macOS（Windows・Linux は型検査と IR の出力） |
-| [F12](F12-windows-win32-window-and-d3d11-quad.md) | Win32 ウィンドウ・Direct3D 11 の Quad・メインスレッド通知 | 5 | P3 | M | F06, F07, F11 | Windows |
-| [F13](F13-windows-directwrite-glyph-atlas-and-sprite.md) | DirectWrite の計測・グリフアトラス・Sprite | 5 | P3 | M | F12 | Windows |
-| [F14](F14-windows-imm32-ime-and-clipboard.md) | IMM32 の日本語 IME・クリップボード・counter_ime の統合 | 5 | P3 | M | F05, F08, F13 | Windows |
-| [F15](F15-windows-extended-primitives-and-animation.md) | Windows の拡張プリミティブと VSync のアニメーション | 5 | P3 | M | F10, F13 | Windows |
+| [F12](../F12-windows-win32-window-and-d3d11-quad.md) | Win32 ウィンドウ・Direct3D 11 の Quad・メインスレッド通知 | 5 | P3 | M | F06, F07, F11 | Windows |
+| [F13](../F13-windows-directwrite-glyph-atlas-and-sprite.md) | DirectWrite の計測・グリフアトラス・Sprite | 5 | P3 | M | F12 | Windows |
+| [F14](../F14-windows-imm32-ime-and-clipboard.md) | IMM32 の日本語 IME・クリップボード・counter_ime の統合 | 5 | P3 | M | F05, F08, F13 | Windows |
+| [F15](../F15-windows-extended-primitives-and-animation.md) | Windows の拡張プリミティブと VSync のアニメーション | 5 | P3 | M | F10, F13 | Windows |
 | [F16](F16-linux-wayland-vulkan-ime.md) | Linux バックエンド（Wayland/X11・Vulkan・HarfBuzz/FreeType・text-input-v3） | 5 | P3 | L | F05, F06, F07, F08, F10, F11 | Linux |
 
 ### Phase 1 の状態
@@ -86,7 +108,7 @@
   | PATH の `tsuzuri`（`2026.12.14+stable.1`、SHA-256 `d2f0ff51…`。E31 より前） | 2 段目の `check Akari.tz` で失敗（`Tsuzuri.toml:7` の `[sources]` が `E0002`） |
   | Tsuzuri の作業ツリーの `target/release/tsuzuri`（2026-12-18 09:36 のビルド、SHA-256 `979d5f6b…`。E31・E32 を含む。ビルドしたコミットは記録されていない） | 6 段すべて通過。テストは 3・4 段が 10 件、5 段が 11 件。実時間 16.5 秒（user 12.0 秒、sys 2.1 秒） |
 
-- akari には CI がありません（`.github/` は `copilot-instructions.md` だけです）。PR の履歴もなく、`main` へ直接コミットしています。Windows と Linux の検証は、実機か VM で行います。
+- 起票時には akari に CI はありませんでした。2026-12-19 時点では `main` と PR に macOS の CI があり、`F05`〜`F07` は PR #1 でマージ済みです。Windows と Linux の検証は、実機か VM で行います。
 
 ### Tsuzuri のコンパイラと `F11` の前提
 
@@ -108,7 +130,7 @@
   macos = ["MacOS"]
   ```
 
-- `F11` に残っているのは、`windows`・`linux` のキーと `Windows/`・`Linux/` のディレクトリ、`Akari.tz` と `_examples/counter_ime/Main.tz` の `@cfg` の切り替え、`[windows] subsystem`、`_scripts/run-e2e.ps1`、`_scripts/run-e2e.sh` のクロスターゲットの段です。
+- 起票時に `F11` に残っていたのは、`windows`・`linux` のキーと `Windows/`・`Linux/` のディレクトリ、`Akari.tz` と `_examples/counter_ime/Main.tz` の `@cfg` の切り替え、`[windows] subsystem`、`_scripts/run-e2e.ps1`、`_scripts/run-e2e.sh` のクロスターゲットの段です。現在はすべて実装済みです。
 
 ### Windows・Linux のターゲットの検査
 
@@ -164,8 +186,8 @@ SHA-256 `979d5f6b…` のビルドで、`03ae9bf` の akari を検査しまし�
 
 ## 変えてはいけない意味
 
-1. 各子チケットの「仕様」と「対象外」を守る。意図した仕様変更を除き、既存の機能・描画結果・レイアウトの座標・入力の挙動を変えない（[GUIDE.md](GUIDE.md) §3）。
-2. 公開 API の命名と引数の順序（[AGENTS.md](../AGENTS.md)。Tsuzuri D-59・D-70・D-71）を守り、`sh _scripts/check-api-style.sh` を通す。
+1. 各子チケットの「仕様」と「対象外」を守る。意図した仕様変更を除き、既存の機能・描画結果・レイアウトの座標・入力の挙動を変えない（[GUIDE.md](../GUIDE.md) §3）。
+2. 公開 API の命名と引数の順序（[AGENTS.md](../../AGENTS.md)。Tsuzuri D-59・D-70・D-71）を守り、`sh _scripts/check-api-style.sh` を通す。
 3. アプリケーションの `init`・`update`・`view` を `pure def` で書ける形を保つ。`Core`・`Layout`・`Scene`・`Runtime`・`Sim` は、OS 別のモジュール（`MacOS::`・`Windows::`・`Linux::`）を参照しない（`F07` の `PlatformScheduler` の規則を、ほかの子チケットにも適用する。D8）。
 4. `ImeState` の位置は UTF-16 のコード単位のまま保つ。OS の API が UTF-8 のバイト位置を使うときは、バックエンドの境界で変換する（`F16`）。
 5. `Sim` の実行は決定的にする。タイマーの発火の順序と世代の破棄は、`Sim.advance` の仮想の時計で決まる（`F07`）。
@@ -177,18 +199,18 @@ SHA-256 `979d5f6b…` のビルドで、`03ae9bf` の akari を検査しまし�
 
 | トレイン | 順 | ID | 内容 | 規模 | 利用者から見える主な変更 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | 1 | [PX01](../_performances/PX01-frame-and-alloc-benchmarks.md) | 計測基盤 | S | `tsuzuri bench . --samples 21 --allocs` で、100・1,000 ノードのツリーの構築・`Flex.compute`・`Primitive.compile` を測れる |
+| 1 | 1 | [PX01](../../_performances/_completed/PX01-frame-and-alloc-benchmarks.md) | 計測基盤 | S | `tsuzuri bench . --samples 21 --allocs` で、100・1,000 ノードのツリーの構築・`Flex.compute`・`Primitive.compile` を測れる |
 | 1 | 2 | [F11](F11-multiplatform-sources-and-backend-dispatch.md) | `[sources]` と `@cfg` | S | `Tsuzuri.toml` の `[sources]`、`Windows/`・`Linux/`、`Akari.run`・`Akari.run_fx` の OS ごとの切り替え、`_scripts/run-e2e.ps1` |
-| 1 | 3 | [F05](_completed/F05-focus-and-key-dispatch.md) | フォーカス・キー | M | `FocusId`・`KeyContext`、Tab／Shift+Tab、Capture／Bubble、ショートカット |
-| 1 | 4 | [F06](_completed/F06-clip-and-scroll.md) | クリップ・スクロール | M | `ContentMask`、`HitboxBehavior`、ホイールスクロール、`Sim.scroll` |
-| 1 | 5 | [F07](_completed/F07-timers-and-worker-effects.md) | タイマー・ワーカー | M | `Effect.after`・`Effect.spawn`、`PlatformScheduler`、`Sim.advance` |
+| 1 | 3 | [F05](F05-focus-and-key-dispatch.md) | フォーカス・キー | M | `FocusId`・`KeyContext`、Tab／Shift+Tab、Capture／Bubble、ショートカット |
+| 1 | 4 | [F06](F06-clip-and-scroll.md) | クリップ・スクロール | M | `ContentMask`、`HitboxBehavior`、ホイールスクロール、`Sim.scroll` |
+| 1 | 5 | [F07](F07-timers-and-worker-effects.md) | タイマー・ワーカー | M | `Effect.after`・`Effect.spawn`、`PlatformScheduler`、`Sim.advance` |
 | 2 | 6 | [F08](F08-multiline-text-input-and-clipboard.md) | 複数行入力 | M | 複数行 `TextInput`、範囲選択、Copy／Cut／Paste |
 | 2 | 7 | [F09](F09-uniform-list-and-anchored-overlay.md) | 仮想リスト | M | `UniformList`、`Anchored` |
 | 2 | 8 | [F10](F10-extended-scene-primitives-and-animation.md) | 拡張描画 | L | `Shadow`・`Underline`・`Path`・`PolychromeSprite`、`Animation` |
-| 3 | 9 | [F12](F12-windows-win32-window-and-d3d11-quad.md) | Win32・Direct3D 11 | M | Windows でウィンドウを開き、Quad を描ける |
-| 3 | 10 | [F13](F13-windows-directwrite-glyph-atlas-and-sprite.md) | DirectWrite | M | Windows で日本語の文字列を描ける |
-| 3 | 11 | [F14](F14-windows-imm32-ime-and-clipboard.md) | IMM32・クリップボード | M | Windows で `_examples/counter_ime` が動く |
-| 3 | 12 | [F15](F15-windows-extended-primitives-and-animation.md) | Windows の拡張描画 | M | Windows で `F10` のプリミティブとアニメーションが動く |
+| 3 | 9 | [F12](../F12-windows-win32-window-and-d3d11-quad.md) | Win32・Direct3D 11 | M | Windows でウィンドウを開き、Quad を描ける |
+| 3 | 10 | [F13](../F13-windows-directwrite-glyph-atlas-and-sprite.md) | DirectWrite | M | Windows で日本語の文字列を描ける |
+| 3 | 11 | [F14](../F14-windows-imm32-ime-and-clipboard.md) | IMM32・クリップボード | M | Windows で `_examples/counter_ime` が動く |
+| 3 | 12 | [F15](../F15-windows-extended-primitives-and-animation.md) | Windows の拡張描画 | M | Windows で `F10` のプリミティブとアニメーションが動く |
 | 4 | 13 | [F16](F16-linux-wayland-vulkan-ime.md) | Linux | L | Linux で `_examples/counter_ime` が動く |
 
 ### トレインと開始できる時点
@@ -197,15 +219,15 @@ SHA-256 `979d5f6b…` のビルドで、`03ae9bf` の akari を検査しまし�
 
 | トレイン | 子チケット（コミット順） | 実装・検証する環境 | 開始できる時点 |
 | --- | --- | --- | --- |
-| 1 | PX01 → F11 → F05 → F06 → F07 | macOS | 着手条件を満たしたとき |
-| 2 | F08 → F09 → F10 | macOS | トレイン 1 を `main` にマージした後 |
-| 3 | F12 → F13 → F14 → F15 | Windows（＋macOS の E2E） | `F12`・`F13` はトレイン 1 のマージの後。`F14`・`F15` はトレイン 2 のマージの後 |
-| 4 | F16 | Linux（＋macOS・Windows の E2E） | トレイン 2 のマージの後 |
+| 1 | PX01 → F11（F05〜F07 は `main` 済み） | macOS | 着手条件を満たしたとき |
+| 2 | F08 → F09 → F10 | macOS | `F05`〜`F07` が `main` にあるため着手できる |
+| 3 | F12 → F13 → F14 → F15 | Windows（＋macOS の E2E） | `F12`・`F13` は `F11` のコミット後。`F14`・`F15` は `F08`・`F10` のコミット後 |
+| 4 | F16 | Linux（＋macOS・Windows の E2E） | `F08`・`F10`・`F11` のコミット後 |
 
 - トレイン 2 と、トレイン 3 の `F12`・`F13` は、別のワークツリーで並行して進めてよい。影響ファイルが重ならないためである（「子チケットの影響ファイルの重なり」）。
-- `F14` に進む前に、トレイン 3 のブランチを、トレイン 2 をマージした `main` へ rebase する。`F14` は `F08` に、`F15` は `F10` に依存し、どちらも `Runtime/*.tz` を `F08`・`F10` と共有する。
-- トレイン 3 と 4 は、別の計算機で並行して進めてよい。どちらも `Runtime/*.tz` を変えるので、後からマージするトレインは、先にマージした `main` へ rebase し、T2（「検証の段階」）をやり直す。
-- 締めくくりは、最後にマージするトレインの最後のコミットに入れる（D10）。
+- `F14` に進む前に、トレイン 3 のブランチへトレイン 2 の `F08`・`F10` のコミットを取り込む。`F14` は `F08` に、`F15` は `F10` に依存し、どちらも `Runtime/*.tz` を `F08`・`F10` と共有する。
+- トレイン 3 と 4 は、別の計算機で並行して進めてよい。どちらも `Runtime/*.tz` を変えるので、親の `train/all` に統合して T2（「検証の段階」）をやり直す。
+- 締めくくりは、全レーンの親統合コミットに入れる（D10）。
 
 ### 止まったときに止まる後続
 
@@ -271,9 +293,9 @@ akari と、akari に依存するパッケージのビルドには、すでに E
 ### コミット計画
 
 - 1 チケット 1 コミットにする。各コミットで、子チケットの状態を `done` にし、完了条件にチェックを付けて、`_features/_completed/`（`PX01` は `_performances/_completed/`）へ移す。移したチケットへのリンクのうち、共有ファイルにないもの（ほかの子チケットとこのチケット）を同じコミットで直す。
-- 1 チケット 1 コミットなので、子チケットの `doing` はコミットに残らない。このチケットと `_features/README.md` の `FW01` の行は、トレイン 1 の最後のコミットで `doing` にする（D10）。
-- トレインごとにブランチを作る（例: `wave1/train1-macos-phase2`）。トレインの T2 が通ったら、`main` へ fast-forward でマージする。akari には CI がないので、PR は必須にしない。
-- `README.md`・`_features/README.md`・`_performances/README.md` は、各トレインの最後のコミットで、そのトレインの子チケットの分をまとめて更新する（D10）。
+- 1 チケット 1 コミットなので、子チケットの `doing` はコミットに残らない。このチケットと `_features/README.md` の `FW01` の行は、親の統合で `doing` にする（D10）。
+- レーンごとにウォームワークツリーを再利用し、最新の `origin/main` 上の `train/all` に全コミットを統合する。親で T2 を通し、Copilot レビューの収束と単一の PR CI の後に `main` へ rebase または merge でマージする。`--squash` は使わない。
+- `README.md`・`_features/README.md`・`_performances/README.md` は、全レーン完了後に親の統合コミットで 1 回だけまとめて更新する（D10）。
 
 ### コミット順の理由（D4）
 
@@ -282,7 +304,7 @@ akari と、akari に依存するパッケージのビルドには、すでに E
   1. `F11` の依存は `F04` だけで、すぐに着手できる。
   2. `F11` の後のコミットは、Windows・Linux のターゲットの検査で、共通のモジュールが `MacOS::` を参照していないことを確かめられる（D5・D8）。`F07` の `PlatformScheduler` と `F08` のクリップボードが対象になる。
   3. `F05` と `F07` は、`F11` が書き換える `_examples/counter_ime/Main.tz` と `Akari.tz` を変える。`F11` を後に置くと、2 件の変更を `F11` で書き直すことになる。
-- `F05` → `F06` → `F07` は、`_features/README.md` の順（Phase 2 の 3 件。どれも P1）である。トレイン 2（`F08` は `F05`・`F06` に依存）とトレイン 3（`F12` は `F06`・`F07` に依存）は、3 件がそろってから始められる。
+- `F05` → `F06` → `F07` は、`_features/README.md` の順（Phase 2 の 3 件。どれも P1）で `main` にマージ済みである。トレイン 2（`F08` は `F05`・`F06` に依存）と、`F11` を取り込んだトレイン 3（`F12` は `F06`・`F07` に依存）は、これらのコミットを基準に進められる。
 - `F08` → `F09` → `F10` は、`_features/README.md` の順である。規模 L の `F10` を最後に置き、`F08`・`F09` を先に確定させる。
 - トレインを 4 本に分けるのは、検証する環境が違うためと、規模 L の `F10`・`F16` や、Windows・Linux の環境の準備が、Phase 2 のマージを遅らせないためである。
 
@@ -349,30 +371,30 @@ graph LR
 
 - before: `PX01` のコミットで、Wave のコンパイラ（D3）を使い、ほかのビルドとテストを止めて `tsuzuri bench . --samples 21 --allocs` を実行する。あわせて、`tsuzuri build _examples/counter_ime -O3` の時間と、出力した実行ファイルのサイズを測る（`PX01` の計測の表に行を足す）。計測機、コンパイラの SHA-256、負荷平均（`uptime`）を記録する。
 - after: 締めくくりで、同じ計測機・同じコンパイラ・同じコマンドで取り直す。
-- 時間は負荷の影響を受けるので、増減は `alloc_calls`・`alloc_bytes` を主にして判断する（[_performances/GUIDE.md](../_performances/GUIDE.md) §1.3）。
+- 時間は負荷の影響を受けるので、増減は `alloc_calls`・`alloc_bytes` を主にして判断する（[_performances/GUIDE.md](../../_performances/GUIDE.md) §1.3）。
 - `PX01` の判定（1 フレームで 2.0 ms を超える処理があるか）を after にも適用し、超えた処理は Phase 4 の性能チケットとして `_performances/` に起票する。
 - 確保が増えた処理は、どの子チケットのどの機能で増えたかを完了の記録に書く。この Wave は機能を足すので、確保が増えたことだけでは止めない。
 
 ## 実装手順
 
 1. **Wave の準備**: Wave のコンパイラを決めて PATH の先頭に置き、`target/perf/FW01-compiler/tsuzuri` に複製する。`tsuzuri --version`、Tsuzuri のコミット、SHA-256 を記録する（D3）。そのコンパイラで `main` の `sh _scripts/run-e2e.sh` が通ることを確かめる。
-2. **トレイン 1（macOS）**: トレインのブランチで、`PX01` → `F11` → `F05` → `F06` → `F07` の順に、各チケットの「実装手順」のとおり実装する。各コミットで T0・T1 を通す。
+2. **トレイン 1（macOS）**: トレインのブランチで、`PX01` → `F11` の順に、各チケットの「実装手順」のとおり実装する。`F05`〜`F07` は `main` で完了済みなので、再実装しない。各コミットで T0・T1 を通す。
    - `PX01`: before を取り、`PX01` に記録する（「計測」）。
    - `F11`: 「子チケットが書いていない確認」の 1・2 を確かめる。
    - `F05`〜`F07`: 確認の 3・4 を確かめる。
-   - 最後のコミットで、`README.md`（ディレクトリ構成の `Windows/`・`Linux/`・`_bench/`、必要な Tsuzuri のコミット）、`_features/README.md`（`F05`〜`F07`・`F11` の行）、`_performances/README.md`（`PX01` の行とベースラインの値）を更新する。
-   - T2 を通し、`main` にマージする。
-3. **トレイン 2（macOS）**: `F08` → `F09` → `F10` の順に実装する。最後のコミットで `_features/README.md`（`F08`〜`F10` の行）を更新し、T2 を通してマージする。
-4. **トレイン 3（Windows）**: Windows の環境を用意する（着手条件）。`F12` → `F13` はトレイン 1 のマージの後に、`F14` → `F15` はトレイン 2 のマージの後に、rebase してから実装する。最後のコミットで `_features/README.md` と `README.md`（`F14` の影響範囲）を更新し、T2 を通してマージする。
-5. **トレイン 4（Linux）**: Linux の環境を用意する（着手条件）。`F16` を実装し、最後のコミットで `_features/README.md` と `README.md` を更新する。トレイン 3 より後にマージするときは、rebase の後に T2 をやり直す。
-6. **締めくくり**（最後にマージするトレインの最後のコミット）:
+   - 親統合で、`README.md`（ディレクトリ構成の `Windows/`・`Linux/`・`_bench/`、必要な Tsuzuri のコミット）、`_features/README.md`（`F05`〜`F07`・`F11` の行）、`_performances/README.md`（`PX01` の行とベースラインの値）を更新する。
+   - 親統合後に T2 を通し、`main` へバッチマージする。
+3. **トレイン 2（macOS）**: `F08` → `F09` → `F10` の順に実装する。親統合で `_features/README.md`（`F08`〜`F10` の行）を更新する。
+4. **トレイン 3（Windows）**: Windows の環境を用意する（着手条件）。`F12` → `F13` は `F11` のコミット上で、`F14` → `F15` は `F08`・`F10` のコミットを取り込んで実装する。親統合で `_features/README.md` と `README.md`（`F14` の影響範囲）を更新する。
+5. **トレイン 4（Linux）**: Linux の環境を用意する（着手条件）。`F11`・`F08`・`F10` のコミットを取り込んで `F16` を実装する。親統合で `_features/README.md` と `README.md` を更新する。
+6. **締めくくり**（親統合コミット）:
    - after を取り、before との比較を完了の記録に書く。2.0 ms を超えた処理があれば、Phase 4 の性能チケットを起票する（「計測」）。
    - 外した子チケットがあれば、理由と状態を完了の記録に書き、このチケットの「依存」と「子チケット」から外す。
    - このチケットの状態を `done` にし、完了の記録を書いて `_features/_completed/` へ移し、`_features/README.md` の `FW01` の行を更新する。
 
 ## テスト計画
 
-- **各子チケットのテスト**: 各子チケットの「テスト計画」の項目をすべて実施する。新しい機能の検証ケースは、`sh _scripts/run-e2e.sh`（Windows は `run-e2e.ps1`）にも足し、後のチケットのリグレッション検査に入れる（[GUIDE.md](GUIDE.md) §3.3）。
+- **各子チケットのテスト**: 各子チケットの「テスト計画」の項目をすべて実施する。新しい機能の検証ケースは、`sh _scripts/run-e2e.sh`（Windows は `run-e2e.ps1`）にも足し、後のチケットのリグレッション検査に入れる（[GUIDE.md](../GUIDE.md) §3.3）。
 - **既存のテストの期待値**: 起票時の 11 件のテストの期待値は変えない。意図した仕様変更で変えるときは、子チケットと完了の記録に、テスト名と理由を書く。
 - **Wave の統合の検証**:
   - macOS: `sh _scripts/check-api-style.sh`、`sh _scripts/run-e2e.sh`（`F11` の後は、Windows・Linux のターゲットの `check` と IR の出力を含む）、`tsuzuri bench . --samples 21 --allocs`。
@@ -383,19 +405,19 @@ graph LR
 ## ドキュメント
 
 - `README.md`: 特徴（Windows・Linux の対応）、ディレクトリ構成（`Windows/`・`Linux/`・`_bench/`）、ビルドに必要な Tsuzuri のコミット（E31 以降）を更新する。
-- [_features/README.md](README.md): 子チケット 12 件のリンクと状態、`FW01` の行を更新する。
-- [_performances/README.md](../_performances/README.md): `PX01` の行とベースラインの値を更新する。締めくくりで Phase 4 のチケットを起票したときは、その行を足す。
+- [_features/README.md](../README.md): 子チケット 12 件のリンクと状態、`FW01` の行を更新する。
+- [_performances/README.md](../../_performances/README.md): `PX01` の行とベースラインの値を更新する。締めくくりで Phase 4 のチケットを起票したときは、その行を足す。
 - `AGENTS.md` は変えない（`_bench/` は §5 に挙がっている）。
 
 ## 受け入れ条件
 
-- [ ] 子チケット 13 件が完了し、それぞれの完了条件を満たして `_completed/` にある。外した子チケットは、理由と状態（`blocked` と再開の条件）を完了の記録に書いてある。
-- [ ] `PX01` の before と締めくくりの after が、同じ計測機・同じコンパイラ・同じコマンドで記録され、確保が増えた処理の理由が書いてある。2.0 ms を超えた処理について、Phase 4 のチケットを起票してあるか、超えた処理がないことが書いてある。
-- [ ] macOS の上で、`tsuzuri build _examples/counter_ime --target x86_64-pc-windows-msvc --emit llvm` と、`--target x86_64-unknown-linux-gnu` の同じコマンドが成功する（起票時は 2 つとも `E1011`）。
-- [ ] `_examples/counter_ime` の `--e2e-smoke` が、OS ごとに分けない 1 つのソースで、macOS・Windows・Linux のそれぞれで通る（外したトレインの OS を除く）。
-- [ ] 起票時の 11 件のテストが、期待値を変えずに通る（変えたテストは、理由が完了の記録にある）。
-- [ ] `sh _scripts/check-api-style.sh` が終了コード `0` を返す。
-- [ ] `README.md`・`_features/README.md`・`_performances/README.md` の記載が実装の状態と一致している。
+- [x] 子チケット 13 件のうち 9 件が完了し、それぞれの完了条件を満たして `_completed/` にある。`F12`〜`F15` は S3 で除外し、理由と状態（`blocked` と再開条件）を完了の記録に書いた。
+- [x] `PX01` の before と締めくくりの after を、同じ計測機・同じコンパイラ・同じコマンドで記録し、確保が増えた処理の理由を書いた。`2.0 ms` を超えた処理はない。
+- [x] macOS の上で、`tsuzuri build _examples/counter_ime --target x86_64-pc-windows-msvc --emit llvm` と、`--target x86_64-unknown-linux-gnu` の同じコマンドが成功する。
+- [x] `_examples/counter_ime` の `--e2e-smoke` が、OS ごとに分けない 1 つのソースで、macOS・Linux のそれぞれで通る。Windows は S3 で除外した。
+- [x] 起票時の 11 件のテストが、期待値を変えずに通る。
+- [x] `sh _scripts/check-api-style.sh` が終了コード `0` を返す。
+- [x] `README.md`・`_features/README.md`・`_performances/README.md` の記載が実装の状態と一致している。
 
 ## 落とし穴
 
@@ -406,7 +428,7 @@ graph LR
 - **知識グラフ**: `-O0` の `build` は、ホストと違うターゲットのソースで知識グラフ（`target/tz/kg`）を書き換える（Tsuzuri の `GA43`）。クロスターゲットの IR の出力には `--no-kg` を付ける。
 - **負荷による見かけの差**: 同じ計測機の E2E の実時間は、負荷平均が 250〜350 のときに 248〜277 秒、約 18 のときに 16.5 秒だった。時間を比べるときは、ほかのビルドとテストを止め、`uptime` を記録する。負荷が高いときは `alloc_calls`・`alloc_bytes` で判断する。
 - **GPU による画素の違い**: Direct3D 11 の WARP と Vulkan の Lavapipe は、ハードウェアと丸めが違う。既存の Metal のテストと同じく、チャンネルごとのしきい値（`> 200uy`・`< 30uy` など）で判定し、色の完全一致を使わない。
-- **共有ファイルの途中の編集**: 子チケットのコミットでは、ソースと子チケットのファイルだけを変える。共有ファイルは、トレインの最後のコミットで 1 回だけ更新する。並行するトレインが同じ行を変えると衝突する。
+- **共有ファイルの途中の編集**: 子チケットのコミットでは、ソースと子チケットのファイルだけを変える。共有ファイルは、親の統合コミットで 1 回だけ更新する。並行するトレインが同じ行を変えると衝突する。
 - **トレインの間の rebase**: トレイン 3 の `F14` の前と、トレイン 3・4 の後からマージする方のマージの前に rebase する。rebase の後は、対象のテストだけでなく T2 をやり直す。
 
 ## 対象外
@@ -427,5 +449,5 @@ graph LR
 - **D7**（委任で決定）: `PX01` のベンチは、共通のモジュール（`Core`・`Layout`・`Scene`）だけを使い、テキストの計測に `Flex.measure`・`Flex.advance` を使う。`F11` の後は `_bench` が `common` に入り、Windows・Linux のターゲットでも読まれるためと、計測値を OS のフォントに依存させないためである。
 - **D8**（委任で決定）: 共通のモジュールは OS 別のモジュールを参照せず、OS の機能は `F07` の `PlatformScheduler` と同じくバックエンドから注入する。IME の未確定中のガード（`F05`）は、共通の `Runtime` で判定する。E31 の仕様では、ターゲットに合わないディレクトリのモジュールは参照できないので、`F11` の後にこの規則を破るコミットは、Windows・Linux のターゲットの検査で失敗する。
 - **D9**（委任で決定）: Windows・Linux の子チケットは、その OS の E2E が通るまで完了にしない。macOS からの `check --target` と IR の出力は、完了の判定に使わない。環境を用意できなければ、S3 のとおり Wave から外す。
-- **D10**（委任で決定）: `README.md`・`_features/README.md`・`_performances/README.md` は、各トレインの最後のコミットで更新する。トレイン 2 と 3、トレイン 3 と 4 は並行しうるので、子チケットのコミットごとに更新すると衝突するためである。[GUIDE.md](GUIDE.md) §3.1・§3.4 の README の更新の時期を、この Wave ではトレインの単位に置き換える。子チケットの完了条件の「README の記載が一致している」は、トレインの最後のコミットで判定する。
+- **D10**（委任で決定、2026-12-19 更新）: `README.md`・`_features/README.md`・`_performances/README.md` は、全レーン完了後に親の統合コミットで 1 回だけ更新する。トレイン 2 と 3、トレイン 3 と 4 は並行しうるので、子チケットのコミットごとに更新すると衝突するためである。[GUIDE.md](../GUIDE.md) §3.1・§3.4 の README の更新の時期を、この Wave では親の統合に置き換える。子チケットの完了条件の「README の記載が一致している」は、統合コミットで判定する。
 - **D11**（委任で決定）: 性能は、`PX01` の before と締めくくりの after を比べて記録し、速度の閾値で Wave を止めない。この Wave は機能を足すので、1 フレームの処理と確保が増えることを前提にしている。`PX01` の 2.0 ms の判定を after にも適用し、超えた処理を Phase 4 のチケットにする。

@@ -2,8 +2,21 @@
 
 共通ルール・計測手順・完了条件テンプレートは [GUIDE.md](GUIDE.md) を参照してください。完了したチケットは [_completed/](_completed/) に移動します。
 
-`PX01` は Wave 1（[FW01](../_features/FW01-wave1-phase2-3-features-and-windows-linux-backends.md)）の子チケットで、トレイン 1 の最初に実装します。
+`PX01` は Wave 1（[FW01](../_features/_completed/FW01-wave1-phase2-3-features-and-windows-linux-backends.md)）の子チケットで、トレイン 1 の最初に実装しました。
 
 | ID | チケット | 優先度 | 規模 | 依存 | 状態 |
 | --- | --- | --- | --- | --- | --- |
-| PX01 | [フレーム処理・レイアウト・アロケーション計測基盤の整備](PX01-frame-and-alloc-benchmarks.md) | P1 | S | F04 | todo |
+| PX01 | [フレーム処理・レイアウト・アロケーション計測基盤の整備](_completed/PX01-frame-and-alloc-benchmarks.md) | P1 | S | F04 | done |
+
+同じ Apple M3・同じ Tsuzuri コンパイラで `tsuzuri bench . --samples 21 --allocs` を実行しました。1 フレームの中央値と確保数は次のとおりです。負荷平均は before `26.96 / 26.07 / 19.05`、after `3.24 / 3.87 / 3.60` で、速度差より確保数を比較します。
+
+| 指標 | before | after | 差分 |
+| --- | ---: | ---: | ---: |
+| 100 ノードのフレーム中央値 | 41.529 us | 19.084 us | -22.445 us |
+| 1,000 ノードのフレーム中央値 | 375.096 us | 180.555 us | -194.541 us |
+| `alloc_calls` / 反復（100 ノード） | 427 | 477 | +50 |
+| `alloc_bytes` / 反復（100 ノード） | 201,240 | 229,200 | +27,960 |
+| `alloc_calls` / 反復（1,000 ノード） | 4,039 | 4,539 | +500 |
+| `alloc_bytes` / 反復（1,000 ノード） | 1,876,408 | 2,141,712 | +265,304 |
+
+`2.0 ms` を超える処理はありません。増加は `F08` の行フラグメント・選択メタデータと `F09` のレイヤ情報があるレイアウトで発生します。`F09` の描画グループにより、`Primitive.compile` 単独の確保は 1 回・64 B 増えています。
