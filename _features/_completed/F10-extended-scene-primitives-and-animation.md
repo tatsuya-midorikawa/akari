@@ -5,8 +5,8 @@
 - **規模**: L
 - **フェーズ**: Phase 3
 - **依存**: F03, F07
-- **親**: [FW01](FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 2）
-- **状態**: todo
+- **親**: [FW01](../FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 2）
+- **状態**: done
 - **影響範囲**: `Core/*.tz`, `Scene/*.tz`, `MacOS/*.tz`, `Runtime/*.tz`
 
 ## 目的
@@ -40,8 +40,8 @@
 
 ## 完了条件
 
-- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
-- [ ] `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
-- [ ] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
-- [ ] `sh _scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。
-- [ ] [README.md](../README.md) およびチケット一覧の記載が実装状態と一致している。
+- [x] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
+- [x] `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
+- [x] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
+- [x] `sh _scripts/run-e2e.sh` による E2E テストがすべて通過し、意図した仕様変更を除く既存機能にリグレッションが発生していないことを確認した。
+- [x] [README.md](../../README.md) および[チケット一覧](../README.md)の記載が実装状態と一致している。

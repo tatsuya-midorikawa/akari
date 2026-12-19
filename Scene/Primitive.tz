@@ -65,6 +65,107 @@ record SpriteInstance {
     clip: ContentMask,
 } deriving (Eq, Display)
 
+/// ぼかし半径・オフセット・角丸を持つ GPU 用シャドウです。
+@c_layout
+record ShadowInstance {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    shape_w: f32,
+    shape_h: f32,
+    blur: f32,
+    radius: f32,
+    offset_x: f32,
+    offset_y: f32,
+    pad: f32,
+    pad1: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+    clip: ContentMask,
+} deriving (Eq, Display)
+
+/// 実線または波線の下線を表します。
+union UnderlineStyle =
+    | Solid
+    | Wave
+    deriving (Eq, Display)
+
+/// 実線・波線の GPU 用インスタンスです。
+@c_layout
+record UnderlineInstance {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    thickness: f32,
+    amplitude: f32,
+    period: f32,
+    mode: f32,
+    pad0: f32,
+    pad1: f32,
+    pad2: f32,
+    pad3: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+    clip: ContentMask,
+} deriving (Eq, Display)
+
+/// 2 点間のストロークを表す GPU 用パスです。
+@c_layout
+record PathInstance {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    thickness: f32,
+    pad0: f32,
+    pad1: f32,
+    pad2: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+    clip: ContentMask,
+} deriving (Eq, Display)
+
+/// RGBA 画像の GPU 用カラー Sprite インスタンスです。
+@c_layout
+record PolychromeSprite {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    uv_x: f32,
+    uv_y: f32,
+    uv_w: f32,
+    uv_h: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+    clip: ContentMask,
+} deriving (Eq, Display)
+
+/// RGBA8 画像とアトラス登録キーを保持します。ID は画像データごとに一意です。
+record ImageDrawCmd {
+    id: string,
+    width: i64,
+    height: i64,
+    rgba: [ubyte],
+    bounds: Geom.Bounds,
+    alpha: f32,
+    clip: ContentMask,
+}
+
 /// テキストレンダラへ渡す 1 行分の描画コマンドです。
 record TextDrawCmd {
     text: string,
@@ -82,6 +183,11 @@ record SceneBatch {
     texts: [TextDrawCmd],
     quad_front: i64,
     text_front: i64,
+    shadows: [ShadowInstance],
+    underlines: [UnderlineInstance],
+    paths: [PathInstance],
+    images: [ImageDrawCmd],
+    animation: bool,
 }
 
 /// 矩形領域と装飾属性から QuadInstance を構築します。
@@ -109,6 +215,117 @@ pure def quad :: Geom.Bounds -> Color -> Color -> f64 -> f64 -> QuadInstance = \
 /// Quad に論理矩形のクリップを設定します。
 pure def clip :: Maybe<Geom.Bounds> -> QuadInstance -> QuadInstance = \rect q ->
     { q with clip = mask rect }
+
+/// 形状・オフセット・ぼかし・角丸から解析的シャドウを構築します。
+pure def shadow :: Geom.Point -> f64 -> f64 -> Color -> Geom.Bounds -> ShadowInstance = \offset blur radius color b ->
+    let soft = if blur < 0.0 then 0.0 else blur
+    let corner = if radius < 0.0 then 0.0 else radius
+    let pad = soft * 3.0 + 1.0
+    ShadowInstance {
+        x: (b.origin.x + offset.x - pad) as f32,
+        y: (b.origin.y + offset.y - pad) as f32,
+        width: (b.size.width + pad * 2.0) as f32,
+        height: (b.size.height + pad * 2.0) as f32,
+        shape_w: b.size.width as f32,
+        shape_h: b.size.height as f32,
+        blur: soft as f32,
+        radius: corner as f32,
+        offset_x: offset.x as f32,
+        offset_y: offset.y as f32,
+        pad: pad as f32,
+        pad1: 0.0,
+        r: color.r,
+        g: color.g,
+        b: color.b,
+        a: color.a,
+        clip: clear(),
+    }
+
+/// 実線・波線の下線を構築します。period は波 1 周期の論理ピクセル幅です。
+pure def underline :: UnderlineStyle -> f64 -> f64 -> f64 -> Color -> Geom.Bounds -> UnderlineInstance = \kind thickness amplitude period color b ->
+    let thick = if thickness < 0.0 then 0.0 else thickness
+    UnderlineInstance {
+        x: b.origin.x as f32,
+        y: b.origin.y as f32,
+        width: b.size.width as f32,
+        height: b.size.height as f32,
+        thickness: thick as f32,
+        amplitude: amplitude as f32,
+        period: (if period <= 0.0 then 8.0 else period) as f32,
+        mode: if kind == UnderlineStyle.Wave then 1.0 else 0.0,
+        pad0: 0.0,
+        pad1: 0.0,
+        pad2: 0.0,
+        pad3: 0.0,
+        r: color.r,
+        g: color.g,
+        b: color.b,
+        a: color.a,
+        clip: clear(),
+    }
+
+/// 2 点間の丸端ストロークを構築します。
+pure def path :: f64 -> Color -> Geom.Point -> Geom.Point -> PathInstance = \width color start end ->
+    let w = if width < 0.0 then 0.0 else width
+    let pad = w * 0.5 + 1.0
+    let x = if start.x < end.x then start.x else end.x
+    let y = if start.y < end.y then start.y else end.y
+    let right = if start.x > end.x then start.x else end.x
+    let bottom = if start.y > end.y then start.y else end.y
+    PathInstance {
+        x: (x - pad) as f32,
+        y: (y - pad) as f32,
+        width: (right - x + pad * 2.0) as f32,
+        height: (bottom - y + pad * 2.0) as f32,
+        x0: start.x as f32,
+        y0: start.y as f32,
+        x1: end.x as f32,
+        y1: end.y as f32,
+        thickness: w as f32,
+        pad0: 0.0,
+        pad1: 0.0,
+        pad2: 0.0,
+        r: color.r,
+        g: color.g,
+        b: color.b,
+        a: color.a,
+        clip: clear(),
+    }
+
+/// 点列の各辺をストロークへ変換し、必要なら終点と始点を接続します。
+pure def poly :: f64 -> Color -> bool -> [Geom.Point] -> [PathInstance] = \width color closed points ->
+    let mut out: Vec<PathInstance> = Vec.empty()
+    for i in 1 ..< points.length do
+        Vec.push (path width color points[i - 1] points[i]) (ref mut out)
+    if closed && points.length > 2 then
+        Vec.push (path width color points[points.length - 1] points[0]) (ref mut out)
+    else
+        ()
+    Vec.to_array out
+
+/// RGBA8 画像をアトラスへ登録する描画コマンドを構築します。
+pure def image :: own string -> i64 -> i64 -> own [ubyte] -> Geom.Bounds -> ImageDrawCmd = \id width height rgba b ->
+    ImageDrawCmd { id: id, width: width, height: height, rgba: rgba, bounds: b, alpha: 1.0, clip: clear() }
+
+/// シャドウへ論理矩形のクリップを設定します。
+pure def clip_shadow :: Maybe<Geom.Bounds> -> ShadowInstance -> ShadowInstance = \rect s ->
+    { s with clip = mask rect }
+
+/// 下線へ論理矩形のクリップを設定します。
+pure def clip_underline :: Maybe<Geom.Bounds> -> UnderlineInstance -> UnderlineInstance = \rect u ->
+    { u with clip = mask rect }
+
+/// パスへ論理矩形のクリップを設定します。
+pure def clip_path :: Maybe<Geom.Bounds> -> PathInstance -> PathInstance = \rect p ->
+    { p with clip = mask rect }
+
+/// 画像へ論理矩形のクリップを設定します。
+pure def clip_image :: Maybe<Geom.Bounds> -> own ImageDrawCmd -> ImageDrawCmd = \rect i ->
+    { i with clip = mask rect }
+
+/// アニメーションが進行中なら、このシーンのウィンドウへ次フレームを要求します。
+pure def animate :: bool -> own SceneBatch -> SceneBatch = \active scene ->
+    { scene with animation = active }
 
 private def push_box_quad :: ref Focus.Id -> ref Flex.PlacedBox -> ref mut Vec<QuadInstance> -> unit = \focus b quads ->
     let focused = b.is_focused_input || (deref focus != "" && b.focus == deref focus)
@@ -190,6 +407,11 @@ private def push_layer :: bool -> own (f64 -> i64 -> ref string -> f64) -> ref F
 def compile :: Color -> own (f64 -> i64 -> ref string -> f64) -> ref Flex.Layout<'msg> -> SceneBatch = \clear_col adv layout ->
     let mut quads: Vec<QuadInstance> = Vec.empty()
     let mut texts: Vec<TextDrawCmd> = Vec.empty()
+    let mut active = false
+    for b in layout.boxes do
+        if b.style.animation then active = true else ()
+    for t in layout.texts do
+        if t.animation then active = true else ()
     push_layer false adv layout (ref mut quads) (ref mut texts)
     let quad_front = Vec.len (ref quads)
     let text_front = Vec.len (ref texts)
@@ -201,6 +423,11 @@ def compile :: Color -> own (f64 -> i64 -> ref string -> f64) -> ref Flex.Layout
         texts: Vec.to_array texts,
         quad_front: quad_front,
         text_front: text_front,
+        shadows: [],
+        underlines: [],
+        paths: [],
+        images: [],
+        animation: active,
     }
 
 private def text_range_bounds :: own (f64 -> i64 -> ref string -> f64) -> i64 -> i64 -> ref Flex.PlacedText -> Geom.Bounds = \adv loc len t ->
@@ -233,3 +460,15 @@ def range_bounds :: own (f64 -> i64 -> ref string -> f64) -> ref string -> i64 -
         else
             ()
     found
+
+test "Scene primitive instances preserve order and animation flag" =
+    let points = [Geom.point 0.0 0.0, Geom.point 10.0 0.0, Geom.point 10.0 10.0]
+    let paths = poly 2.0 (Color.hex 0xffffff) true points
+    assert (paths.length == 3)
+    assert (paths[0].x0 == 0.0 && paths[0].x1 == 10.0)
+    assert (paths[2].x0 == 10.0 && paths[2].x1 == 0.0)
+    let node: Node<i64> = Node.col [] |> Node.animate true
+    let ime = ImeState.empty()
+    let layout = node |> Flex.compute Flex.measure (ref ime) (Geom.size 10.0 10.0)
+    let batch = compile (Color.clear()) Flex.advance (ref layout)
+    assert batch.animation

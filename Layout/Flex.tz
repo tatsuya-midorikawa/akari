@@ -28,6 +28,7 @@ record PlacedText {
     lines: [Line],
     clip: Maybe<Geom.Bounds>,
     front: bool,
+    animation: bool,
 }
 
 /// テキストの 1 行または折り返しフラグメントと UTF-16 範囲です。
@@ -699,6 +700,7 @@ private def place_input :: own (f64 -> ref string -> Geom.Size) -> ref ImeState 
         lines: text_lines,
         clip: clip,
         front: front,
+        animation: d.style.animation,
     }
     let next_boxes = acc.boxes |> Vec.add pb
     let next_texts = acc.texts |> Vec.add pt
@@ -839,6 +841,7 @@ private def rec place_measured :: own (f64 -> ref string -> Geom.Size) -> ref Im
                 lines: text_lines,
                 clip: clip,
                 front: front,
+                animation: d.style.animation,
             }
             { acc_in with texts = acc_in.texts |> Vec.add pt }
     | MInput (_, d) -> place_input mfn ime rect clip front d acc_in

@@ -76,6 +76,7 @@ private def program :: unit -> Akari.Program<State, Msg, unit> = \() ->
 
 @cfg(os = "macos")
 private def native :: ref Primitive.SceneBatch -> bool = \ime_scene ->
+    let _ = Akari::MacOS::Cocoa.reduced_motion ()
     let gpu_ok =
         match Akari::MacOS::MetalRenderer.create () with
         | Maybe.None -> false
@@ -247,6 +248,14 @@ private def list_driver_smoke :: unit -> bool = \() ->
         | Result.Error _ -> -1
     keyed && paste_ok && committed && synced && newline && value == 4
 
+private def animation_smoke :: unit -> bool = \() ->
+    let anim = Animation.create 100 Animation.Easing.Linear Animation.Repeat.Once |> Animation.advance 50 false
+    let node: Node<i64> = Node.col [] |> Node.animate (Animation.active (ref anim))
+    let ime = ImeState.empty()
+    let layout = node |> Flex.compute Flex.measure (ref ime) (Geom.size 10.0 10.0)
+    let scene = Primitive.compile (Color.clear()) Flex.advance (ref layout)
+    Animation.value (ref anim) == 0.5 && scene.animation
+
 private def smoke :: unit -> bool = \() ->
     let mut sim = Sim.boot (Geom.size 640.0 400.0) (init())
     let inc_pt = Maybe.or (Geom.point 0.0 0.0) (Sim.center view "btn-inc" (ref sim))
@@ -275,6 +284,7 @@ private def smoke :: unit -> bool = \() ->
     && driver_smoke ()
     && list_smoke ()
     && list_driver_smoke ()
+    && animation_smoke ()
 
 test "counter_ime headless mvu and macos metal ime e2e" =
     assert (smoke ())

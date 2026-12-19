@@ -20,6 +20,7 @@ record Style {
     corner_radius: f64,
     text_color: Color,
     font_size: f64,
+    animation: bool,
 } deriving (Eq, Display)
 
 /// 既定値で初期化した Style を返します。
@@ -37,6 +38,7 @@ pure def base :: Style =
         corner_radius: 0.0,
         text_color: Color.hex 0xf8fafc,
         font_size: 16.0,
+        animation: false,
     }
 
 /// 主軸を横方向（Row）に設定します。
@@ -90,6 +92,10 @@ pure def radius :: f64 -> Style -> Style = \r s ->
 /// フォントサイズ（論理ピクセル）を設定します。
 pure def font_size :: f64 -> Style -> Style = \sz s ->
     { s with font_size = if sz < 1.0 then 1.0 else sz }
+
+/// この要素がアニメーション中かを設定します。真のときだけ次フレームを要求します。
+pure def animate :: bool -> Style -> Style = \active s ->
+    { s with animation = active }
 
 test "style pipeline updates" =
     let st =

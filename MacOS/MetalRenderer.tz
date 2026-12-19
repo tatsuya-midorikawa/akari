@@ -197,6 +197,7 @@ extern class main CAMetalLayer : Cocoa.CALayer {
     "setPixelFormat:" set_pixel_format :: i64u -> unit
     "setDrawableSize:" set_drawable_size :: Cocoa.NSSize -> unit
     "setFramebufferOnly:" set_framebuffer_only :: bool -> unit
+    "setDisplaySyncEnabled:" set_display_sync_enabled :: bool -> unit
     nextDrawable :: unit -> Maybe<CAMetalDrawable>
 }
 
@@ -236,6 +237,7 @@ record GlyphAtlas {
 }
 
 private record PendingUpload {
+    page: i64,
     x: i64u,
     y: i64u,
     w: i64u,
@@ -351,13 +353,72 @@ private pure def msl_source :: string =
     "    return float4(tex.rgb * in.color.rgb * a, tex.a * a);\n" +
     "}\n"
 
+private pure def msl_effects :: string =
+    "struct EffectInst { float4 bounds; float4 geom; float4 params; float4 color; float4 clip; };\n" +
+    "struct EffectOut { float4 position [[position]]; float2 local; float2 origin; float2 size; float4 geom; float4 params; float4 color; float4 clip; };\n" +
+    "vertex EffectOut effect_vs(uint vid [[vertex_id]], uint iid [[instance_id]], constant Viewport &vp [[buffer(0)]], constant EffectInst *items [[buffer(1)]]) {\n" +
+    "    const float2 corners[6] = { float2(0,0), float2(1,0), float2(0,1), float2(0,1), float2(1,0), float2(1,1) };\n" +
+    "    EffectInst q = items[iid];\n" +
+    "    float2 uv = corners[vid];\n" +
+    "    float2 pos = q.bounds.xy + uv * q.bounds.zw;\n" +
+    "    EffectOut out;\n" +
+    "    out.position = float4((pos.x / vp.size.x) * 2.0 - 1.0, 1.0 - (pos.y / vp.size.y) * 2.0, 0.0, 1.0);\n" +
+    "    out.local = uv * q.bounds.zw;\n" +
+    "    out.origin = q.bounds.xy;\n" +
+    "    out.size = q.bounds.zw;\n" +
+    "    out.geom = q.geom; out.params = q.params; out.color = q.color;\n" +
+    "    out.clip = q.clip * float4(vp.pad.x, vp.pad.y, vp.pad.x, vp.pad.y);\n" +
+    "    return out;\n" +
+    "}\n" +
+    "fragment float4 shadow_fs(EffectOut in [[stage_in]]) {\n" +
+    "    if (clipped(in.position.xy, in.clip)) { discard_fragment(); }\n" +
+    "    float2 shape = in.geom.xy;\n" +
+    "    float blur = max(in.geom.z, 0.0);\n" +
+    "    float radius = min(in.geom.w, min(shape.x, shape.y) * 0.5);\n" +
+    "    float2 p = in.local - float2(in.params.z) - shape * 0.5;\n" +
+    "    float2 q = abs(p) - (shape * 0.5 - float2(radius));\n" +
+    "    float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;\n" +
+    "    float a = dist <= 0.0 ? 1.0 : (blur <= 0.0 ? 1.0 - smoothstep(-0.5, 0.5, dist) : exp(-(dist * dist) / (2.0 * blur * blur)));\n" +
+    "    if (a <= 0.002) { discard_fragment(); }\n" +
+    "    return float4(in.color.rgb, in.color.a * a);\n" +
+    "}\n" +
+    "fragment float4 underline_fs(EffectOut in [[stage_in]]) {\n" +
+    "    if (clipped(in.position.xy, in.clip)) { discard_fragment(); }\n" +
+    "    float y = in.local.y;\n" +
+    "    float center = in.size.y * 0.5;\n" +
+    "    if (in.geom.w > 0.5) { center += sin(in.local.x * 6.2831853 / max(in.geom.z, 1.0)) * in.geom.y; }\n" +
+    "    float d = abs(y - center);\n" +
+    "    float a = 1.0 - smoothstep(max(0.0, in.geom.x * 0.5 - 0.5), in.geom.x * 0.5 + 0.5, d);\n" +
+    "    if (a <= 0.002) { discard_fragment(); }\n" +
+    "    return float4(in.color.rgb, in.color.a * a);\n" +
+    "}\n" +
+    "fragment float4 path_fs(EffectOut in [[stage_in]]) {\n" +
+    "    if (clipped(in.position.xy, in.clip)) { discard_fragment(); }\n" +
+    "    float2 p = in.origin + in.local;\n" +
+    "    float2 a = in.geom.xy;\n" +
+    "    float2 b = in.geom.zw;\n" +
+    "    float2 v = b - a;\n" +
+    "    float denom = dot(v, v);\n" +
+    "    float h = denom > 0.0 ? clamp(dot(p - a, v) / denom, 0.0, 1.0) : 0.0;\n" +
+    "    float d = length(p - a - v * h);\n" +
+    "    float alpha = 1.0 - smoothstep(max(0.0, in.params.x * 0.5 - 0.5), in.params.x * 0.5 + 0.5, d);\n" +
+    "    if (alpha <= 0.002) { discard_fragment(); }\n" +
+    "    return float4(in.color.rgb, in.color.a * alpha);\n" +
+    "}\n"
+
 /// Metal GPU レンダラとグリフアトラスの状態を保持します。
 record Renderer {
     device: MTLDevice,
     queue: MTLCommandQueue,
     quad_pipeline: MTLRenderPipelineState,
     sprite_pipeline: MTLRenderPipelineState,
+    shadow_pipeline: MTLRenderPipelineState,
+    underline_pipeline: MTLRenderPipelineState,
+    path_pipeline: MTLRenderPipelineState,
     atlas: GlyphAtlas,
+    image_atlas: GlyphAtlas,
+    image_pages: Vec<MTLTexture>,
+    image_entries: HashMap<string, (i64 * AtlasEntry)>,
 }
 
 private def make_blend_pipeline :: ref MTLDevice -> ref MTLLibrary -> ref string -> ref string -> i64u -> Maybe<MTLRenderPipelineState> = \device lib vs_name fs_name src_rgb ->
@@ -397,7 +458,7 @@ private def create_atlas :: ref MTLDevice -> Maybe<GlyphAtlas> = \device ->
         })
 
 private def build_renderer :: own MTLDevice -> own MTLCommandQueue -> Maybe<Renderer> = \device queue ->
-    let src = msl_source()
+    let src = msl_source() + msl_effects()
     let src_ns = Cocoa.of_str (ref src)
     let mut err: Maybe<Cocoa.NSError> = Maybe.None
     match MTLDevice.new_library_with_source (ref device) (ref src_ns) Maybe.None (ref mut err) with
@@ -407,17 +468,31 @@ private def build_renderer :: own MTLDevice -> own MTLCommandQueue -> Maybe<Rend
         let qfs = "quad_fs"
         let svs = "sprite_vs"
         let sfs = "sprite_fs"
+        let evs = "effect_vs"
+        let shadow_fs = "shadow_fs"
+        let underline_fs = "underline_fs"
+        let path_fs = "path_fs"
         let qpipe = make_blend_pipeline (ref device) (ref lib) (ref qvs) (ref qfs) BLEND_SRC_ALPHA
         let spipe = make_blend_pipeline (ref device) (ref lib) (ref svs) (ref sfs) BLEND_ONE
+        let shadow_pipe = make_blend_pipeline (ref device) (ref lib) (ref evs) (ref shadow_fs) BLEND_SRC_ALPHA
+        let underline_pipe = make_blend_pipeline (ref device) (ref lib) (ref evs) (ref underline_fs) BLEND_SRC_ALPHA
+        let path_pipe = make_blend_pipeline (ref device) (ref lib) (ref evs) (ref path_fs) BLEND_SRC_ALPHA
         let atlas = create_atlas (ref device)
-        match (qpipe, spipe, atlas) with
-        | (Maybe.Some qp, Maybe.Some sp, Maybe.Some at) ->
+        let image_atlas = create_atlas (ref device)
+        match (qpipe, spipe, shadow_pipe, underline_pipe, path_pipe, atlas, image_atlas) with
+        | (Maybe.Some qp, Maybe.Some sp, Maybe.Some sh, Maybe.Some un, Maybe.Some pa, Maybe.Some at, Maybe.Some images) ->
             Maybe.Some (Renderer {
                 device: device,
                 queue: queue,
                 quad_pipeline: qp,
                 sprite_pipeline: sp,
+                shadow_pipeline: sh,
+                underline_pipeline: un,
+                path_pipeline: pa,
                 atlas: at,
+                image_atlas: images,
+                image_pages: Vec.empty(),
+                image_entries: HashMap.empty(),
             })
         | _ -> Maybe.None
 
@@ -492,7 +567,111 @@ private pure def pack_sprites :: ref [Primitive.SpriteInstance] -> [f32] = \spri
         Vec.push sp.clip.height (ref mut out)
     Vec.to_array out
 
-private def stage_bitmap :: ref MTLDevice -> f64 -> own string -> ref TextSystem.Bitmap -> own GlyphAtlas -> ref mut Vec<PendingUpload> -> (GlyphAtlas * Maybe<AtlasEntry>) = \device scale key bmp atlas_in uploads ->
+private pure def pack_shadows :: ref [Primitive.ShadowInstance] -> [f32] = \items ->
+    let mut out: Vec<f32> = Vec.with_cap (items.length * 20)
+    for s in items do
+        Vec.push s.x (ref mut out)
+        Vec.push s.y (ref mut out)
+        Vec.push s.width (ref mut out)
+        Vec.push s.height (ref mut out)
+        Vec.push s.shape_w (ref mut out)
+        Vec.push s.shape_h (ref mut out)
+        Vec.push s.blur (ref mut out)
+        Vec.push s.radius (ref mut out)
+        Vec.push s.offset_x (ref mut out)
+        Vec.push s.offset_y (ref mut out)
+        Vec.push s.pad (ref mut out)
+        Vec.push s.pad1 (ref mut out)
+        Vec.push s.r (ref mut out)
+        Vec.push s.g (ref mut out)
+        Vec.push s.b (ref mut out)
+        Vec.push s.a (ref mut out)
+        Vec.push s.clip.x (ref mut out)
+        Vec.push s.clip.y (ref mut out)
+        Vec.push s.clip.width (ref mut out)
+        Vec.push s.clip.height (ref mut out)
+    Vec.to_array out
+
+private pure def pack_underlines :: ref [Primitive.UnderlineInstance] -> [f32] = \items ->
+    let mut out: Vec<f32> = Vec.with_cap (items.length * 20)
+    for u in items do
+        Vec.push u.x (ref mut out)
+        Vec.push u.y (ref mut out)
+        Vec.push u.width (ref mut out)
+        Vec.push u.height (ref mut out)
+        Vec.push u.thickness (ref mut out)
+        Vec.push u.amplitude (ref mut out)
+        Vec.push u.period (ref mut out)
+        Vec.push u.mode (ref mut out)
+        Vec.push u.pad0 (ref mut out)
+        Vec.push u.pad1 (ref mut out)
+        Vec.push u.pad2 (ref mut out)
+        Vec.push u.pad3 (ref mut out)
+        Vec.push u.r (ref mut out)
+        Vec.push u.g (ref mut out)
+        Vec.push u.b (ref mut out)
+        Vec.push u.a (ref mut out)
+        Vec.push u.clip.x (ref mut out)
+        Vec.push u.clip.y (ref mut out)
+        Vec.push u.clip.width (ref mut out)
+        Vec.push u.clip.height (ref mut out)
+    Vec.to_array out
+
+private pure def pack_paths :: ref [Primitive.PathInstance] -> [f32] = \items ->
+    let mut out: Vec<f32> = Vec.with_cap (items.length * 20)
+    for p in items do
+        Vec.push p.x (ref mut out)
+        Vec.push p.y (ref mut out)
+        Vec.push p.width (ref mut out)
+        Vec.push p.height (ref mut out)
+        Vec.push p.x0 (ref mut out)
+        Vec.push p.y0 (ref mut out)
+        Vec.push p.x1 (ref mut out)
+        Vec.push p.y1 (ref mut out)
+        Vec.push p.thickness (ref mut out)
+        Vec.push p.pad0 (ref mut out)
+        Vec.push p.pad1 (ref mut out)
+        Vec.push p.pad2 (ref mut out)
+        Vec.push p.r (ref mut out)
+        Vec.push p.g (ref mut out)
+        Vec.push p.b (ref mut out)
+        Vec.push p.a (ref mut out)
+        Vec.push p.clip.x (ref mut out)
+        Vec.push p.clip.y (ref mut out)
+        Vec.push p.clip.width (ref mut out)
+        Vec.push p.clip.height (ref mut out)
+    Vec.to_array out
+
+private pure def pack_images :: i64 -> i64 -> ref [(i64 * Primitive.PolychromeSprite)] -> [f32] = \start end items ->
+    let mut out: Vec<f32> = Vec.with_cap ((end - start) * 16)
+    for i in start ..< end do
+        let (_, s) = items[i]
+        Vec.push s.x (ref mut out)
+        Vec.push s.y (ref mut out)
+        Vec.push s.width (ref mut out)
+        Vec.push s.height (ref mut out)
+        Vec.push s.uv_x (ref mut out)
+        Vec.push s.uv_y (ref mut out)
+        Vec.push s.uv_w (ref mut out)
+        Vec.push s.uv_h (ref mut out)
+        Vec.push s.r (ref mut out)
+        Vec.push s.g (ref mut out)
+        Vec.push s.b (ref mut out)
+        Vec.push s.a (ref mut out)
+        Vec.push s.clip.x (ref mut out)
+        Vec.push s.clip.y (ref mut out)
+        Vec.push s.clip.width (ref mut out)
+        Vec.push s.clip.height (ref mut out)
+    Vec.to_array out
+
+private pure def fits_bitmap :: i64 -> i64 -> ref GlyphAtlas -> bool = \pw ph atlas ->
+    if pw + 2 >= ATLAS_DIM || ph + 2 >= ATLAS_DIM then false
+    else
+        let wrapped = atlas.cursor_x + pw + 1 >= ATLAS_DIM
+        let y = if wrapped then atlas.cursor_y + atlas.row_height + 2 else atlas.cursor_y
+        y + ph + 1 < ATLAS_DIM
+
+private def stage_bitmap :: i64 -> ref MTLDevice -> f64 -> own string -> ref TextSystem.Bitmap -> own GlyphAtlas -> ref mut Vec<PendingUpload> -> (GlyphAtlas * Maybe<AtlasEntry>) = \page device scale key bmp atlas_in uploads ->
     let pw = bmp.width
     let ph = bmp.height
     if pw + 2 >= ATLAS_DIM || ph + 2 >= ATLAS_DIM then
@@ -515,7 +694,7 @@ private def stage_bitmap :: ref MTLDevice -> f64 -> own string -> ref TextSystem
         | Maybe.None -> (atlas, Maybe.None)
         | Maybe.Some stage_buf ->
             let _ = memcpy_from_u8 (MTLBuffer.contents (ref stage_buf)) (ref bmp.bgra) byte_len
-            let up = PendingUpload { x: ax as i64u, y: ay as i64u, w: pw as i64u, h: ph as i64u, buffer: stage_buf }
+            let up = PendingUpload { page: page, x: ax as i64u, y: ay as i64u, w: pw as i64u, h: ph as i64u, buffer: stage_buf }
             Vec.push up uploads
             let inv_dim = 1.0f / (ATLAS_DIM as f32)
             let eff_s = (if scale < 1.0 then 1.0 else scale) as f32
@@ -531,6 +710,80 @@ private def stage_bitmap :: ref MTLDevice -> f64 -> own string -> ref TextSystem
             let next_atlas = { atlas with entries = next_entries, cursor_x = ax + pw + 2, row_height = row_h }
             (next_atlas, Maybe.Some entry)
 
+private pure def premul :: i64 -> i64 -> ubyte = \value alpha ->
+    ((value * alpha + 127) / 255) as ubyte
+
+private pure def bgra :: ref Primitive.ImageDrawCmd -> [ubyte] = \cmd ->
+    let n = cmd.width * cmd.height * 4
+    let mut out = Array.init n (\_ -> 0uy)
+    for i in 0 ..< cmd.width * cmd.height do
+        let p = i * 4
+        let a = cmd.rgba[p + 3] as i64
+        out[p] = premul (cmd.rgba[p + 2] as i64) a
+        out[p + 1] = premul (cmd.rgba[p + 1] as i64) a
+        out[p + 2] = premul (cmd.rgba[p] as i64) a
+        out[p + 3] = cmd.rgba[p + 3]
+    out
+
+private def image_space :: ref MTLDevice -> i64 -> i64 -> own GlyphAtlas -> own Vec<MTLTexture> -> (GlyphAtlas * Vec<MTLTexture> * bool) = \device w h atlas pages ->
+    if w + 2 >= ATLAS_DIM || h + 2 >= ATLAS_DIM then (atlas, pages, false)
+    elif fits_bitmap w h (ref atlas) then (atlas, pages, true)
+    else
+        match create_atlas device with
+        | Maybe.Some fresh -> (fresh, pages |> Vec.add atlas.texture, true)
+        | Maybe.None -> (atlas, pages, false)
+
+private def stage_image :: ref MTLDevice -> ref Primitive.ImageDrawCmd -> own GlyphAtlas -> own Vec<MTLTexture> -> own HashMap<string, (i64 * AtlasEntry)> -> ref mut Vec<PendingUpload> -> (GlyphAtlas * Vec<MTLTexture> * HashMap<string, (i64 * AtlasEntry)> * Maybe<(i64 * AtlasEntry)>) = \device cmd atlas pages entries uploads ->
+    if cmd.width <= 0 || cmd.height <= 0 || cmd.rgba.length < cmd.width * cmd.height * 4 then
+        (atlas, pages, entries, Maybe.None)
+    else
+        let key = $"image:{cmd.id}:{cmd.width}:{cmd.height}"
+        match HashMap.get $"{key}" (ref entries) with
+        | Maybe.Some entry -> (atlas, pages, entries, Maybe.Some entry)
+        | Maybe.None ->
+            let (current, previous, fits) = image_space device cmd.width cmd.height atlas pages
+            if not fits then (current, previous, entries, Maybe.None)
+            else
+                let page = Vec.len (ref previous)
+                let bmp = TextSystem.Bitmap { width: cmd.width, height: cmd.height, ascent: 0.0, descent: 0.0, bgra: bgra cmd }
+                let (next, entry) = stage_bitmap page device 1.0 $"{key}" (ref bmp) current uploads
+                match entry with
+                | Maybe.Some e ->
+                    let cache = entries |> HashMap.insert key (page, e)
+                    (next, previous, cache, Maybe.Some (page, e))
+                | Maybe.None -> (next, previous, entries, Maybe.None)
+
+private def prepare_images :: ref MTLDevice -> ref [Primitive.ImageDrawCmd] -> own GlyphAtlas -> own Vec<MTLTexture> -> own HashMap<string, (i64 * AtlasEntry)> -> ref mut Vec<PendingUpload> -> (GlyphAtlas * Vec<MTLTexture> * HashMap<string, (i64 * AtlasEntry)> * [(i64 * Primitive.PolychromeSprite)]) = \device cmds atlas_in pages_in entries_in uploads ->
+    let mut atlas = atlas_in
+    let mut pages = pages_in
+    let mut entries = entries_in
+    let mut images: Vec<(i64 * Primitive.PolychromeSprite)> = Vec.empty()
+    for cmd in cmds do
+        let (next, previous, cache, entry) = stage_image device (ref cmd) atlas pages entries uploads
+        atlas = next
+        pages = previous
+        entries = cache
+        match entry with
+        | Maybe.Some (page, e) ->
+            let sp = Primitive.PolychromeSprite {
+                x: cmd.bounds.origin.x as f32,
+                y: cmd.bounds.origin.y as f32,
+                width: cmd.bounds.size.width as f32,
+                height: cmd.bounds.size.height as f32,
+                uv_x: e.uv_x,
+                uv_y: e.uv_y,
+                uv_w: e.uv_w,
+                uv_h: e.uv_h,
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: cmd.alpha,
+                clip: cmd.clip,
+            }
+            Vec.push (page, sp) (ref mut images)
+        | Maybe.None -> ()
+    (atlas, pages, entries, Vec.to_array images)
+
 private def resolve_atlas_entry :: ref MTLDevice -> f64 -> ref Primitive.TextDrawCmd -> own GlyphAtlas -> ref mut Vec<PendingUpload> -> (GlyphAtlas * Maybe<AtlasEntry>) = \device scale cmd atlas uploads ->
     let scale_tag = (scale * 100.0) as i64
     let size_tag = (cmd.font_size * 10.0) as i64
@@ -540,7 +793,7 @@ private def resolve_atlas_entry :: ref MTLDevice -> f64 -> ref Primitive.TextDra
     | Maybe.None ->
         match TextSystem.raster cmd.font_size scale (ref cmd.text) with
         | Maybe.None -> (atlas, Maybe.None)
-        | Maybe.Some bmp -> stage_bitmap device scale key (ref bmp) atlas uploads
+        | Maybe.Some bmp -> stage_bitmap 0 device scale key (ref bmp) atlas uploads
 
 private def prepare_sprites :: ref MTLDevice -> f64 -> i64 -> ref [Primitive.TextDrawCmd] -> own GlyphAtlas -> (GlyphAtlas * [Primitive.SpriteInstance] * [Primitive.SpriteInstance] * Vec<PendingUpload>) = \device scale front cmds atlas_in ->
     let mut atlas = atlas_in
@@ -579,7 +832,7 @@ private def copy_upload :: ref MTLBlitCommandEncoder -> ref MTLTexture -> ref Pe
     let orig = MTLOrigin { x: up.x, y: up.y, z: 0 }
     MTLBlitCommandEncoder.copy_buffer_to_texture blit (ref up.buffer) 0ul row_bytes img_bytes sz atlas_tex 0ul 0ul orig
 
-private def flush_uploads :: ref MTLCommandBuffer -> ref MTLTexture -> own Vec<PendingUpload> -> unit = \cmd_buf atlas_tex uploads_in ->
+private def flush_uploads :: ref MTLCommandBuffer -> bool -> ref MTLTexture -> ref Vec<MTLTexture> -> own Vec<PendingUpload> -> unit = \cmd_buf image current pages uploads_in ->
     let mut uploads = uploads_in
     if Vec.is_empty (ref uploads) then
         ()
@@ -589,7 +842,9 @@ private def flush_uploads :: ref MTLCommandBuffer -> ref MTLTexture -> own Vec<P
         | Maybe.Some blit ->
             while not (Vec.is_empty (ref uploads)) do
                 match Vec.pop_mut (ref mut uploads) with
-                | Maybe.Some up -> copy_upload (ref blit) atlas_tex (ref up)
+                | Maybe.Some up ->
+                    let tex = if image && up.page < Vec.len pages then Vec.at up.page pages else current
+                    copy_upload (ref blit) tex (ref up)
                 | Maybe.None -> ()
             MTLBlitCommandEncoder.endEncoding (ref blit)
 
@@ -620,6 +875,39 @@ private def draw_sprites :: ref Renderer -> ref MTLRenderCommandEncoder -> ref M
             MTLRenderCommandEncoder.set_fragment_texture enc (Maybe.Some (ref renderer.atlas.texture)) 0ul
             MTLRenderCommandEncoder.draw_instanced enc PRIM_TRI 0ul 6ul (sprites.length as i64u)
 
+private def draw_effect :: ref Renderer -> ref MTLRenderCommandEncoder -> ref MTLBuffer -> ref MTLRenderPipelineState -> ref [f32] -> unit = \renderer enc vbuf pipeline packed ->
+    if packed.length == 0 then
+        ()
+    else
+        match upload_f32 (ref renderer.device) packed with
+        | Maybe.None -> ()
+        | Maybe.Some buf ->
+            MTLRenderCommandEncoder.set_pipeline enc pipeline
+            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some vbuf) 0ul 0ul
+            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some (ref buf)) 0ul 1ul
+            MTLRenderCommandEncoder.draw_instanced enc PRIM_TRI 0ul 6ul ((packed.length / 20) as i64u)
+
+private def draw_images :: ref Renderer -> ref MTLRenderCommandEncoder -> ref MTLBuffer -> ref [(i64 * Primitive.PolychromeSprite)] -> unit = \renderer enc vbuf images ->
+    let mut start = 0
+    while start < images.length do
+        let (page, _) = images[start]
+        let mut end = start + 1
+        let mut same = true
+        while end < images.length && same do
+            let (next, _) = images[end]
+            if next == page then end += 1 else same = false
+        let packed = pack_images start end images
+        match upload_f32 (ref renderer.device) (ref packed) with
+        | Maybe.None -> ()
+        | Maybe.Some buf ->
+            MTLRenderCommandEncoder.set_pipeline enc (ref renderer.sprite_pipeline)
+            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some vbuf) 0ul 0ul
+            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some (ref buf)) 0ul 1ul
+            let tex = if page < Vec.len (ref renderer.image_pages) then Vec.at page (ref renderer.image_pages) else ref renderer.image_atlas.texture
+            MTLRenderCommandEncoder.set_fragment_texture enc (Maybe.Some tex) 0ul
+            MTLRenderCommandEncoder.draw_instanced enc PRIM_TRI 0ul 6ul ((end - start) as i64u)
+        start = end
+
 private def make_render_pass :: ref MTLTexture -> Color -> MTLRenderPassDescriptor = \tex clear_col ->
     let pass = MTLRenderPassDescriptor.renderPassDescriptor ()
     let atts = MTLRenderPassDescriptor.colorAttachments (ref pass)
@@ -643,8 +931,11 @@ private pure def ratio :: i64u -> f64 -> f64 = \pixels logical ->
 def encode :: f64 -> ref MTLCommandBuffer -> ref MTLTexture -> ref Primitive.SceneBatch -> own Renderer -> (Renderer * bool) = \scale cmd_buf target_tex scene renderer_in ->
     let (next_atlas, normal, overlay, uploads) =
         prepare_sprites (ref renderer_in.device) scale scene.text_front (ref scene.texts) renderer_in.atlas
-    let renderer = { renderer_in with atlas = next_atlas }
-    flush_uploads cmd_buf (ref renderer.atlas.texture) uploads
+    let mut pending: Vec<PendingUpload> = Vec.empty()
+    let (image_atlas, image_pages, image_entries, images) = prepare_images (ref renderer_in.device) (ref scene.images) renderer_in.image_atlas renderer_in.image_pages renderer_in.image_entries (ref mut pending)
+    let renderer = { renderer_in with atlas = next_atlas, image_atlas = image_atlas, image_pages = image_pages, image_entries = image_entries }
+    flush_uploads cmd_buf false (ref renderer.atlas.texture) (ref renderer.image_pages) uploads
+    flush_uploads cmd_buf true (ref renderer.image_atlas.texture) (ref renderer.image_pages) pending
     let pass = make_render_pass target_tex scene.clear_color
     match MTLCommandBuffer.render_encoder cmd_buf (ref pass) with
     | Maybe.None -> (renderer, false)
@@ -654,7 +945,11 @@ def encode :: f64 -> ref MTLCommandBuffer -> ref MTLTexture -> ref Primitive.Sce
         let vp = [scene.viewport.width as f32, scene.viewport.height as f32, sx as f32, sy as f32]
         match upload_f32 (ref renderer.device) (ref vp) with
         | Maybe.Some vbuf ->
+            draw_effect (ref renderer) (ref enc) (ref vbuf) (ref renderer.shadow_pipeline) (ref (pack_shadows (ref scene.shadows)))
             draw_quads (ref renderer) (ref enc) (ref vbuf) 0 scene.quad_front (ref scene.quads)
+            draw_effect (ref renderer) (ref enc) (ref vbuf) (ref renderer.underline_pipeline) (ref (pack_underlines (ref scene.underlines)))
+            draw_effect (ref renderer) (ref enc) (ref vbuf) (ref renderer.path_pipeline) (ref (pack_paths (ref scene.paths)))
+            draw_images (ref renderer) (ref enc) (ref vbuf) (ref images)
             draw_sprites (ref renderer) (ref enc) (ref vbuf) (ref normal)
             draw_quads (ref renderer) (ref enc) (ref vbuf) scene.quad_front scene.quads.length (ref scene.quads)
             draw_sprites (ref renderer) (ref enc) (ref vbuf) (ref overlay)
@@ -769,6 +1064,11 @@ test "metal offscreen quad rendering and appkit window drawable smoke" =
             texts: [],
             quad_front: 1,
             text_front: 0,
+            shadows: [],
+            underlines: [],
+            paths: [],
+            images: [],
+            animation: false,
         }
         let (renderer1, px_opt) = renderer0 |> offscreen 128 128 (ref scene)
         match px_opt with
@@ -804,6 +1104,11 @@ test "metal sprite renders japanese text from coretext glyph atlas" =
             texts: [txt_cmd],
             quad_front: 0,
             text_front: 1,
+            shadows: [],
+            underlines: [],
+            paths: [],
+            images: [],
+            animation: false,
         }
         let (_renderer1, px_opt) = renderer0 |> offscreen 200 64 (ref scene)
         match px_opt with
@@ -843,6 +1148,11 @@ test "Scroll Clip metal quad and sprite discard outside and empty masks" =
             texts: [text],
             quad_front: 2,
             text_front: 1,
+            shadows: [],
+            underlines: [],
+            paths: [],
+            images: [],
+            animation: false,
         }
         let (_renderer1, px_opt) = renderer0 |> offscreen 128 96 (ref scene)
         match px_opt with
@@ -888,6 +1198,11 @@ test "Scroll Clip metal masks scale to offscreen target dimensions" =
             texts: [text],
             quad_front: 1,
             text_front: 1,
+            shadows: [],
+            underlines: [],
+            paths: [],
+            images: [],
+            animation: false,
         }
         let (renderer1, px_opt) = renderer0 |> offscreen 200 100 (ref scene)
         match px_opt with
@@ -950,3 +1265,142 @@ test "UniformList Anchored metal front quad covers normal text pixels" =
         | Maybe.None -> assert false
         | Maybe.Some pixels ->
             assert (pixels[lit + 2] > 180uy && pixels[lit + 1] < 30uy && pixels[lit] < 30uy)
+
+private def extended_scene :: unit -> Primitive.SceneBatch = \() ->
+    let shadow = Primitive.shadow (Geom.point 2.0 2.0) 3.0 4.0 (Color.rgba 1.0 0.0 0.0 1.0) (Geom.bounds 8.0 8.0 24.0 24.0)
+    let solid = Primitive.underline Primitive.UnderlineStyle.Solid 2.0 0.0 8.0 (Color.rgba 0.0 1.0 0.0 1.0) (Geom.bounds 55.0 10.0 30.0 8.0)
+    let wave = Primitive.underline Primitive.UnderlineStyle.Wave 2.0 3.0 12.0 (Color.rgba 1.0 1.0 0.0 1.0) (Geom.bounds 55.0 25.0 30.0 10.0)
+    let path = Primitive.path 4.0 (Color.rgba 0.0 0.0 1.0 1.0) (Geom.point 10.0 60.0) (Geom.point 45.0 60.0)
+    let image = Primitive.image "rgb" 2 2 [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255] (Geom.bounds 70.0 55.0 32.0 32.0)
+    Primitive.SceneBatch {
+        viewport: Geom.size 128.0 96.0,
+        clear_color: Color.rgba 0.0 0.0 0.0 1.0,
+        quads: [],
+        texts: [],
+        quad_front: 0,
+        text_front: 0,
+        shadows: [shadow],
+        underlines: [solid, wave],
+        paths: [path],
+        images: [image],
+        animation: false,
+    }
+
+test "Scene Metal shadow underline path and color sprite pixels" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some renderer ->
+        let scene = extended_scene ()
+        let (_next, px) = renderer |> offscreen 128 96 (ref scene)
+        match px with
+        | Maybe.None -> assert false
+        | Maybe.Some pixels ->
+            let shadow = (20 * 128 + 20) * 4
+            let blur = (20 * 128 + 38) * 4
+            let solid = (14 * 128 + 65) * 4
+            let wave = (30 * 128 + 55) * 4
+            let path = (60 * 128 + 25) * 4
+            let off = (66 * 128 + 25) * 4
+            let red = (63 * 128 + 78) * 4
+            let green = (63 * 128 + 94) * 4
+            let blue = (79 * 128 + 78) * 4
+            let yellow = (79 * 128 + 94) * 4
+            assert (pixels[shadow + 2] > 180uy && pixels[shadow] < 30uy)
+            assert (pixels[blur + 2] > 40uy && pixels[blur + 2] < 220uy)
+            assert (pixels[solid + 1] > 180uy && pixels[solid] < 30uy)
+            assert (pixels[wave + 2] > 180uy && pixels[wave + 1] > 180uy)
+            assert (pixels[path] > 180uy && pixels[path + 2] < 30uy)
+            assert (pixels[off] < 30uy)
+            assert (pixels[red + 2] > 180uy && pixels[red + 1] < 30uy)
+            assert (pixels[green + 1] > 180uy && pixels[green + 2] < 30uy)
+            assert (pixels[blue] > 180uy && pixels[blue + 2] < 30uy)
+            assert (pixels[yellow + 2] > 180uy && pixels[yellow + 1] > 180uy)
+
+private def atlas_scene :: unit -> Primitive.SceneBatch = \() ->
+    let text = Primitive.TextDrawCmd {
+        text: "MMMM",
+        origin: Geom.point 8.0 8.0,
+        font_size: 20.0,
+        color: Color.rgba 1.0 1.0 0.0 1.0,
+        clip: Primitive.clear(),
+    }
+    let rgba = Array.init (64 * 64 * 4) (\i ->
+        if i % 4 == 0 || i % 4 == 3 then 255uy else 0uy)
+    let image = Primitive.image "reset" 64 64 rgba (Geom.bounds 80.0 8.0 64.0 64.0)
+    Primitive.SceneBatch {
+        viewport: Geom.size 160.0 80.0,
+        clear_color: Color.rgba 0.0 0.0 0.0 1.0,
+        quads: [],
+        texts: [text],
+        quad_front: 0,
+        text_front: 1,
+        shadows: [],
+        underlines: [],
+        paths: [],
+        images: [image],
+        animation: false,
+    }
+
+test "Scene image atlas reset cannot overwrite staged glyph UVs" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some renderer ->
+        let mut r = renderer
+        r.atlas.cursor_y = ATLAS_DIM - 60
+        r.atlas.cursor_x = 1
+        r.atlas.row_height = 0
+        let scene = atlas_scene ()
+        let (_next, px) = r |> offscreen 160 80 (ref scene)
+        match px with
+        | Maybe.None -> assert false
+        | Maybe.Some pixels ->
+            let mut lit = 0
+            for y in 8 ..< 40 do
+                for x in 8 ..< 70 do
+                    let idx = (y * 160 + x) * 4
+                    if pixels[idx + 2] > 80uy && pixels[idx + 1] > 80uy && pixels[idx] < 20uy then lit += 1 else ()
+            assert (lit > 20)
+            let image = (20 * 160 + 90) * 4
+            assert (pixels[image + 2] > 180uy && pixels[image] < 30uy)
+
+private def large_scene :: unit -> Primitive.SceneBatch = \() ->
+    let red = Array.init (600 * 600 * 4) (\i ->
+        if i % 4 == 0 || i % 4 == 3 then 255uy else 0uy)
+    let green = Array.init (600 * 600 * 4) (\i ->
+        if i % 4 == 1 || i % 4 == 3 then 255uy else 0uy)
+    Primitive.SceneBatch {
+        viewport: Geom.size 1200.0 600.0,
+        clear_color: Color.rgba 0.0 0.0 0.0 1.0,
+        quads: [],
+        texts: [],
+        quad_front: 0,
+        text_front: 0,
+        shadows: [],
+        underlines: [],
+        paths: [],
+        images: [
+            Primitive.image "large-red" 600 600 red (Geom.bounds 0.0 0.0 600.0 600.0),
+            Primitive.image "large-green" 600 600 green (Geom.bounds 600.0 0.0 600.0 600.0),
+        ],
+        animation: false,
+    }
+
+private def large_pixels :: Maybe<[ubyte]> -> unit = \px ->
+    match px with
+    | Maybe.None -> assert false
+    | Maybe.Some pixels ->
+        let red = (300 * 1200 + 300) * 4
+        let green = (300 * 1200 + 900) * 4
+        assert (pixels[red + 2] > 180uy && pixels[red + 1] < 30uy && pixels[red] < 30uy)
+        assert (pixels[green + 1] > 180uy && pixels[green + 2] < 30uy && pixels[green] < 30uy)
+
+test "Scene two large images keep frame-live UVs on separate atlas pages" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some renderer ->
+        let scene = large_scene ()
+        let (next, px) = renderer |> offscreen 1200 600 (ref scene)
+        large_pixels px
+        assert (Vec.len (ref next.image_pages) == 1)
+        let (_last, again) = next |> offscreen 1200 600 (ref scene)
+        large_pixels again

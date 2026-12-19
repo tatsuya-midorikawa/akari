@@ -17,6 +17,11 @@ private record HostState {
     background: Color,
     viewport: Geom.Size,
     frames_drawn: i64,
+    animation: bool,
+    frame_pending: bool,
+    closed: bool,
+    view_tok: i64,
+    view: Maybe<Anchor<AkariView>>,
 }
 
 private const KEY_BACKSPACE: i16u = 51
@@ -24,6 +29,10 @@ private const MOD_SHIFT: i64u = 131072
 private const MOD_CTRL: i64u = 262144
 private const MOD_ALT: i64u = 524288
 private const MOD_CMD: i64u = 1048576
+private const FRAME_MS: i64 = 16
+
+private pure def should_frame :: bool -> bool -> bool -> bool -> bool = \active pending closed reduced ->
+    active && not pending && not closed && not reduced
 
 private def invoke_driver :: i64 -> own SessionDriver.Command -> Maybe<SessionDriver.Response> = \driver_tok cmd ->
     let mut cmd_vec: Vec<SessionDriver.Command> = Vec.with_cap 1
@@ -132,13 +141,46 @@ private def encode_frame :: i64 -> Geom.Size -> f64 -> ref MetalRenderer.MTLComm
             | Maybe.Some (SessionDriver.Response.ScrollScene (scene, scroll)) ->
                 let (next_r, ok) = current.renderer |> MetalRenderer.encode scale cmd_ref tex_ref (ref scene)
                 let frames = if ok then current.frames_drawn + 1 else current.frames_drawn
-                { current with scroll = scroll, renderer = next_r, frames_drawn = frames }
+                { current with scroll = scroll, renderer = next_r, frames_drawn = frames, animation = scene.animation }
             | _ -> current)
     match upd with
     | Result.Ok () -> true
     | Result.Error _ -> false
 
-private def redraw :: ref AkariView -> i64 -> bool = \view token ->
+private def rec frame_tick :: i64 -> i64 -> unit = \token view_tok ->
+    let _ = token |> Anchor.update (\(host: HostState) -> { host with frame_pending = false })
+    let active =
+        match token |> Anchor.read (\(host: ref HostState) -> should_frame host.animation false host.closed (Cocoa.reduced_motion ())) with
+        | Result.Ok yes -> yes
+        | Result.Error _ -> false
+    if active then
+        let _ = view_tok |> Anchor.read (\(view: ref AkariView) -> redraw view token)
+    else
+        ()
+
+private def rec request_frame :: i64 -> unit = \token ->
+    let target =
+        match token |> Anchor.read (\(host: ref HostState) ->
+            if should_frame host.animation host.frame_pending host.closed (Cocoa.reduced_motion ()) then
+                if host.view_tok != 0 then Maybe.Some host.view_tok else Maybe.None
+            else
+                Maybe.None) with
+        | Result.Ok value -> value
+        | Result.Error _ -> Maybe.None
+    match target with
+    | Maybe.Some view_tok ->
+        let _ = token |> Anchor.update (\(host: HostState) -> { host with frame_pending = true })
+        std::MainThread.after (FRAME_MS * 1000000) (Owned.function (\() -> frame_tick token view_tok))
+    | Maybe.None -> ()
+
+test "Scene VSync requests only active windows and respects reduced motion" =
+    assert (should_frame true false false false)
+    assert (not (should_frame false false false false))
+    assert (not (should_frame true true false false))
+    assert (not (should_frame true false true false))
+    assert (not (should_frame true false false true))
+
+private def rec redraw :: ref AkariView -> i64 -> bool = \view token ->
     let vp = view_logical_size view
     let scale = view_backing_scale view
     match acquire_metal_layer view with
@@ -152,6 +194,7 @@ private def redraw :: ref AkariView -> i64 -> bool = \view token ->
             if encode_frame token vp scale (ref cmd_buf) (ref tex) then
                 MetalRenderer.MTLCommandBuffer.present_drawable (ref cmd_buf) (ref drawable)
                 MetalRenderer.MTLCommandBuffer.commit (ref cmd_buf)
+                request_frame token
                 true
             else
                 false
@@ -482,6 +525,7 @@ private def configure_metal_view :: ref Cocoa.NSWindow -> ref AkariView -> ref M
     MetalRenderer.CAMetalLayer.set_device (ref layer) (Maybe.Some device)
     MetalRenderer.CAMetalLayer.set_pixel_format (ref layer) MetalRenderer.BGRA8
     MetalRenderer.CAMetalLayer.set_framebuffer_only (ref layer) false
+    MetalRenderer.CAMetalLayer.set_display_sync_enabled (ref layer) true
     let s = Cocoa.NSWindow.backingScaleFactor win
     let eff = if s <= 0.0 then 1.0 else s
     Cocoa.CALayer.set_contents_scale (ObjC.upcast (ref layer)) eff
@@ -507,6 +551,8 @@ private def init_window_parts :: ref WindowOptions -> i64 -> i64 -> Maybe<(Cocoa
             let title_ns = Cocoa.of_str (ref opts.title)
             Cocoa.NSWindow.set_title (ref win) (ref title_ns)
             configure_metal_view (ref win) (ref view) (ref renderer.device) opts.size
+            let view_anchor = Anchor.create (ObjC.retain (ref view))
+            let view_tok = Anchor.token (ref view_anchor)
             let host_anchor = Anchor.create (HostState {
                 driver_tok: driver_tok,
                 ime: ImeState.empty(),
@@ -517,6 +563,11 @@ private def init_window_parts :: ref WindowOptions -> i64 -> i64 -> Maybe<(Cocoa
                 background: opts.background,
                 viewport: Geom.size w h,
                 frames_drawn: 0,
+                animation: false,
+                frame_pending: false,
+                closed: false,
+                view_tok: view_tok,
+                view: Maybe.Some view_anchor,
             })
             let tok = Anchor.token (ref host_anchor)
             ObjC.set_state tok (ref view)
@@ -530,7 +581,8 @@ private def init_window_parts :: ref WindowOptions -> i64 -> i64 -> Maybe<(Cocoa
             Maybe.None
         | _ -> Maybe.None
 
-private def teardown_window :: ref Cocoa.NSWindow -> ref AkariView -> ref AkariWindowDelegate -> unit = \win view delegate ->
+private def teardown_window :: i64 -> ref Cocoa.NSWindow -> ref AkariView -> ref AkariWindowDelegate -> unit = \token win view delegate ->
+    let _ = token |> Anchor.update (\(host: HostState) -> { host with animation = false, frame_pending = false, closed = true })
     ObjC.set_state 0 view
     ObjC.set_state 0 delegate
     Cocoa.NSWindow.set_delegate win Maybe.None
@@ -583,7 +635,7 @@ def run :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state,
         Cocoa.NSApplication.activate_ignoring_other_apps (ref app) true
         let _ = redraw (ref view) tok
         Cocoa.NSApplication.run (ref app)
-        teardown_window (ref win) (ref view) (ref delegate)
+        teardown_window tok (ref win) (ref view) (ref delegate)
         let _ = Anchor.token (ref driver_anchor)
         let _ = Anchor.token (ref state_anchor)
         0
@@ -614,7 +666,7 @@ def run_effect :: Send<'msg> => WindowOptions -> own Owned.Function<('fx * ref E
         Cocoa.NSApplication.run (ref app)
         set_holder 0 0 0 holder_tok
         Effect.close (ref sink)
-        teardown_window (ref win) (ref view) (ref delegate)
+        teardown_window tok (ref win) (ref view) (ref delegate)
         let _ = Anchor.token (ref driver_anchor)
         let _ = Anchor.token (ref state_anchor)
         let _ = Anchor.token (ref view_anchor)
@@ -749,7 +801,7 @@ def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'stat
             match tok |> Anchor.read (\(h: ref HostState) -> h.frames_drawn) with
             | Result.Ok n -> n
             | Result.Error _ -> 0
-        teardown_window (ref win) (ref view) (ref delegate)
+        teardown_window tok (ref win) (ref view) (ref delegate)
         let _ = Anchor.token (ref driver_anchor)
         let state_ok =
             match Anchor.token (ref state_anchor) |> Anchor.read (\(st: ref 'state) -> verify st) with
