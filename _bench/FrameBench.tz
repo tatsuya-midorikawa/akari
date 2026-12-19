@@ -1,0 +1,51 @@
+namespace Akari
+
+private def tree :: i64 -> Node<unit> = \count ->
+    let mut kids: Vec<Node<unit>> = Vec.with_cap count
+    for i in 1 ..< count do
+        let kid =
+            if i % 2 == 0 then
+                Node.text $"item {i}" |> Node.font_size 16.0
+            else
+                Node.row [] |> Node.width 120.0 |> Node.height 18.0 |> Node.bg (Color.hex 0x334155)
+        Vec.push kid (ref mut kids)
+    Node.col (Vec.to_array kids) |> Node.gap 2.0 |> Node.pad 8.0
+
+private def layout :: i64 -> Flex.Layout<unit> = \count ->
+    let viewport = Geom.size 800.0 ((count as f64) * 20.0)
+    let ime = ImeState.empty()
+    let placed = tree count |> Flex.compute Flex.measure (ref ime) viewport
+    Flex.Layout {
+        viewport: placed.viewport,
+        boxes: placed.boxes,
+        texts: placed.texts,
+        // 描画はスロットを使わないため、IME の借用を計測入力へ残しません。
+        slots: Vec.empty(),
+        focus: placed.focus,
+    }
+
+private def batch :: ref Flex.Layout<unit> -> i64 = \placed ->
+    let scene = Primitive.compile (Color.hex 0x0f172a) Flex.advance placed
+    scene.quads.length + scene.texts.length
+
+private def view_count :: i64 -> i64 = \count ->
+    match tree count with
+    | Node.Box d -> Vec.len (ref d.children) + 1
+    | _ -> 0
+
+private def layout_count :: i64 -> i64 = \count ->
+    let placed = layout count
+    placed.boxes.length + placed.texts.length
+
+private def frame :: i64 -> i64 = \count ->
+    let placed = layout count
+    batch (ref placed)
+
+bench "view 100" = Bench.of (\() -> view_count 100)
+bench "view 1000" = Bench.of (\() -> view_count 1000)
+bench "layout 100" = Bench.of (\() -> layout_count 100)
+bench "layout 1000" = Bench.of (\() -> layout_count 1000)
+bench "scene 100" = Bench.with_input (\() -> layout 100) batch
+bench "scene 1000" = Bench.with_input (\() -> layout 1000) batch
+bench "frame 100" = Bench.of (\() -> frame 100)
+bench "frame 1000" = Bench.of (\() -> frame 1000)
