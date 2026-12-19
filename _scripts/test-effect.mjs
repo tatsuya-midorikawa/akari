@@ -80,7 +80,7 @@ private def effect_smoke :: unit -> bool = \\() ->
     let driver = Owned.function (\\cmd ->
         match cmd with
         | SessionDriver.Command.BuildScroll (clear, vp, _, _, _) ->
-            let scene = Primitive.SceneBatch { viewport: vp, clear_color: clear, quads: [], texts: [], quad_front: 0, text_front: 0, layers: [] }
+            let scene = Primitive.SceneBatch { viewport: vp, clear_color: clear, quads: [], texts: [], quad_front: 0, text_front: 0, layers: [], shadows: [], underlines: [], paths: [], images: [], animation: false }
             SessionDriver.Response.ScrollScene (scene, Scroll.empty())
         | SessionDriver.Command.SyncFocus (_, fid, ime) -> SessionDriver.Response.FocusState (fid, ime)
         | SessionDriver.Command.SyncScroll (_, fid, ime, _) -> SessionDriver.Response.FocusState (fid, ime)
@@ -117,7 +117,7 @@ private def effect_smoke :: unit -> bool = \\() ->
             match tok |> Anchor.read (\\(host: ref HostState) -> host.frames_drawn) with
             | Result.Ok n -> n
             | Result.Error _ -> 0
-        teardown_window (ref win) (ref view) (ref delegate)
+        teardown_window tok (ref win) (ref view) (ref delegate)
         let state_ok = Atomic.load (Arc.get (ref result)) == 1
         let _ = Anchor.token (ref driver_anchor)
         let _ = Anchor.token (ref view_anchor)

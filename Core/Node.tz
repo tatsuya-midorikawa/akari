@@ -223,6 +223,10 @@ def radius :: f64 -> own Node<'msg> -> Node<'msg> = \r node ->
 def font_size :: f64 -> own Node<'msg> -> Node<'msg> = \sz node ->
     style (Style.font_size sz) node
 
+/// この要素のアニメーション進行状態を設定します。
+def animate :: bool -> own Node<'msg> -> Node<'msg> = \active node ->
+    style (Style.animate active) node
+
 /// クリックイベントハンドラを追加します。フォーカス可能なコンテナでは Space または Return でも発火します。
 def on_click :: own 'msg -> own Node<'msg> -> Node<'msg> = \msg node ->
     match node with

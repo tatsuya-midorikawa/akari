@@ -241,6 +241,18 @@ extern class main NSApplication : NSResponder {
     "postEvent:atStart:" post_event :: ref NSEvent -> bool -> unit
 }
 
+@trusted
+@link(framework = "AppKit")
+private extern class sync NSWorkspace : NSObject {
+    class sharedWorkspace :: unit -> Self
+    accessibilityDisplayShouldReduceMotion :: unit -> bool
+}
+
+/// macOS の視差効果・アニメーション減衰設定を返します。
+def reduced_motion :: unit -> bool = \() ->
+    let workspace = NSWorkspace.sharedWorkspace ()
+    NSWorkspace.accessibilityDisplayShouldReduceMotion (ref workspace)
+
 test "nsstring utf16 roundtrip with kanji and emoji" =
     let src = "灯り akari 😀"
     let ns = of_str (ref src)
