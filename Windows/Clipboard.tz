@@ -80,6 +80,28 @@ private def open_retry :: i64u -> bool = \owner ->
         attempt += 1
     opened
 
+private pure def to_crlf :: ref string -> [i16u] = \text ->
+    let mut out: Vec<i16u> = Vec.with_cap (text.length + 1)
+    for i in 0 ..< text.length do
+        let ch = text[i]
+        if ch == 0x000aus && (i == 0 || text[i - 1] != 0x000dus) then
+            Vec.push 0x000dus (ref mut out)
+            Vec.push 0x000aus (ref mut out)
+        else
+            Vec.push ch (ref mut out)
+    Vec.push 0us (ref mut out)
+    Vec.to_array out
+
+private pure def from_crlf :: ref [i16u] -> i64 -> string = \units len ->
+    let mut out: Vec<i16u> = Vec.with_cap len
+    for i in 0 ..< len do
+        let ch = units[i]
+        if ch == 0x000dus && i + 1 < len && units[i + 1] == 0x000aus then
+            ()
+        else
+            Vec.push ch (ref mut out)
+    String.of_u16 (Vec.to_array out)
+
 /// Win32 システムクリップボードから UTF-16 文字列（CF_UNICODETEXT）を読み取ります。
 def read :: unit -> string = \() ->
     if not (open_retry 0ul) then
@@ -108,8 +130,7 @@ def read :: unit -> string = \() ->
                 let mut len = 0
                 while len < units.length && units[len] != 0us do
                     len += 1
-                let trimmed = Array.init len (\i -> units[i])
-                String.of_u16 trimmed
+                from_crlf (ref units) len
 
 private def write_owned :: i64u -> ref string -> unit = \owner text ->
     let temp = if owner != 0ul then 0ul else c_create_owner 0 (ZString.literal "STATIC") (ZString.literal "") 0 0 0 0 0 HWND_MESSAGE 0ul 0ul 0ul
@@ -117,7 +138,7 @@ private def write_owned :: i64u -> ref string -> unit = \owner text ->
     if eff_owner == 0ul then
         ()
     else
-        let units = Array.init (text.length + 1) (\i -> if i < text.length then text[i] else 0us)
+        let units = to_crlf text
         let bytes = (units.length as i64u) * 2ul
         let hmem = c_global_alloc GMEM_MOVEABLE bytes
         if hmem == 0ul then
@@ -165,6 +186,7 @@ def system :: unit -> Akari::Clipboard = \() ->
     owned 0ul
 
 test "Windows Clipboard UTF-16 roundtrip preserves Japanese emoji and newlines" =
+    assert (to_crlf (ref "a\r\nb\nc") == [0x61us, 0x0dus, 0x0aus, 0x62us, 0x0dus, 0x0aus, 0x63us, 0us])
     let saved = read ()
     let board = system ()
     let sample = "灯り😀\n改行テスト"

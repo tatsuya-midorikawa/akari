@@ -370,6 +370,21 @@ private pure def empty_hit :: HitTestMetrics =
         is_trimmed: 0,
     }
 
+private pure def single_line :: ref string -> string = \text ->
+    let mut has_break = false
+    for i in 0 ..< text.length do
+        let c = text[i]
+        if c == 0x000aus || c == 0x000dus then
+            has_break = true
+        else
+            ()
+    if not has_break then
+        $"{text}"
+    else
+        String.of_u16 (Array.init text.length (\i ->
+            let c = text[i]
+            if c == 0x000aus || c == 0x000dus then 0x0020us else c))
+
 private def make_layout :: f64 -> f64 -> bool -> ref string -> Maybe<IDWriteTextLayout> = \font_size max_w wrap text ->
     match c_dwrite_factory DWRITE_FACTORY_SHARED Com.iid with
     | Result.Error _ -> Maybe.None
@@ -382,7 +397,8 @@ private def make_layout :: f64 -> f64 -> bool -> ref string -> Maybe<IDWriteText
         | Result.Ok fmt ->
             let _ = IDWriteTextFormat.set_word_wrap (ref fmt) (if wrap then DWRITE_WRAP_ENABLED else DWRITE_WRAP_NONE)
             let mw = if max_w > 0.0 then max_w as f32 else MAX_DIM
-            match IDWriteFactory.create_layout (ref factory) text (ref fmt) mw MAX_DIM with
+            let norm = if wrap then $"{text}" else single_line text
+            match IDWriteFactory.create_layout (ref factory) (ref norm) (ref fmt) mw MAX_DIM with
             | Result.Ok layout -> Maybe.Some layout
             | Result.Error _ -> Maybe.None
 
@@ -590,6 +606,13 @@ test "DirectWrite measures wraps hit-tests and rasterizes Japanese and emoji" =
     assert (index_at 18.0 r0.origin.x (ref jp) == 0)
     assert (index_at 18.0 (r2.origin.x + 1.0) (ref jp) == 2)
     assert (index_at 18.0 (r_end.origin.x + 10.0) (ref jp) == jp.length)
+
+    let br_s = "a\nb"
+    let sp_s = "a b"
+    let mb = measure 18.0 (ref br_s)
+    let ms = measure 18.0 (ref sp_s)
+    let rb = caret_rect 18.0 0.0 2 (ref br_s)
+    assert (mb.height == ms.height && rb.origin.y == 0.0 && rb.origin.x > 0.0)
 
     match raster 18.0 1.0 (ref jp) with
     | Maybe.None -> assert false
