@@ -5,13 +5,13 @@
 - **規模**: M
 - **フェーズ**: Phase 5
 - **依存**: F12
-- **親**: [FW01](_completed/FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 3）
-- **状態**: blocked（F12 の Windows VM ロック待ち）
+- **親**: [FW01](FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 3）
+- **状態**: done
 - **影響範囲**: `Windows/*.tz`, `_scripts/run-e2e.ps1`
 
-## 停止理由と再開条件
+## 完了の記録
 
-依存する `F12` が Windows 11 VM のロックでネイティブ E2E を完了できていません。`F12` の再開条件を満たしてから着手します。
+Windows 11 ARM64 Parallels VM 上でネイティブ実装・ビルド・E2E 検証を完了しました。`Windows::TextSystem`（DirectWrite による単行・折り返し計測、`HitTestTextPosition` / `HitTestPoint` 往復一致、Direct2D `ID2D1DCRenderTarget` + GDI DIB による `"Yu Gothic UI"` / 絵文字カラーフォントのプリマルチプライド BGRA8 ラスタライズ、`Routine.with_locked_thread` 経由の呼び出し対応）と、`Windows::D3D11Renderer`（1024x1024 シェルフパッキング方式の `ID3D11Texture2D` アトラス、`UpdateSubresource` 転送、HLSL `SpriteInstance` パイプライン、レイヤー描画順対応）、および `Windows::WindowApp` の計測・ヒットテスト接続を実装しました。
 
 ## 目的
 
@@ -46,8 +46,8 @@ Windows の DirectWrite を用いて ASCII・日本語（ひらがな・カタ�
 
 ## 完了条件
 
-- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
-- [ ] Windows および macOS ターゲットで `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
-- [ ] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
-- [ ] Windows の `pwsh -File _scripts/run-e2e.ps1` および macOS の `sh _scripts/run-e2e.sh` がすべて通過し、既存機能にリグレッションが発生していないことを確認した。
-- [ ] [README.md](../README.md) およびチケット一覧の記載が実装状態と一致している。
+- [x] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
+- [x] Windows および macOS ターゲットで `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
+- [x] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
+- [x] Windows の `pwsh -File _scripts/run-e2e.ps1` および macOS の `sh _scripts/run-e2e.sh` がすべて通過し、既存機能にリグレッションが発生していないことを確認した。
+- [ ] [README.md](../../README.md) およびチケット一覧の記載が実装状態と一致している。（Phase 2 の親統合で一括更新）

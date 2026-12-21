@@ -188,15 +188,15 @@ def on_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_param l_para
         Win32.def_proc hwnd msg w_param l_param
 
 private def driver_for :: own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> (Anchor<'state> * Owned.Function<SessionDriver.Command, SessionDriver.Response>) = \fx_fn prog ->
-    let mfn = Owned.function (\((sz: f64), (s: string)) -> Flex.measure sz (ref s))
-    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> Flex.advance sz idx (ref s))
-    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> Flex.index_at sz x (ref s))
+    let mfn = Owned.function (\((sz: f64), (s: string)) -> TextSystem.measure sz (ref s))
+    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> TextSystem.advance sz idx (ref s))
+    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> TextSystem.index_at sz x (ref s))
     prog |> SessionDriver.create fx_fn mfn afn ifn
 
 private def effect_driver :: Send<'msg> => own Effect.RuntimeSink<'msg> -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Program<'state, 'msg, 'fx> -> (Anchor<'state> * Owned.Function<SessionDriver.Command, SessionDriver.Response> * Owned.Function<unit, i64>) = \sink fx_fn prog ->
-    let mfn = Owned.function (\((sz: f64), (s: string)) -> Flex.measure sz (ref s))
-    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> Flex.advance sz idx (ref s))
-    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> Flex.index_at sz x (ref s))
+    let mfn = Owned.function (\((sz: f64), (s: string)) -> TextSystem.measure sz (ref s))
+    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> TextSystem.advance sz idx (ref s))
+    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> TextSystem.index_at sz x (ref s))
     prog |> EffectDriver.create sink fx_fn mfn afn ifn
 
 private def open_hwnd :: ref WindowOptions -> i32u -> Maybe<(i64u * Geom.Size * f64)> = \opts style ->
