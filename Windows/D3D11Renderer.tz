@@ -1,0 +1,878 @@
+namespace Akari::Windows
+
+using Akari
+
+private const DXGI_FORMAT_B8G8R8A8_UNORM: i32u = 87
+private const DXGI_USAGE_RENDER_TARGET_OUTPUT: i32u = 0x20
+private const DXGI_SCALING_STRETCH: i32u = 0
+private const DXGI_SWAP_EFFECT_DISCARD: i32u = 0
+private const DXGI_ALPHA_MODE_UNSPECIFIED: i32u = 0
+private const D3D_DRIVER_TYPE_HARDWARE: i32u = 1
+private const D3D_DRIVER_TYPE_WARP: i32u = 5
+private const D3D11_CREATE_DEVICE_BGRA_SUPPORT: i32u = 0x20
+private const D3D11_SDK_VERSION: i32u = 7
+private const D3D11_USAGE_DEFAULT: i32u = 0
+private const D3D11_USAGE_DYNAMIC: i32u = 2
+private const D3D11_USAGE_STAGING: i32u = 3
+private const D3D11_BIND_CONSTANT_BUFFER: i32u = 0x04
+private const D3D11_BIND_RENDER_TARGET: i32u = 0x20
+private const D3D11_CPU_ACCESS_WRITE: i32u = 0x10000
+private const D3D11_CPU_ACCESS_READ: i32u = 0x20000
+private const D3D11_MAP_READ: i32u = 1
+private const D3D11_MAP_WRITE_DISCARD: i32u = 4
+private const D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST: i32u = 4
+private const D3D11_CULL_NONE: i32u = 1
+private const D3D11_FILL_SOLID: i32u = 3
+private const D3D11_BLEND_ONE: i32u = 2
+private const D3D11_BLEND_SRC_ALPHA: i32u = 5
+private const D3D11_BLEND_INV_SRC_ALPHA: i32u = 6
+private const D3D11_BLEND_OP_ADD: i32u = 1
+private const D3D11_COLOR_WRITE_ENABLE_ALL: ubyte = 0x0f
+private const QUAD_CHUNK: i64 = 512
+private const QUAD_FLOATS: i64 = 20
+private const QUAD_CB_BYTES: i32u = 40960
+private const VP_CB_BYTES: i32u = 16
+
+@c_layout
+record BufferDesc {
+    byte_width: i32u,
+    usage: i32u,
+    bind_flags: i32u,
+    cpu_access_flags: i32u,
+    misc_flags: i32u,
+    structure_byte_stride: i32u,
+}
+
+@c_layout
+record Texture2DDesc {
+    width: i32u,
+    height: i32u,
+    mip_levels: i32u,
+    array_size: i32u,
+    format: i32u,
+    sample_count: i32u,
+    sample_quality: i32u,
+    usage: i32u,
+    bind_flags: i32u,
+    cpu_access_flags: i32u,
+    misc_flags: i32u,
+}
+
+@c_layout
+record MappedSubresource {
+    data: i64u,
+    row_pitch: i32u,
+    depth_pitch: i32u,
+}
+
+@c_layout
+record Viewport {
+    top_left_x: f32,
+    top_left_y: f32,
+    width: f32,
+    height: f32,
+    min_depth: f32,
+    max_depth: f32,
+}
+
+@c_layout
+record RtBlendDesc {
+    blend_enable: i32,
+    src_blend: i32u,
+    dest_blend: i32u,
+    blend_op: i32u,
+    src_blend_alpha: i32u,
+    dest_blend_alpha: i32u,
+    blend_op_alpha: i32u,
+    write_mask: ubyte,
+    pad0: ubyte,
+    pad1: ubyte,
+    pad2: ubyte,
+}
+
+@c_layout
+record BlendDesc {
+    alpha_to_coverage: i32,
+    independent_blend: i32,
+    rt0: RtBlendDesc,
+    rt1: RtBlendDesc,
+    rt2: RtBlendDesc,
+    rt3: RtBlendDesc,
+    rt4: RtBlendDesc,
+    rt5: RtBlendDesc,
+    rt6: RtBlendDesc,
+    rt7: RtBlendDesc,
+}
+
+@c_layout
+record RasterizerDesc {
+    fill_mode: i32u,
+    cull_mode: i32u,
+    front_ccw: i32,
+    depth_bias: i32,
+    depth_bias_clamp: f32,
+    slope_scaled_bias: f32,
+    depth_clip_enable: i32,
+    scissor_enable: i32,
+    multisample_enable: i32,
+    antialiased_line_enable: i32,
+}
+
+@c_layout
+record SwapChainDesc1 {
+    width: i32u,
+    height: i32u,
+    format: i32u,
+    stereo: i32,
+    sample_count: i32u,
+    sample_quality: i32u,
+    buffer_usage: i32u,
+    buffer_count: i32u,
+    scaling: i32u,
+    swap_effect: i32u,
+    alpha_mode: i32u,
+    flags: i32u,
+}
+
+@trusted
+extern interface ID3DBlob : Com.IUnknown "8ba5fb08-5195-40e2-ac58-0d989c3a0102" {
+    get_ptr :: unit -> i64u
+    get_size :: unit -> i64u
+}
+
+@trusted
+extern interface IDXGIObject : Com.IUnknown "aec22fb8-76f3-4639-9be0-28eb43a67a2e" {
+    set_private_data :: i64u -> i32u -> i64u -> i32
+    set_private_iface :: i64u -> i64u -> i32
+    get_private_data :: i64u -> i64u -> i64u -> i32
+    get_parent :: Com.Iid<Com.IUnknown> -> Result<Com.IUnknown, i32>
+}
+
+@trusted
+extern interface IDXGIDeviceSubObject : IDXGIObject "3d3e0379-f9de-4d58-bb6c-18d62992f1a6" {
+    get_device :: Com.Iid<Com.IUnknown> -> Result<Com.IUnknown, i32>
+}
+
+@trusted
+extern interface IDXGIDevice : IDXGIObject "54ec77fa-1377-44e6-8c32-88fd5f44c84c" {
+    get_adapter :: unit -> Result<IDXGIAdapter, i32>
+}
+
+@trusted
+extern interface IDXGIAdapter : IDXGIObject "2411e7e1-12ac-4ccf-bd14-9798e8534dc0" {}
+
+@trusted
+extern interface IDXGIFactory : IDXGIObject "7b7166ec-21c7-44ae-b21a-c9ae321ae369" {
+    enum_adapters :: i32u -> i64u -> i32
+    make_window_assoc :: i64u -> i32u -> i32
+    get_window_assoc :: i64u -> i32
+    create_swap_chain :: i64u -> i64u -> i64u -> i32
+    create_sw_adapter :: i64u -> i64u -> i32
+}
+
+@trusted
+extern interface IDXGIFactory1 : IDXGIFactory "770aae78-f26f-4dba-a829-253c83d1b387" {
+    enum_adapters1 :: i32u -> i64u -> i32
+    is_current :: unit -> i32
+}
+
+@trusted
+extern interface IDXGIFactory2 : IDXGIFactory1 "50c83a1c-e072-4c48-87b0-3630fa36a6d0" {
+    is_windowed_stereo :: unit -> i32
+    create_swap_for_hwnd :: ref ID3D11Device -> i64u -> ref SwapChainDesc1 -> i64u -> i64u -> Result<IDXGISwapChain1, i32>
+}
+
+@trusted
+extern interface IDXGISwapChain : IDXGIDeviceSubObject "310d36a0-d2e7-4c0a-aa04-6a9d23b8886a" {
+    present :: i32u -> i32u -> i32
+    get_buffer :: i32u -> Com.Iid<ID3D11Texture2D> -> Result<ID3D11Texture2D, i32>
+    set_fullscreen :: i32 -> i64u -> i32
+    get_fullscreen :: i64u -> i64u -> i32
+    get_desc :: i64u -> i32
+    resize_buffers :: i32u -> i32u -> i32u -> i32u -> i32u -> i32
+}
+
+@trusted
+extern interface IDXGISwapChain1 : IDXGISwapChain "790a45f7-0d42-4876-983a-0a55cfe6f4aa" {}
+
+@trusted
+extern interface ID3D11DeviceChild : Com.IUnknown "1841e5c8-16b0-489b-bcc8-44cfb0d5deae" {
+    get_device :: i64u -> unit
+    get_private_data :: i64u -> i64u -> i64u -> i32
+    set_private_data :: i64u -> i32u -> i64u -> i32
+    set_private_iface :: i64u -> i64u -> i32
+}
+
+@trusted
+extern interface ID3D11Resource : ID3D11DeviceChild "dc8e63f3-d12b-4952-b47b-5e45026a862d" {
+    get_type :: i64u -> unit
+    set_eviction_priority :: i32u -> unit
+    get_eviction_priority :: unit -> i32u
+}
+
+@trusted
+extern interface ID3D11Buffer : ID3D11Resource "48570b85-d1ee-4fcd-a250-eb350722b037" {}
+
+@trusted
+extern interface ID3D11Texture2D : ID3D11Resource "6f15aaf2-d208-4e89-9ab4-489535d34f9c" {}
+
+@trusted
+extern interface ID3D11View : ID3D11DeviceChild "839d1216-bb2e-412b-b7f4-a9dbebe08ed1" {}
+
+@trusted
+extern interface ID3D11RenderTargetView : ID3D11View "dfdba067-0b8d-4865-875b-d7b4516cc164" {}
+
+@trusted
+extern interface ID3D11BlendState : ID3D11DeviceChild "75b68faa-347d-4159-8f45-a0640f01cd9a" {}
+
+@trusted
+extern interface ID3D11RasterizerState : ID3D11DeviceChild "9bb4ab81-ab1a-4d8f-b506-fc04200b6ee7" {}
+
+@trusted
+extern interface ID3D11VertexShader : ID3D11DeviceChild "3b301d64-d678-4289-8897-22f8928b72f3" {}
+
+@trusted
+extern interface ID3D11PixelShader : ID3D11DeviceChild "ea82e40d-51dc-4f33-93d4-db7c9125ae8c" {}
+
+@trusted
+extern interface ID3D11Device : Com.IUnknown "db6f6ddb-ac77-4e88-8253-819df9bbf140" {
+    create_buffer :: ref BufferDesc -> i64u -> Result<ID3D11Buffer, i32>
+    create_tex1d :: i64u -> i64u -> i64u -> i32
+    create_tex2d :: ref Texture2DDesc -> i64u -> Result<ID3D11Texture2D, i32>
+    create_tex3d :: i64u -> i64u -> i64u -> i32
+    create_srv :: i64u -> i64u -> i64u -> i32
+    create_uav :: i64u -> i64u -> i64u -> i32
+    create_rtv :: i64u -> i64u -> Result<ID3D11RenderTargetView, i32>
+    create_dsv :: i64u -> i64u -> i64u -> i32
+    create_input_layout :: i64u -> i32u -> i64u -> i64u -> i64u -> i32
+    create_vs :: i64u -> i64u -> i64u -> Result<ID3D11VertexShader, i32>
+    create_gs :: i64u -> i64u -> i64u -> i64u -> i32
+    create_gs_so :: i64u -> i64u -> i64u -> i32u -> i64u -> i32u -> i32u -> i64u -> i64u -> i32
+    create_ps :: i64u -> i64u -> i64u -> Result<ID3D11PixelShader, i32>
+    create_hs :: i64u -> i64u -> i64u -> i64u -> i32
+    create_ds :: i64u -> i64u -> i64u -> i64u -> i32
+    create_cs :: i64u -> i64u -> i64u -> i64u -> i32
+    create_linkage :: i64u -> i32
+    create_blend_state :: ref BlendDesc -> Result<ID3D11BlendState, i32>
+    create_ds_state :: i64u -> i64u -> i32
+    create_raster_state :: ref RasterizerDesc -> Result<ID3D11RasterizerState, i32>
+    create_sampler_state :: i64u -> i64u -> i32
+    create_query :: i64u -> i64u -> i32
+    create_predicate :: i64u -> i64u -> i32
+    create_counter :: i64u -> i64u -> i32
+    create_deferred :: i32u -> i64u -> i32
+    open_shared :: i64u -> i64u -> i64u -> i32
+    check_format :: i32u -> i64u -> i32
+    check_msaa :: i32u -> i32u -> i64u -> i32
+    check_counter_info :: i64u -> unit
+    check_counter :: i64u -> i64u -> i64u -> i64u -> i64u -> i64u -> i64u -> i64u -> i64u -> i32
+    check_feature :: i32u -> i64u -> i32u -> i32
+    get_private_data :: i64u -> i64u -> i64u -> i32
+    set_private_data :: i64u -> i32u -> i64u -> i32
+    set_private_iface :: i64u -> i64u -> i32
+    get_feature_level :: unit -> i32u
+    get_creation_flags :: unit -> i32u
+    get_removed_reason :: unit -> i32
+    get_immediate_context :: ref mut i64u -> unit
+}
+
+@trusted
+extern interface ID3D11DeviceContext : ID3D11DeviceChild "c0bfa96c-e089-44fb-8eaf-26f8796190da" {
+    @count(3, none)
+    vs_set_cb :: i32u -> i32u -> ref [i64u] -> unit
+    ps_set_srv :: i32u -> i32u -> i64u -> unit
+    ps_set_shader :: ref ID3D11PixelShader -> i64u -> i32u -> unit
+    ps_set_samplers :: i32u -> i32u -> i64u -> unit
+    vs_set_shader :: ref ID3D11VertexShader -> i64u -> i32u -> unit
+    draw_indexed :: i32u -> i32u -> i32 -> unit
+    draw :: i32u -> i32u -> unit
+    map :: i64u -> i32u -> i32u -> i32u -> ref mut MappedSubresource -> i32
+    unmap :: i64u -> i32u -> unit
+    @count(3, none)
+    ps_set_cb :: i32u -> i32u -> ref [i64u] -> unit
+    ia_set_layout :: i64u -> unit
+    ia_set_vb :: i32u -> i32u -> i64u -> i64u -> i64u -> unit
+    ia_set_ib :: i64u -> i32u -> i32u -> unit
+    draw_indexed_inst :: i32u -> i32u -> i32u -> i32 -> i32u -> unit
+    draw_inst :: i32u -> i32u -> i32u -> i32u -> unit
+    gs_set_cb :: i32u -> i32u -> i64u -> unit
+    gs_set_shader :: i64u -> i64u -> i32u -> unit
+    ia_set_topology :: i32u -> unit
+    vs_set_srv :: i32u -> i32u -> i64u -> unit
+    vs_set_samplers :: i32u -> i32u -> i64u -> unit
+    begin_async :: i64u -> unit
+    end_async :: i64u -> unit
+    get_data :: i64u -> i64u -> i32u -> i32u -> i32
+    set_predication :: i64u -> i32 -> unit
+    gs_set_srv :: i32u -> i32u -> i64u -> unit
+    gs_set_samplers :: i32u -> i32u -> i64u -> unit
+    @count(2, none)
+    om_set_rt :: i32u -> ref [i64u] -> i64u -> unit
+    om_set_rt_uav :: i32u -> i64u -> i64u -> i32u -> i32u -> i64u -> i64u -> unit
+    @count(2, none)
+    om_set_blend :: ref ID3D11BlendState -> ref [f32] -> i32u -> unit
+    om_set_ds :: i64u -> i32u -> unit
+    so_set_targets :: i32u -> i64u -> i64u -> unit
+    draw_auto :: unit -> unit
+    draw_indexed_ind :: i64u -> i32u -> unit
+    draw_inst_ind :: i64u -> i32u -> unit
+    dispatch :: i32u -> i32u -> i32u -> unit
+    dispatch_ind :: i64u -> i32u -> unit
+    rs_set_state :: ref ID3D11RasterizerState -> unit
+    @count(2, none)
+    rs_set_viewports :: i32u -> ref [Viewport] -> unit
+    rs_set_scissors :: i32u -> i64u -> unit
+    copy_region :: i64u -> i32u -> i32u -> i32u -> i32u -> i64u -> i32u -> i64u -> unit
+    copy_resource :: i64u -> i64u -> unit
+    update_subresource :: i64u -> i32u -> i64u -> i64u -> i32u -> i32u -> unit
+    copy_structure_count :: i64u -> i32u -> i64u -> unit
+    @count(2, none)
+    clear_rtv :: ref ID3D11RenderTargetView -> ref [f32] -> unit
+}
+
+@trusted
+@link("d3d11")
+private extern "D3D11CreateDevice" def c_create_device ::
+    i64u -> i32u -> i64u -> i32u -> i64u -> i32u -> i32u -> ref mut i64u -> ref mut i32u -> ref mut i64u -> i32
+
+@trusted
+@link("d3dcompiler_47")
+@count(1, none)
+private extern "D3DCompile" def c_compile ::
+    ref [ubyte] -> i64u -> i64u -> i64u -> i64u -> ref ZUtf8String -> ref ZUtf8String -> i32u -> i32u -> ref mut i64u -> ref mut i64u -> i32
+
+@trusted
+private extern "memmove" def c_ptr_buf :: ref ID3D11Buffer -> ref ID3D11Buffer -> i64u -> i64u
+
+@trusted
+private extern "memmove" def c_ptr_tex :: ref ID3D11Texture2D -> ref ID3D11Texture2D -> i64u -> i64u
+
+@trusted
+private extern "memmove" def c_ptr_rtv :: ref ID3D11RenderTargetView -> ref ID3D11RenderTargetView -> i64u -> i64u
+
+@trusted
+@count(2, none)
+private extern "memcpy" def c_copy_f32 :: i64u -> ref [f32] -> i64u -> i64u
+
+@trusted
+@count(1, none)
+private extern "memcpy" def c_copy_to_u8 :: ref mut [ubyte..] -> i64u -> i64u -> i64u
+
+/// DXGI SwapChain とバックバッファ RTV の組を保持します。
+record SwapTarget {
+    swap: IDXGISwapChain1,
+    rtv: ID3D11RenderTargetView,
+    width: i64,
+    height: i64,
+}
+
+/// Direct3D 11 デバイス・Quad パイプライン・定数バッファを保持します。
+record Renderer {
+    device: ID3D11Device,
+    ctx: ID3D11DeviceContext,
+    quad_vs: ID3D11VertexShader,
+    quad_ps: ID3D11PixelShader,
+    blend_alpha: ID3D11BlendState,
+    raster: ID3D11RasterizerState,
+    vp_cb: ID3D11Buffer,
+    quad_cb: ID3D11Buffer,
+    is_warp: bool,
+}
+
+private pure def hlsl_quad :: string =
+    "cbuffer ViewportCB : register(b0) { float4 vp; };\n" +
+    "cbuffer QuadCB : register(b1) { float4 items[2560]; };\n" +
+    "struct QuadOut {\n" +
+    "    float4 pos : SV_Position;\n" +
+    "    float2 local_px : TEXCOORD0;\n" +
+    "    float2 half_size : TEXCOORD1;\n" +
+    "    float4 bg : COLOR0;\n" +
+    "    float4 border_col : COLOR1;\n" +
+    "    float2 params : TEXCOORD2;\n" +
+    "    float4 clip : TEXCOORD3;\n" +
+    "};\n" +
+    "bool is_clipped(float2 pos, float4 rect) {\n" +
+    "    return rect.z >= 0.0 && (rect.z <= 0.0 || rect.w <= 0.0 || pos.x < rect.x || pos.y < rect.y || pos.x >= rect.x + rect.z || pos.y >= rect.y + rect.w);\n" +
+    "}\n" +
+    "QuadOut quad_vs(uint vid : SV_VertexID, uint iid : SV_InstanceID) {\n" +
+    "    float2 corners[6] = {\n" +
+    "        float2(0.0, 0.0), float2(1.0, 0.0), float2(0.0, 1.0),\n" +
+    "        float2(0.0, 1.0), float2(1.0, 0.0), float2(1.0, 1.0)\n" +
+    "    };\n" +
+    "    uint base = iid * 5;\n" +
+    "    float4 bounds = items[base + 0];\n" +
+    "    float4 bg = items[base + 1];\n" +
+    "    float4 bd = items[base + 2];\n" +
+    "    float4 pr = items[base + 3];\n" +
+    "    float4 cl = items[base + 4];\n" +
+    "    float2 uv = corners[vid];\n" +
+    "    float2 p = bounds.xy + uv * bounds.zw;\n" +
+    "    float2 ndc = float2((p.x / vp.x) * 2.0 - 1.0, 1.0 - (p.y / vp.y) * 2.0);\n" +
+    "    QuadOut o;\n" +
+    "    o.pos = float4(ndc, 0.0, 1.0);\n" +
+    "    o.half_size = bounds.zw * 0.5;\n" +
+    "    o.local_px = (uv - 0.5) * bounds.zw;\n" +
+    "    o.bg = bg;\n" +
+    "    o.border_col = bd;\n" +
+    "    o.params = float2(min(pr.x, min(o.half_size.x, o.half_size.y)), pr.y);\n" +
+    "    o.clip = cl * float4(vp.z, vp.w, vp.z, vp.w);\n" +
+    "    return o;\n" +
+    "}\n" +
+    "float4 quad_fs(QuadOut input) : SV_Target {\n" +
+    "    if (is_clipped(input.pos.xy, input.clip)) { discard; }\n" +
+    "    float2 q = abs(input.local_px) - (input.half_size - float2(input.params.x, input.params.x));\n" +
+    "    float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - input.params.x;\n" +
+    "    float outer_a = 1.0 - smoothstep(-0.5, 0.5, dist);\n" +
+    "    if (outer_a <= 0.001) { discard; }\n" +
+    "    float4 col = input.bg;\n" +
+    "    if (input.params.y > 0.0) {\n" +
+    "        float inner_d = dist + input.params.y;\n" +
+    "        float bmix = smoothstep(-0.5, 0.5, inner_d);\n" +
+    "        col = lerp(input.bg, input.border_col, bmix);\n" +
+    "    }\n" +
+    "    return float4(col.rgb, col.a * outer_a);\n" +
+    "}\n"
+
+private def compile_hlsl :: ref string -> ref string -> ref string -> Maybe<ID3DBlob> = \src entry target ->
+    let src_utf = Utf8String.of_str src
+    let src_bytes = Utf8String.to_bytes src_utf
+    let entry_utf = Utf8String.of_str entry
+    let target_utf = Utf8String.of_str target
+    match (ZUtf8String.of (ref entry_utf), ZUtf8String.of (ref target_utf)) with
+    | (Result.Ok e_z, Result.Ok t_z) ->
+        let mut raw_blob = 0ul
+        let mut raw_err = 0ul
+        let hr = c_compile (ref src_bytes) (src_bytes.length as i64u) 0ul 0ul 0ul (ref e_z) (ref t_z) 0 0 (ref mut raw_blob) (ref mut raw_err)
+        let _ = Win32.adopt_unknown (ref mut raw_err)
+        if hr < 0 then
+            let _ = Win32.adopt_unknown (ref mut raw_blob)
+            Maybe.None
+        else
+            match Win32.adopt_unknown (ref mut raw_blob) with
+            | Maybe.Some unk ->
+                match Com.cast (ref unk) with
+                | Result.Ok blob -> Maybe.Some blob
+                | Result.Error _ -> Maybe.None
+            | Maybe.None -> Maybe.None
+    | _ -> Maybe.None
+
+private def rt_blend :: i32u -> RtBlendDesc = \src_rgb ->
+    RtBlendDesc {
+        blend_enable: 1,
+        src_blend: src_rgb,
+        dest_blend: D3D11_BLEND_INV_SRC_ALPHA,
+        blend_op: D3D11_BLEND_OP_ADD,
+        src_blend_alpha: D3D11_BLEND_ONE,
+        dest_blend_alpha: D3D11_BLEND_INV_SRC_ALPHA,
+        blend_op_alpha: D3D11_BLEND_OP_ADD,
+        write_mask: D3D11_COLOR_WRITE_ENABLE_ALL,
+        pad0: 0uy,
+        pad1: 0uy,
+        pad2: 0uy,
+    }
+
+private def make_blend :: ref ID3D11Device -> i32u -> Maybe<ID3D11BlendState> = \device src_rgb ->
+    let rt = rt_blend src_rgb
+    let off = RtBlendDesc {
+        blend_enable: 0,
+        src_blend: D3D11_BLEND_ONE,
+        dest_blend: D3D11_BLEND_INV_SRC_ALPHA,
+        blend_op: D3D11_BLEND_OP_ADD,
+        src_blend_alpha: D3D11_BLEND_ONE,
+        dest_blend_alpha: D3D11_BLEND_INV_SRC_ALPHA,
+        blend_op_alpha: D3D11_BLEND_OP_ADD,
+        write_mask: D3D11_COLOR_WRITE_ENABLE_ALL,
+        pad0: 0uy,
+        pad1: 0uy,
+        pad2: 0uy,
+    }
+    let desc = BlendDesc {
+        alpha_to_coverage: 0,
+        independent_blend: 0,
+        rt0: rt,
+        rt1: off,
+        rt2: off,
+        rt3: off,
+        rt4: off,
+        rt5: off,
+        rt6: off,
+        rt7: off,
+    }
+    match ID3D11Device.create_blend_state device (ref desc) with
+    | Result.Ok state -> Maybe.Some state
+    | Result.Error _ -> Maybe.None
+
+private def make_raster :: ref ID3D11Device -> Maybe<ID3D11RasterizerState> = \device ->
+    let desc = RasterizerDesc {
+        fill_mode: D3D11_FILL_SOLID,
+        cull_mode: D3D11_CULL_NONE,
+        front_ccw: 0,
+        depth_bias: 0,
+        depth_bias_clamp: 0.0f,
+        slope_scaled_bias: 0.0f,
+        depth_clip_enable: 1,
+        scissor_enable: 0,
+        multisample_enable: 0,
+        antialiased_line_enable: 0,
+    }
+    match ID3D11Device.create_raster_state device (ref desc) with
+    | Result.Ok state -> Maybe.Some state
+    | Result.Error _ -> Maybe.None
+
+private def make_dynamic_cb :: ref ID3D11Device -> i32u -> Maybe<ID3D11Buffer> = \device bytes ->
+    let desc = BufferDesc {
+        byte_width: bytes,
+        usage: D3D11_USAGE_DYNAMIC,
+        bind_flags: D3D11_BIND_CONSTANT_BUFFER,
+        cpu_access_flags: D3D11_CPU_ACCESS_WRITE,
+        misc_flags: 0,
+        structure_byte_stride: 0,
+    }
+    match ID3D11Device.create_buffer device (ref desc) 0ul with
+    | Result.Ok buf -> Maybe.Some buf
+    | Result.Error _ -> Maybe.None
+
+private def make_device :: i32u -> Maybe<(ID3D11Device * ID3D11DeviceContext)> = \driver ->
+    let mut raw_dev = 0ul
+    let mut level = 0
+    let mut raw_ctx = 0ul
+    let hr = c_create_device 0ul driver 0ul D3D11_CREATE_DEVICE_BGRA_SUPPORT 0ul 0 D3D11_SDK_VERSION (ref mut raw_dev) (ref mut level) (ref mut raw_ctx)
+    if hr < 0 then
+        let _ = Win32.adopt_unknown (ref mut raw_dev)
+        let _ = Win32.adopt_unknown (ref mut raw_ctx)
+        Maybe.None
+    else
+        let dev_unk = Win32.adopt_unknown (ref mut raw_dev)
+        let ctx_unk = Win32.adopt_unknown (ref mut raw_ctx)
+        match (dev_unk, ctx_unk) with
+        | (Maybe.Some d, Maybe.Some c) ->
+            match (Com.cast (ref d), Com.cast (ref c)) with
+            | (Result.Ok dev, Result.Ok ctx) -> Maybe.Some (dev, ctx)
+            | _ -> Maybe.None
+        | _ -> Maybe.None
+
+private def build_renderer :: own ID3D11Device -> own ID3D11DeviceContext -> bool -> Maybe<Renderer> = \device ctx is_warp ->
+    let src = hlsl_quad()
+    let qvs_opt = compile_hlsl (ref src) (ref "quad_vs") (ref "vs_4_0")
+    let qps_opt = compile_hlsl (ref src) (ref "quad_fs") (ref "ps_4_0")
+    match (qvs_opt, qps_opt) with
+    | (Maybe.Some vs_blob, Maybe.Some ps_blob) ->
+        let vs_res = ID3D11Device.create_vs (ref device) (ID3DBlob.get_ptr (ref vs_blob)) (ID3DBlob.get_size (ref vs_blob)) 0ul
+        let ps_res = ID3D11Device.create_ps (ref device) (ID3DBlob.get_ptr (ref ps_blob)) (ID3DBlob.get_size (ref ps_blob)) 0ul
+        let blend_opt = make_blend (ref device) D3D11_BLEND_SRC_ALPHA
+        let raster_opt = make_raster (ref device)
+        let vp_opt = make_dynamic_cb (ref device) VP_CB_BYTES
+        let qcb_opt = make_dynamic_cb (ref device) QUAD_CB_BYTES
+        match (vs_res, ps_res, blend_opt, raster_opt, vp_opt, qcb_opt) with
+        | (Result.Ok vs, Result.Ok ps, Maybe.Some blend, Maybe.Some raster, Maybe.Some vp, Maybe.Some qcb) ->
+            Maybe.Some (Renderer {
+                device: device,
+                ctx: ctx,
+                quad_vs: vs,
+                quad_ps: ps,
+                blend_alpha: blend,
+                raster: raster,
+                vp_cb: vp,
+                quad_cb: qcb,
+                is_warp: is_warp,
+            })
+        | _ -> Maybe.None
+    | _ -> Maybe.None
+
+/// ハードウェアアダプタを優先し、利用不可なら WARP で Renderer を初期化します。
+def create :: unit -> Maybe<Renderer> = \() ->
+    match make_device D3D_DRIVER_TYPE_HARDWARE with
+    | Maybe.Some (dev, ctx) -> build_renderer dev ctx false
+    | Maybe.None ->
+        match make_device D3D_DRIVER_TYPE_WARP with
+        | Maybe.Some (dev, ctx) -> build_renderer dev ctx true
+        | Maybe.None -> Maybe.None
+
+/// WARP ソフトウェアアダプタで Renderer を初期化します。
+def create_warp :: unit -> Maybe<Renderer> = \() ->
+    match make_device D3D_DRIVER_TYPE_WARP with
+    | Maybe.Some (dev, ctx) -> build_renderer dev ctx true
+    | Maybe.None -> Maybe.None
+
+private def make_tex2d :: ref ID3D11Device -> i64 -> i64 -> i32u -> i32u -> i32u -> Maybe<ID3D11Texture2D> = \device w h usage bind cpu ->
+    let desc = Texture2DDesc {
+        width: w as i32u,
+        height: h as i32u,
+        mip_levels: 1,
+        array_size: 1,
+        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        sample_count: 1,
+        sample_quality: 0,
+        usage: usage,
+        bind_flags: bind,
+        cpu_access_flags: cpu,
+        misc_flags: 0,
+    }
+    match ID3D11Device.create_tex2d device (ref desc) 0ul with
+    | Result.Ok tex -> Maybe.Some tex
+    | Result.Error _ -> Maybe.None
+
+private def make_rtv :: ref ID3D11Device -> ref ID3D11Texture2D -> Maybe<ID3D11RenderTargetView> = \device tex ->
+    match ID3D11Device.create_rtv device (c_ptr_tex tex tex 0ul) 0ul with
+    | Result.Ok rtv -> Maybe.Some rtv
+    | Result.Error _ -> Maybe.None
+
+private def dxgi_factory :: ref ID3D11Device -> Maybe<IDXGIFactory2> = \device ->
+    match Com.cast device with
+    | Result.Error _ -> Maybe.None
+    | Result.Ok dxgi_dev ->
+        let ddev: IDXGIDevice = dxgi_dev
+        match IDXGIDevice.get_adapter (ref ddev) with
+        | Result.Error _ -> Maybe.None
+        | Result.Ok adapter ->
+            match IDXGIAdapter.get_parent (ref adapter) Com.iid with
+            | Result.Error _ -> Maybe.None
+            | Result.Ok parent ->
+                match Com.cast (ref parent) with
+                | Result.Ok factory -> Maybe.Some factory
+                | Result.Error _ -> Maybe.None
+
+/// HWND 用の DXGI SwapChain1 とバックバッファ RTV を構築します。
+def swapchain :: i64u -> i64 -> i64 -> ref Renderer -> Maybe<SwapTarget> = \hwnd w h r ->
+    let eff_w = if w < 1 then 1 else w
+    let eff_h = if h < 1 then 1 else h
+    match dxgi_factory (ref r.device) with
+    | Maybe.None -> Maybe.None
+    | Maybe.Some factory ->
+        let desc = SwapChainDesc1 {
+            width: eff_w as i32u,
+            height: eff_h as i32u,
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            stereo: 0,
+            sample_count: 1,
+            sample_quality: 0,
+            buffer_usage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+            buffer_count: 2,
+            scaling: DXGI_SCALING_STRETCH,
+            swap_effect: DXGI_SWAP_EFFECT_DISCARD,
+            alpha_mode: DXGI_ALPHA_MODE_UNSPECIFIED,
+            flags: 0,
+        }
+        match IDXGIFactory2.create_swap_for_hwnd (ref factory) (ref r.device) hwnd (ref desc) 0ul 0ul with
+        | Result.Error _ -> Maybe.None
+        | Result.Ok swap ->
+            match IDXGISwapChain1.get_buffer (ref swap) 0 Com.iid with
+            | Result.Error _ -> Maybe.None
+            | Result.Ok back ->
+                match make_rtv (ref r.device) (ref back) with
+                | Maybe.None -> Maybe.None
+                | Maybe.Some rtv -> Maybe.Some (SwapTarget { swap: swap, rtv: rtv, width: eff_w, height: eff_h })
+
+private def drop_rtv :: own ID3D11RenderTargetView -> unit = \_ ->
+    ()
+
+/// SwapChain のバックバッファを指定サイズへリサイズします。
+def resize :: i64 -> i64 -> ref Renderer -> own SwapTarget -> Maybe<SwapTarget> = \w h r target ->
+    let eff_w = if w < 1 then 1 else w
+    let eff_h = if h < 1 then 1 else h
+    if eff_w == target.width && eff_h == target.height then
+        Maybe.Some target
+    else
+        let empty_rt = [0ul]
+        ID3D11DeviceContext.om_set_rt (ref r.ctx) 0 (ref empty_rt) 0ul
+        let swap = target.swap
+        drop_rtv target.rtv
+        let hr = IDXGISwapChain1.resize_buffers (ref swap) 0 (eff_w as i32u) (eff_h as i32u) DXGI_FORMAT_B8G8R8A8_UNORM 0
+        if hr < 0 then
+            Maybe.None
+        else
+            match IDXGISwapChain1.get_buffer (ref swap) 0 Com.iid with
+            | Result.Error _ -> Maybe.None
+            | Result.Ok back ->
+                match make_rtv (ref r.device) (ref back) with
+                | Maybe.Some next_rtv -> Maybe.Some (SwapTarget { swap: swap, rtv: next_rtv, width: eff_w, height: eff_h })
+                | Maybe.None -> Maybe.None
+
+private def upload_cb :: ref ID3D11DeviceContext -> ref ID3D11Buffer -> ref [f32] -> bool = \ctx buf data ->
+    let ptr = c_ptr_buf buf buf 0ul
+    let mut mapped = MappedSubresource { data: 0ul, row_pitch: 0, depth_pitch: 0 }
+    if ID3D11DeviceContext.map ctx ptr 0 D3D11_MAP_WRITE_DISCARD 0 (ref mut mapped) < 0 then
+        false
+    else
+        let _ = c_copy_f32 mapped.data data ((data.length as i64u) * 4ul)
+        ID3D11DeviceContext.unmap ctx ptr 0
+        true
+
+private pure def pack_quads :: i64 -> i64 -> ref [Primitive.QuadInstance] -> [f32] = \start end quads ->
+    let mut out: Vec<f32> = Vec.with_cap ((end - start) * QUAD_FLOATS)
+    for i in start ..< end do
+        let q = quads[i]
+        Vec.push q.x (ref mut out)
+        Vec.push q.y (ref mut out)
+        Vec.push q.width (ref mut out)
+        Vec.push q.height (ref mut out)
+        Vec.push q.bg_r (ref mut out)
+        Vec.push q.bg_g (ref mut out)
+        Vec.push q.bg_b (ref mut out)
+        Vec.push q.bg_a (ref mut out)
+        Vec.push q.border_r (ref mut out)
+        Vec.push q.border_g (ref mut out)
+        Vec.push q.border_b (ref mut out)
+        Vec.push q.border_a (ref mut out)
+        Vec.push q.corner_radius (ref mut out)
+        Vec.push q.border_width (ref mut out)
+        Vec.push q.pad0 (ref mut out)
+        Vec.push q.pad1 (ref mut out)
+        Vec.push q.clip.x (ref mut out)
+        Vec.push q.clip.y (ref mut out)
+        Vec.push q.clip.width (ref mut out)
+        Vec.push q.clip.height (ref mut out)
+    Vec.to_array out
+
+private pure def ratio :: i64 -> f64 -> f64 = \pixels logical ->
+    if logical > 0.0 then (pixels as f64) / logical else 1.0
+
+private def draw_quads :: ref Renderer -> ref [Primitive.QuadInstance] -> unit = \r quads ->
+    let mut pos = 0
+    while pos < quads.length do
+        let end = if pos + QUAD_CHUNK < quads.length then pos + QUAD_CHUNK else quads.length
+        let packed = pack_quads pos end quads
+        if upload_cb (ref r.ctx) (ref r.quad_cb) (ref packed) then
+            let qcb_arr = [c_ptr_buf (ref r.quad_cb) (ref r.quad_cb) 0ul]
+            ID3D11DeviceContext.vs_set_cb (ref r.ctx) 1 1 (ref qcb_arr)
+            ID3D11DeviceContext.draw_inst (ref r.ctx) 6 ((end - pos) as i32u) 0 0
+        else
+            ()
+        pos = end
+
+private def encode_rtv :: i64 -> i64 -> ref ID3D11RenderTargetView -> ref Primitive.SceneBatch -> ref Renderer -> bool = \w h rtv scene r ->
+    let sx = ratio w scene.viewport.width
+    let sy = ratio h scene.viewport.height
+    let vp_data = [scene.viewport.width as f32, scene.viewport.height as f32, sx as f32, sy as f32]
+    if not (upload_cb (ref r.ctx) (ref r.vp_cb) (ref vp_data)) then
+        false
+    else
+        let rtv_arr = [c_ptr_rtv rtv rtv 0ul]
+        let vp_arr = [c_ptr_buf (ref r.vp_cb) (ref r.vp_cb) 0ul]
+        let vp_rect = [Viewport { top_left_x: 0.0f, top_left_y: 0.0f, width: w as f32, height: h as f32, min_depth: 0.0f, max_depth: 1.0f }]
+        let clear = [scene.clear_color.r, scene.clear_color.g, scene.clear_color.b, scene.clear_color.a]
+        let blend_fac = [0.0f, 0.0f, 0.0f, 0.0f]
+        ID3D11DeviceContext.om_set_rt (ref r.ctx) 1 (ref rtv_arr) 0ul
+        ID3D11DeviceContext.clear_rtv (ref r.ctx) rtv (ref clear)
+        ID3D11DeviceContext.rs_set_state (ref r.ctx) (ref r.raster)
+        ID3D11DeviceContext.rs_set_viewports (ref r.ctx) 1 (ref vp_rect)
+        ID3D11DeviceContext.om_set_blend (ref r.ctx) (ref r.blend_alpha) (ref blend_fac) 0xffffffff
+        ID3D11DeviceContext.ia_set_layout (ref r.ctx) 0ul
+        ID3D11DeviceContext.ia_set_topology (ref r.ctx) D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST
+        ID3D11DeviceContext.vs_set_shader (ref r.ctx) (ref r.quad_vs) 0ul 0
+        ID3D11DeviceContext.ps_set_shader (ref r.ctx) (ref r.quad_ps) 0ul 0
+        ID3D11DeviceContext.vs_set_cb (ref r.ctx) 0 1 (ref vp_arr)
+        draw_quads r (ref scene.quads)
+        true
+
+/// SwapChain のバックバッファへ SceneBatch を描画し、Present します。
+def draw_swap :: i32u -> ref Primitive.SceneBatch -> ref SwapTarget -> own Renderer -> (Renderer * bool) = \sync scene target r ->
+    let ok = encode_rtv target.width target.height (ref target.rtv) scene (ref r)
+    if ok then
+        let _ = IDXGISwapChain1.present (ref target.swap) sync 0
+        (r, true)
+    else
+        (r, false)
+
+private def readback :: ref ID3D11DeviceContext -> ref ID3D11Texture2D -> ref ID3D11Texture2D -> i64 -> i64 -> Maybe<[ubyte]> = \ctx src stage w h ->
+    let src_ptr = c_ptr_tex src src 0ul
+    let dst_ptr = c_ptr_tex stage stage 0ul
+    ID3D11DeviceContext.copy_resource ctx dst_ptr src_ptr
+    let mut mapped = MappedSubresource { data: 0ul, row_pitch: 0, depth_pitch: 0 }
+    if ID3D11DeviceContext.map ctx dst_ptr 0 D3D11_MAP_READ 0 (ref mut mapped) < 0 then
+        Maybe.None
+    else
+        let row_bytes = w * 4
+        let pitch = mapped.row_pitch as i64u
+        let mut out = Array.init (row_bytes * h) (\_ -> 0uy)
+        for y in 0 ..< h do
+            let dst_start = y * row_bytes
+            let src_addr = mapped.data + (y as i64u) * pitch
+            let _ = c_copy_to_u8 (ref mut out[dst_start ..< dst_start + row_bytes]) src_addr (row_bytes as i64u)
+        ID3D11DeviceContext.unmap ctx dst_ptr 0
+        Maybe.Some out
+
+/// オフスクリーン BGRA8 テクスチャへ SceneBatch を描画し、STAGING 経由で読み戻します。
+def offscreen :: i64 -> i64 -> ref Primitive.SceneBatch -> own Renderer -> (Renderer * Maybe<[ubyte]>) = \w h scene r ->
+    if w <= 0 || h <= 0 then
+        (r, Maybe.None)
+    else
+        let rt_opt = make_tex2d (ref r.device) w h D3D11_USAGE_DEFAULT D3D11_BIND_RENDER_TARGET 0
+        let st_opt = make_tex2d (ref r.device) w h D3D11_USAGE_STAGING 0 D3D11_CPU_ACCESS_READ
+        match (rt_opt, st_opt) with
+        | (Maybe.Some rt, Maybe.Some stage) ->
+            match make_rtv (ref r.device) (ref rt) with
+            | Maybe.None -> (r, Maybe.None)
+            | Maybe.Some rtv ->
+                if encode_rtv w h (ref rtv) scene (ref r) then
+                    let pixels = readback (ref r.ctx) (ref rt) (ref stage) w h
+                    (r, pixels)
+                else
+                    (r, Maybe.None)
+        | _ -> (r, Maybe.None)
+
+private def px_is :: ref [ubyte] -> i64 -> i64 -> i64 -> ubyte -> ubyte -> ubyte -> bool = \px w x y b g r ->
+    let i = (y * w + x) * 4
+    let db = (px[i] as i64) - (b as i64)
+    let dg = (px[i + 1] as i64) - (g as i64)
+    let dr = (px[i + 2] as i64) - (r as i64)
+    db >= -2 && db <= 2 && dg >= -2 && dg <= 2 && dr >= -2 && dr <= 2
+
+test "D3D11 WARP offscreen renders quad border and clips ContentMask" =
+    match create_warp () with
+    | Maybe.None -> assert false
+    | Maybe.Some r0 ->
+        let bg_quad = Primitive.quad (Geom.bounds 16.0 16.0 64.0 64.0) (Color.rgba 1.0f 0.0f 0.0f 1.0f) (Color.rgba 0.0f 1.0f 0.0f 1.0f) 0.0 4.0
+        let clipped = Primitive.quad (Geom.bounds 80.0 16.0 32.0 32.0) (Color.rgba 1.0f 1.0f 0.0f 1.0f) (Color.clear()) 0.0 0.0 |> Primitive.clip (Maybe.Some (Geom.bounds 80.0 16.0 16.0 32.0))
+        let empty_clipped = Primitive.quad (Geom.bounds 16.0 90.0 32.0 24.0) (Color.rgba 1.0f 1.0f 1.0f 1.0f) (Color.clear()) 0.0 0.0 |> Primitive.clip (Maybe.Some (Geom.bounds 16.0 90.0 0.0 24.0))
+        let scene = Primitive.SceneBatch {
+            viewport: Geom.size 128.0 128.0,
+            clear_color: Color.rgba 0.0f 0.0f 1.0f 1.0f,
+            quads: [bg_quad, clipped, empty_clipped],
+            texts: [],
+            quad_front: 3,
+            text_front: 0,
+            layers: [],
+            shadows: [],
+            underlines: [],
+            paths: [],
+            images: [],
+            animation: false,
+        }
+        let (_r1, px_opt) = r0 |> offscreen 128 128 (ref scene)
+        match px_opt with
+        | Maybe.None -> assert false
+        | Maybe.Some px ->
+            assert (px.length == 128 * 128 * 4)
+            assert (px_is (ref px) 128 4 4 255uy 0uy 0uy)
+            assert (px_is (ref px) 128 48 48 0uy 0uy 255uy)
+            assert (px_is (ref px) 128 18 48 0uy 255uy 0uy)
+            assert (px_is (ref px) 128 84 32 0uy 255uy 255uy)
+            assert (px_is (ref px) 128 104 32 255uy 0uy 0uy)
+            assert (px_is (ref px) 128 24 100 255uy 0uy 0uy)
+
+test "D3D11 default adapter offscreen renders scaled viewport" =
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some r0 ->
+        let quad = Primitive.quad (Geom.bounds 10.0 10.0 40.0 40.0) (Color.rgba 0.0f 1.0f 0.0f 1.0f) (Color.clear()) 0.0 0.0 |> Primitive.clip (Maybe.Some (Geom.bounds 10.0 10.0 20.0 40.0))
+        let scene = Primitive.SceneBatch {
+            viewport: Geom.size 64.0 64.0,
+            clear_color: Color.rgba 0.0f 0.0f 0.0f 1.0f,
+            quads: [quad],
+            texts: [],
+            quad_front: 1,
+            text_front: 0,
+            layers: [],
+            shadows: [],
+            underlines: [],
+            paths: [],
+            images: [],
+            animation: false,
+        }
+        let (_r1, px_opt) = r0 |> offscreen 128 128 (ref scene)
+        match px_opt with
+        | Maybe.None -> assert false
+        | Maybe.Some px ->
+            assert (px_is (ref px) 128 40 60 0uy 255uy 0uy)
+            assert (px_is (ref px) 128 80 60 0uy 0uy 0uy)

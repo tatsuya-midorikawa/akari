@@ -91,6 +91,7 @@ SUBJECT_TYPES = {
     "Sim": ("Session",),
     "TextSystem": ("ref string",),
     "MetalRenderer": ("Renderer",),
+    "D3D11Renderer": ("Renderer", "SwapTarget"),
     "WindowApp": ("Program",),
 }
 SUBJECT_EXEMPT = {
