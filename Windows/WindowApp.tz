@@ -2,6 +2,9 @@ namespace Akari::Windows
 
 using Akari
 
+private const FRAME_TIMER_ID: i64u = 0x7fff0001ul
+private const FRAME_MS: i32u = 16
+
 private record DriverBox {
     driver: Owned.Function<SessionDriver.Command, SessionDriver.Response>,
     pump: Vec<Owned.Function<unit, i64>>,
@@ -21,10 +24,16 @@ private record HostState {
     viewport: Geom.Size,
     scale: f64,
     frames_drawn: i64,
+    animation: bool,
+    frame_pending: bool,
     suppress_char: bool,
     high_surrogate: i16u,
     closed: bool,
 }
+
+/// アニメーション進行中かつ非閉鎖・Reduced Motion 無効時のみ次フレームを要求するかを返します。
+pure def should_frame :: bool -> bool -> bool -> bool -> bool = \active pending closed reduced ->
+    active && not pending && not closed && not reduced
 
 private def invoke_driver :: i64 -> own SessionDriver.Command -> Maybe<SessionDriver.Response> = \driver_tok cmd ->
     let mut box_cmd: Vec<SessionDriver.Command> = Vec.with_cap 1
@@ -49,24 +58,68 @@ private def sync_host :: own HostState -> HostState = \host ->
     | Maybe.Some (SessionDriver.Response.FocusState (fid, ime)) -> { host with focus = fid, ime = ime }
     | _ -> host
 
-private def redraw_host :: i64 -> bool = \tok ->
-    match tok |> Anchor.update (\(host: HostState) ->
-        if host.closed then
-            host
+private def request_frame :: i64 -> unit = \tok ->
+    let reduced = Win32.reduced_motion ()
+    let mut mode = 0
+    let mut hwnd_out = 0ul
+    let mode_ref = ref mut mode
+    let hwnd_ref = ref mut hwnd_out
+    let _ = tok |> Anchor.update (\(host: HostState) ->
+        if should_frame host.animation host.frame_pending host.closed reduced then
+            deref hwnd_ref = host.hwnd
+            deref mode_ref = if host.renderer.is_warp then 2 else 1
+            { host with frame_pending = true }
         else
-            let current = sync_host host
-            let cmd = SessionDriver.Command.BuildScroll (current.background, current.viewport, $"{current.focus}", ImeState.clone (ref current.ime), Scroll.clone (ref current.scroll))
-            match invoke_driver current.driver_tok cmd with
-            | Maybe.Some (SessionDriver.Response.ScrollScene (scene, scroll)) ->
-                match current.target with
-                | Maybe.None -> { current with scroll = scroll }
-                | Maybe.Some t ->
-                    let (next_r, ok) = current.renderer |> D3D11Renderer.draw_swap 0 (ref scene) (ref t)
-                    let frames = if ok then current.frames_drawn + 1 else current.frames_drawn
-                    { current with renderer = next_r, target = Maybe.Some t, scroll = scroll, frames_drawn = frames }
-            | _ -> current) with
-    | Result.Ok () -> true
-    | Result.Error _ -> false
+            host)
+    if mode == 2 then
+        Win32.set_timer hwnd_out FRAME_TIMER_ID FRAME_MS
+    elif mode == 1 then
+        let _ = Win32.post_msg hwnd_out Win32.WM_FRAME 0ul 0
+    else
+        ()
+
+private def redraw_host :: i64 -> bool = \tok ->
+    let reduced = Win32.reduced_motion ()
+    let ok =
+        match tok |> Anchor.update (\(host: HostState) ->
+            if host.closed then
+                host
+            else
+                let current = sync_host host
+                let cmd = SessionDriver.Command.BuildScroll (current.background, current.viewport, $"{current.focus}", ImeState.clone (ref current.ime), Scroll.clone (ref current.scroll))
+                match invoke_driver current.driver_tok cmd with
+                | Maybe.Some (SessionDriver.Response.ScrollScene (scene, scroll)) ->
+                    match current.target with
+                    | Maybe.None -> { current with scroll = scroll, animation = scene.animation }
+                    | Maybe.Some t ->
+                        let sync: i32u = if scene.animation && not current.renderer.is_warp && not reduced then 1 else 0
+                        let (next_r, drew) = current.renderer |> D3D11Renderer.draw_swap sync (ref scene) (ref t)
+                        let frames = if drew then current.frames_drawn + 1 else current.frames_drawn
+                        { current with renderer = next_r, target = Maybe.Some t, scroll = scroll, frames_drawn = frames, animation = scene.animation }
+                | _ -> current) with
+        | Result.Ok () -> true
+        | Result.Error _ -> false
+    if ok then
+        request_frame tok
+    else
+        ()
+    ok
+
+private def handle_frame :: i64 -> i64u -> bool -> unit = \tok hwnd from_timer ->
+    if from_timer then
+        Win32.kill_timer hwnd FRAME_TIMER_ID
+    else
+        ()
+    let reduced = Win32.reduced_motion ()
+    let mut should_draw = false
+    let draw_ref = ref mut should_draw
+    let _ = tok |> Anchor.update (\(host: HostState) ->
+        deref draw_ref = should_frame host.animation false host.closed reduced
+        { host with frame_pending = false })
+    if should_draw then
+        let _ = redraw_host tok
+    else
+        ()
 
 private def logical_point :: f64 -> i64 -> Geom.Point = \scale l_param ->
     let px = Win32.lo_i16 l_param as f64
@@ -374,11 +427,17 @@ def on_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_param l_para
     elif msg == Win32.WM_POST then
         handle_post tok
         0
+    elif msg == Win32.WM_FRAME then
+        handle_frame tok hwnd false
+        0
     elif msg == Win32.WM_ARM_TIMER then
         handle_arm tok w_param l_param
         0
     elif msg == Win32.WM_TIMER then
-        handle_timer tok w_param
+        if w_param == FRAME_TIMER_ID then
+            handle_frame tok hwnd true
+        else
+            handle_timer tok w_param
         0
     elif msg == Win32.WM_CLOSE then
         Win32.destroy hwnd
@@ -453,6 +512,8 @@ private def attach_host :: i64u -> Geom.Size -> f64 -> Color -> i64 -> own Win32
                 viewport: vp,
                 scale: scale,
                 frames_drawn: 0,
+                animation: false,
+                frame_pending: false,
                 suppress_char: false,
                 high_surrogate: 0us,
                 closed: false,
@@ -463,13 +524,14 @@ private def attach_host :: i64u -> Geom.Size -> f64 -> Color -> i64 -> own Win32
 
 private def teardown_host :: i64u -> i64 -> unit = \hwnd tok ->
     Win32.set_user_data hwnd 0
+    Win32.kill_timer hwnd FRAME_TIMER_ID
     let mut pending: Vec<Win32.Scheduler> = Vec.empty()
     let pending_ref = ref mut pending
     let _ = tok |> Anchor.update (\(host: HostState) ->
         match host.scheduler with
         | Maybe.Some s -> Vec.push s pending_ref
         | Maybe.None -> ()
-        { host with scheduler = Maybe.None, closed = true })
+        { host with scheduler = Maybe.None, animation = false, frame_pending = false, closed = true })
     while not (Vec.is_empty (ref pending)) do
         match Vec.pop_mut (ref mut pending) with
         | Maybe.Some s -> Win32.close_scheduler s
@@ -658,3 +720,14 @@ def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'stat
                            | Result.Ok yes -> yes
                            | Result.Error _ -> false
             drew0 && tabbed && back && ime_ok && multi_ok && frames >= 5 && state_ok
+
+test "D3D11Extended VSync frame scheduling and reduced motion" =
+    assert (should_frame true false false false)
+    assert (not (should_frame false false false false))
+    assert (not (should_frame true true false false))
+    assert (not (should_frame true false true false))
+    assert (not (should_frame true false false true))
+    let _ = Win32.reduced_motion ()
+    let anim = Animation.create 100 Animation.Easing.Linear Animation.Repeat.Forever
+    let done = Animation.advance 1 true anim
+    assert (Animation.value (ref done) == 1.0 && not (Animation.active (ref done)))

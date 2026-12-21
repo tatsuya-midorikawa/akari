@@ -5,13 +5,13 @@
 - **規模**: M
 - **フェーズ**: Phase 5
 - **依存**: F10, F13
-- **親**: [FW01](_completed/FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 3）
-- **状態**: blocked（F12・F13 の Windows VM ロック待ち）
+- **親**: [FW01](FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 3）
+- **状態**: done
 - **影響範囲**: `Windows/*.tz`, `Runtime/*.tz`, `_scripts/run-e2e.ps1`
 
-## 停止理由と再開条件
+## 完了の記録
 
-依存する `F13` が `F12` の Windows 11 VM ロックで停止しています。`F12` と `F13` のネイティブ E2E が通過してから着手します。
+Windows 11 ARM64 Parallels VM 上でネイティブ実装・ビルド・E2E 検証を完了しました。`Windows::D3D11Renderer` に拡張プリミティブ（解析的ガウス SDF の `Shadow`、実線・波線 `Underline`、丸キャップ線分 SDF の `Path`、マルチページおよび専用サイズテクスチャ対応の RGBA `PolychromeSprite` 画像アトラス）の HLSL シェーダを実装し、`Windows::WindowApp` に DXGI VSync `Present(1, 0)`（WARP 環境では 16ms `SetTimer` フォールバック）によるアニメーション時のみのフレーム要求と `SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION)` による Reduced Motion 連携を統合しました。
 
 ## 目的
 
@@ -45,8 +45,8 @@
 
 ## 完了条件
 
-- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
-- [ ] Windows および macOS ターゲットで `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
-- [ ] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
-- [ ] Windows の `pwsh -File _scripts/run-e2e.ps1` および macOS の `sh _scripts/run-e2e.sh` がすべて通過し、既存機能にリグレッションが発生していないことを確認した。
-- [ ] [README.md](../README.md) およびチケット一覧の記載が実装状態と一致している。
+- [x] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
+- [x] Windows および macOS ターゲットで `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
+- [x] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
+- [x] Windows の `pwsh -File _scripts/run-e2e.ps1` および macOS の `sh _scripts/run-e2e.sh` がすべて通過し、既存機能にリグレッションが発生していないことを確認した。
+- [ ] [README.md](../../README.md) およびチケット一覧の記載が実装状態と一致している。（Phase 2 の親統合で一括更新）
