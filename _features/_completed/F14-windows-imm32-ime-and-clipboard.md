@@ -5,13 +5,13 @@
 - **規模**: M
 - **フェーズ**: Phase 5
 - **依存**: F05, F08, F13
-- **親**: [FW01](_completed/FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 3）
-- **状態**: blocked（F12・F13 の Windows VM ロック待ち）
+- **親**: [FW01](FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 3）
+- **状態**: done
 - **影響範囲**: `Windows/*.tz`, `Runtime/*.tz`, `_examples/counter_ime/Main.tz`, `README.md`, `_scripts/run-e2e.ps1`
 
-## 停止理由と再開条件
+## 完了の記録
 
-依存する `F13` が `F12` の Windows 11 VM ロックで停止しています。`F12` と `F13` のネイティブ E2E が通過してから着手します。
+Windows 11 ARM64 Parallels VM 上でネイティブ実装・ビルド・E2E 検証を完了しました。`Windows::Clipboard`（`CF_UNICODETEXT` による UTF-16 システムクリップボード読み書き）、`Windows::Ime`（IMM32 API による `GCS_COMPSTR` / `GCS_RESULTSTR` / `GCS_CURSORPOS` 取得、空文字列・`lParam == 0` 時の未確定解除、DPI スケール済み `CFS_EXCLUDE` 候補ウィンドウ位置決めと `"Yu Gothic UI"` フォント設定、`Ctrl`/`Win` を主修飾 `cmd` へマップする仮想キー変換）、および `Windows::WindowApp` のキー・`WM_CHAR` サロゲートペア・`WM_IME_*` ディスパッチを統合し、`_examples/counter_ime --e2e-smoke` が macOS・Linux と同一の完了条件（`count == 2 && note == "灯り日本語" && shortcuts == 1`）で通過することを確認しました。
 
 ## 目的
 
@@ -47,8 +47,8 @@ Win32 の IMM32 API を用いた日本語かな漢字変換（未確定下線・
 
 ## 完了条件
 
-- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
-- [ ] Windows および macOS ターゲットで `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
-- [ ] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
-- [ ] Windows の `pwsh -File _scripts/run-e2e.ps1` および macOS の `sh _scripts/run-e2e.sh` がすべて通過し、既存機能にリグレッションが発生していないことを確認した。
-- [ ] [README.md](../README.md) およびチケット一覧の記載が実装状態と一致している。
+- [x] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
+- [x] Windows および macOS ターゲットで `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
+- [x] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
+- [x] Windows の `pwsh -File _scripts/run-e2e.ps1` および macOS の `sh _scripts/run-e2e.sh` がすべて通過し、既存機能にリグレッションが発生していないことを確認した。
+- [ ] [README.md](../../README.md) およびチケット一覧の記載が実装状態と一致している。（Phase 2 の親統合で一括更新）

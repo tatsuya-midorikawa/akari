@@ -21,6 +21,8 @@ private record HostState {
     viewport: Geom.Size,
     scale: f64,
     frames_drawn: i64,
+    suppress_char: bool,
+    high_surrogate: i16u,
     closed: bool,
 }
 
@@ -83,6 +85,183 @@ private def handle_resize :: i64 -> i64u -> unit = \tok hwnd ->
         { host with scale = next_scale, viewport = vp, target = next_target })
     let _ = redraw_host tok
 
+private def commit_ime :: i64 -> Geom.Size -> ref Scroll.State -> ref ImeState -> ref string -> unit = \driver_tok vp scroll ime text ->
+    let cmd = SessionDriver.Command.ScrollCommit ($"{text}", vp, ImeState.clone ime, Scroll.clone scroll)
+    let _ = invoke_driver driver_tok cmd
+
+private def commit_driver :: i64 -> ref string -> ref HostState -> unit = \driver_tok text host ->
+    commit_ime driver_tok host.viewport (ref host.scroll) (ref host.ime) text
+
+private def candidate_bounds :: ref HostState -> Maybe<Geom.Bounds> = \host ->
+    if host.ime.focused_id == "" then
+        Maybe.None
+    else
+        let (loc, len) =
+            match host.ime.marked with
+            | Maybe.Some (mloc, mlen) -> (mloc, mlen)
+            | Maybe.None -> (ImeState.caret (ref host.ime), 0)
+        let cmd = SessionDriver.Command.ScrollRect (loc, len, host.viewport, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+        match invoke_driver host.driver_tok cmd with
+        | Maybe.Some (SessionDriver.Response.CandidateRange r) ->
+            if r.bounds.size.height > 0.0 then Maybe.Some r.bounds else Maybe.None
+        | _ -> Maybe.None
+
+private def sync_candidate :: ref HostState -> unit = \host ->
+    match candidate_bounds host with
+    | Maybe.Some rect -> Ime.update_candidate host.hwnd host.scale 16.0 rect
+    | Maybe.None -> ()
+
+private pure def forward_delete :: own ImeState -> (ImeState * Maybe<string>) = \state ->
+    if ImeState.is_marked (ref state) then
+        (state, Maybe.None)
+    elif state.selected_len > 0 then
+        ImeState.cut state
+    else
+        let pos = ImeState.caret (ref state)
+        if pos >= state.buffer.length then
+            (state, Maybe.None)
+        else
+            let next_pos = ImeState.next 1 pos (ref state.buffer)
+            let (edited, out) = ImeState.insert "" (pos as i64u) ((next_pos - pos) as i64u) state
+            (edited, Maybe.Some out)
+
+private def dispatch_key :: i64 -> Focus.Key -> bool = \tok k ->
+    let mut handled_out = false
+    let handled_ref = ref mut handled_out
+    let _ = tok |> Anchor.update (\(host: HostState) ->
+        if k.code < 0 then
+            { host with suppress_char = k.cmd || k.ctrl || k.alt, high_surrogate = 0us }
+        else
+            let prev_input = $"{host.ime.focused_id}"
+            let prev_marked = ImeState.is_marked (ref host.ime)
+            let cmd = SessionDriver.Command.ClipKey (k, host.viewport, $"{host.focus}", ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll), Clipboard.system ())
+            match invoke_driver host.driver_tok cmd with
+            | Maybe.Some (SessionDriver.Response.KeyResult (next_fid, next_ime, handled)) ->
+                let (final_ime, edit_handled) =
+                    if not handled && next_ime.focused_id != "" && not (ImeState.is_marked (ref next_ime)) then
+                        if k.code == Focus.BACKSPACE then
+                            let (edited, out) = ImeState.backspace next_ime
+                            match out with
+                            | Maybe.Some text -> commit_ime host.driver_tok host.viewport (ref host.scroll) (ref edited) (ref text)
+                            | Maybe.None -> ()
+                            (edited, true)
+                        elif k.code == Ime.FORWARD_DELETE then
+                            let (edited, out) = forward_delete next_ime
+                            match out with
+                            | Maybe.Some text -> commit_ime host.driver_tok host.viewport (ref host.scroll) (ref edited) (ref text)
+                            | Maybe.None -> ()
+                            (edited, true)
+                        else
+                            (next_ime, false)
+                    else
+                        (next_ime, false)
+                if prev_marked && final_ime.focused_id != prev_input then
+                    Ime.cancel host.hwnd
+                else
+                    ()
+                let used = handled || edit_handled
+                deref handled_ref = used
+                let updated = { host with focus = next_fid, ime = final_ime, suppress_char = used || k.cmd || k.ctrl || k.alt, high_surrogate = 0us }
+                sync_candidate (ref updated)
+                updated
+            | _ -> { host with suppress_char = k.cmd || k.ctrl || k.alt, high_surrogate = 0us })
+    let _ = redraw_host tok
+    handled_out
+
+private def handle_char :: i64 -> i64u -> unit = \tok w_param ->
+    let ch = (w_param & 0xfffful) as i16u
+    let mut changed = false
+    let changed_ref = ref mut changed
+    let _ = tok |> Anchor.update (\(host: HostState) ->
+        if host.suppress_char then
+            { host with suppress_char = false }
+        elif ch < 0x20us || ch == 0x7fus then
+            { host with high_surrogate = 0us }
+        elif host.ime.focused_id == "" || ImeState.is_marked (ref host.ime) then
+            { host with high_surrogate = 0us }
+        elif ch >= 0xd800us && ch <= 0xdbffus then
+            { host with high_surrogate = ch }
+        else
+            let text_opt =
+                if ch >= 0xdc00us && ch <= 0xdfffus then
+                    if host.high_surrogate != 0us then Maybe.Some (String.of_u16 [host.high_surrogate, ch]) else Maybe.None
+                else
+                    Maybe.Some (String.of_u16 [ch])
+            match text_opt with
+            | Maybe.None -> { host with high_surrogate = 0us }
+            | Maybe.Some piece ->
+                let (next_ime, committed) = ImeState.insert piece ImeState.NOT_FOUND 0ul host.ime
+                let updated = { host with ime = next_ime, high_surrogate = 0us }
+                commit_driver updated.driver_tok (ref committed) (ref updated)
+                sync_candidate (ref updated)
+                deref changed_ref = true
+                updated)
+    if changed then
+        let _ = redraw_host tok
+    else
+        ()
+
+private def apply_ime_comp :: i64 -> i64 -> Maybe<string> -> Maybe<string> -> i64 -> unit = \tok flags result_opt comp_opt cursor ->
+    let mut changed = false
+    let changed_ref = ref mut changed
+    let _ = tok |> Anchor.update (\(host: HostState) ->
+        if host.ime.focused_id == "" then
+            host
+        else
+            let (next_ime, committed_opt) = Ime.apply_comp flags result_opt comp_opt cursor host.ime
+            let updated = { host with ime = next_ime }
+            match committed_opt with
+            | Maybe.Some text -> commit_driver updated.driver_tok (ref text) (ref updated)
+            | Maybe.None -> ()
+            sync_candidate (ref updated)
+            deref changed_ref = true
+            updated)
+    if changed then
+        let _ = redraw_host tok
+    else
+        ()
+
+private def handle_ime_comp :: i64 -> i64u -> i64 -> unit = \tok hwnd l_param ->
+    let (res_opt, comp_opt, cursor) = Ime.read_comp hwnd l_param
+    apply_ime_comp tok l_param res_opt comp_opt cursor
+
+private def handle_ime_end :: i64 -> unit = \tok ->
+    let mut changed = false
+    let changed_ref = ref mut changed
+    let _ = tok |> Anchor.update (\(host: HostState) ->
+        if ImeState.is_marked (ref host.ime) then
+            let next_ime = ImeState.mark "" 0 0 ImeState.NOT_FOUND 0ul host.ime
+            let updated = { host with ime = next_ime }
+            sync_candidate (ref updated)
+            deref changed_ref = true
+            updated
+        else
+            host)
+    if changed then
+        let _ = redraw_host tok
+    else
+        ()
+
+private def handle_mouse_move :: i64 -> i64 -> unit = \tok l_param ->
+    let mut changed = false
+    let changed_ref = ref mut changed
+    let _ = tok |> Anchor.update (\(host: HostState) ->
+        match host.drag with
+        | Maybe.None -> host
+        | Maybe.Some start ->
+            let pt = logical_point host.scale l_param
+            let cmd = SessionDriver.Command.ScrollBias (pt, host.viewport, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+            match invoke_driver host.driver_tok cmd with
+            | Maybe.Some (SessionDriver.Response.CharBias (idx, trailing)) ->
+                let next_ime = host.ime |> ImeState.move start false |> ImeState.move idx true |> ImeState.bias trailing
+                deref changed_ref = true
+                { host with ime = next_ime }
+            | _ -> host)
+    if changed then
+        let _ = redraw_host tok
+    else
+        ()
+
 private def handle_down :: i64 -> i64u -> i64 -> unit = \tok hwnd l_param ->
     Win32.set_capture hwnd
     let _ = tok |> Anchor.update (\(host: HostState) ->
@@ -91,7 +270,9 @@ private def handle_down :: i64 -> i64u -> i64 -> unit = \tok hwnd l_param ->
         match invoke_driver host.driver_tok cmd with
         | Maybe.Some (SessionDriver.Response.FocusPointer (fid, ime, _)) ->
             let drag = if ime.focused_id == "" then Maybe.None else Maybe.Some (ImeState.caret (ref ime))
-            { host with focus = fid, ime = ime, drag = drag }
+            let updated = { host with focus = fid, ime = ime, drag = drag, high_surrogate = 0us }
+            sync_candidate (ref updated)
+            updated
         | _ -> host)
     let _ = redraw_host tok
 
@@ -158,12 +339,34 @@ def on_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_param l_para
     elif msg == Win32.WM_SIZE then
         handle_resize tok hwnd
         0
+    elif msg == Win32.WM_MOUSEMOVE then
+        handle_mouse_move tok l_param
+        0
     elif msg == Win32.WM_LBUTTONDOWN then
         handle_down tok hwnd l_param
         0
     elif msg == Win32.WM_LBUTTONUP then
         Win32.release_capture ()
         let _ = tok |> Anchor.update (\(host: HostState) -> { host with drag = Maybe.None })
+        0
+    elif msg == Win32.WM_KEYDOWN then
+        let ctrl = Win32.key_down Ime.VK_CONTROL
+        let alt = Win32.key_down Ime.VK_MENU
+        let shift = Win32.key_down Ime.VK_SHIFT
+        let win = Win32.key_down Ime.VK_LWIN || Win32.key_down Ime.VK_RWIN
+        let _ = dispatch_key tok (Ime.translate_key (w_param as i32) ctrl alt shift win)
+        0
+    elif msg == Win32.WM_CHAR then
+        handle_char tok w_param
+        0
+    elif msg == Win32.WM_IME_STARTCOMPOSITION then
+        let _ = tok |> Anchor.read (\(host: ref HostState) -> sync_candidate host)
+        0
+    elif msg == Win32.WM_IME_COMPOSITION then
+        handle_ime_comp tok hwnd l_param
+        0
+    elif msg == Win32.WM_IME_ENDCOMPOSITION then
+        handle_ime_end tok
         0
     elif msg == Win32.WM_MOUSEWHEEL || msg == Win32.WM_MOUSEHWHEEL then
         handle_wheel tok hwnd msg w_param l_param
@@ -250,6 +453,8 @@ private def attach_host :: i64u -> Geom.Size -> f64 -> Color -> i64 -> own Win32
                 viewport: vp,
                 scale: scale,
                 frames_drawn: 0,
+                suppress_char: false,
+                high_surrogate: 0us,
                 closed: false,
             })
             Win32.set_user_data hwnd (Anchor.token (ref host_anchor))
@@ -347,8 +552,78 @@ private def click_id :: i64u -> i64 -> ref string -> unit = \hwnd tok id ->
         let _ = Win32.send_msg hwnd Win32.WM_LBUTTONUP 0ul lp
     | Maybe.None -> ()
 
-/// 実 HWND・IDXGISwapChain1・Direct3D 11 を駆動するスモーク検証です。
-def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> own string -> own string -> own string -> own string -> own (ref 'state -> bool) -> bool = \opts fx_fn prog btn_id input_id _marked _commit verify ->
+private def read_focus :: i64 -> Focus.Id = \tok ->
+    match tok |> Anchor.read (\(host: ref HostState) -> $"{host.focus}") with
+    | Result.Ok fid -> fid
+    | Result.Error _ -> ""
+
+private def read_ime :: i64 -> ImeState = \tok ->
+    match tok |> Anchor.read (\(host: ref HostState) -> ImeState.clone (ref host.ime)) with
+    | Result.Ok ime -> ime
+    | Result.Error _ -> ImeState.empty()
+
+private def smoke_ime :: i64u -> i64 -> ref string -> ref string -> bool = \hwnd tok marked commit ->
+    apply_ime_comp tok (Ime.GCS_COMPSTR as i64 | Ime.GCS_CURSORPOS as i64) Maybe.None (Maybe.Some $"{marked}") marked.length
+    let st_m = read_ime tok
+    let has_marked = ImeState.is_marked (ref st_m)
+    let m_len_ok = match st_m.marked with
+                   | Maybe.Some (_, mlen) -> mlen == marked.length
+                   | Maybe.None -> false
+    let cand_ok = match tok |> Anchor.read (\(host: ref HostState) ->
+        match candidate_bounds host with
+        | Maybe.Some rect ->
+            Ime.update_candidate hwnd host.scale 16.0 rect
+            rect.size.width > 0.0 && rect.size.height > 0.0
+        | Maybe.None -> false) with
+                  | Result.Ok yes -> yes
+                  | Result.Error _ -> false
+    let focus_m = read_focus tok
+    let _ = dispatch_key tok (Ime.translate_key Ime.VK_TAB false false false false)
+    let _ = dispatch_key tok (Ime.translate_key 0x4b true false false false)
+    let suppressed = read_focus tok == focus_m
+    apply_ime_comp tok (Ime.GCS_RESULTSTR as i64) (Maybe.Some $"{commit}") Maybe.None (- 1)
+    let cleared = not (ImeState.is_marked (ref (read_ime tok)))
+    let _ = dispatch_key tok (Ime.translate_key Ime.VK_BACK false false false false)
+    has_marked && m_len_ok && cand_ok && suppressed && cleared
+
+private def smoke_multiline :: i64 -> bool = \tok ->
+    let saved = Clipboard.read ()
+    let board = Clipboard.system ()
+    let cur = read_ime tok
+    let before = $"{cur.buffer}"
+    let start = ImeState.caret (ref cur)
+    apply_ime_comp tok (Ime.GCS_COMPSTR as i64 | Ime.GCS_CURSORPOS as i64) Maybe.None (Maybe.Some "一\n二") 3
+    let frag_len =
+        match tok |> Anchor.read (\(host: ref HostState) ->
+            let cmd = SessionDriver.Command.ScrollRect (start, 3, host.viewport, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+            match invoke_driver host.driver_tok cmd with
+            | Maybe.Some (SessionDriver.Response.CandidateRange r) -> r.len
+            | _ -> 0) with
+        | Result.Ok n -> n
+        | Result.Error _ -> 0
+    apply_ime_comp tok 0 Maybe.None Maybe.None (- 1)
+    let unmarked = not (ImeState.is_marked (ref (read_ime tok)))
+    Akari::Clipboard.write "行\n灯" (ref board)
+    let _ = dispatch_key tok (Ime.translate_key 0x56 true false false false)
+    let pasted = read_ime tok
+    let paste_ok = pasted.buffer == $"{before}行\n灯"
+    let _ = tok |> Anchor.update (\(host: HostState) ->
+        { host with ime = host.ime |> ImeState.move start false |> ImeState.move (start + 3) true })
+    Clipboard.write (ref "")
+    let _ = dispatch_key tok (Ime.translate_key 0x43 true false false false)
+    let copy_ok = Clipboard.read () == "行\n灯"
+    let _ = dispatch_key tok (Ime.translate_key Ime.VK_BACK false false false false)
+    let restored = read_ime tok
+    let _ = dispatch_key tok (Ime.translate_key Ime.VK_RETURN false false false false)
+    let newline = read_ime tok
+    let newline_ok = newline.buffer == $"{before}\n"
+    let _ = dispatch_key tok (Ime.translate_key Ime.VK_BACK false false false false)
+    let final = read_ime tok
+    Clipboard.write (ref saved)
+    frag_len == 1 && unmarked && paste_ok && copy_ok && restored.buffer == before && newline_ok && final.buffer == before
+
+/// 実 HWND・IDXGISwapChain1・Direct3D 11・IMM32・Clipboard を駆動するスモーク検証です。
+def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> own string -> own string -> own string -> own string -> own (ref 'state -> bool) -> bool = \opts fx_fn prog btn_id input_id marked commit verify ->
     match open_hwnd (ref opts) Win32.WS_POPUP with
     | Maybe.None -> false
     | Maybe.Some (hwnd, vp, scale) ->
@@ -364,6 +639,16 @@ def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'stat
             click_id hwnd tok (ref btn_id)
             click_id hwnd tok (ref btn_id)
             click_id hwnd tok (ref input_id)
+            let _ = tok |> Anchor.update (\(host: HostState) ->
+                { host with ime = ImeState.move host.ime.buffer.length false host.ime })
+            let before = read_focus tok
+            let _ = dispatch_key tok (Ime.translate_key Ime.VK_TAB false false false false)
+            let tabbed = read_focus tok != before
+            let _ = dispatch_key tok (Ime.translate_key Ime.VK_TAB false false true false)
+            let back = read_focus tok == before
+            let _ = dispatch_key tok (Ime.translate_key 0x4b true false false false)
+            let ime_ok = smoke_ime hwnd tok (ref marked) (ref commit)
+            let multi_ok = smoke_multiline tok
             let frames = match tok |> Anchor.read (\(host: ref HostState) -> host.frames_drawn) with
                          | Result.Ok n -> n
                          | Result.Error _ -> 0
@@ -372,4 +657,4 @@ def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'stat
             let state_ok = match Anchor.token (ref state_anchor) |> Anchor.read (\(st: ref 'state) -> verify st) with
                            | Result.Ok yes -> yes
                            | Result.Error _ -> false
-            drew0 && frames >= 3 && state_ok
+            drew0 && tabbed && back && ime_ok && multi_ok && frames >= 5 && state_ok
