@@ -1266,6 +1266,22 @@ private def stage_sized :: ref ID3D11Device -> ref ID3D11DeviceContext -> ref Pr
             (fresh, previous, cache, Maybe.Some (page, entry))
     | _ -> (atlas, pages, entries, Maybe.None)
 
+private pure def pad_bgra :: i64 -> i64 -> ref [ubyte] -> [ubyte] = \w h src ->
+    let pw = w + 2
+    let ph = h + 2
+    let mut out = Array.init (pw * ph * 4) (\_ -> 0uy)
+    for py in 0 ..< ph do
+        let sy = Int.clamp (py - 1) 0 (h - 1)
+        for px in 0 ..< pw do
+            let sx = Int.clamp (px - 1) 0 (w - 1)
+            let si = (sy * w + sx) * 4
+            let di = (py * pw + px) * 4
+            out[di] = src[si]
+            out[di + 1] = src[si + 1]
+            out[di + 2] = src[si + 2]
+            out[di + 3] = src[si + 3]
+    out
+
 private def stage_image :: ref ID3D11Device -> ref ID3D11DeviceContext -> ref Primitive.ImageDrawCmd -> own GlyphAtlas -> own Vec<ImagePage> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<ImagePage> * HashMap<string, (i64 * AtlasEntry)> * Maybe<(i64 * AtlasEntry)>) = \device ctx cmd atlas pages entries ->
     if cmd.width <= 0 || cmd.height <= 0 || cmd.rgba.length < cmd.width * cmd.height * 4 then
         (atlas, pages, entries, Maybe.None)
@@ -1274,20 +1290,32 @@ private def stage_image :: ref ID3D11Device -> ref ID3D11DeviceContext -> ref Pr
         match HashMap.get $"{key}" (ref entries) with
         | Maybe.Some entry -> (atlas, pages, entries, Maybe.Some entry)
         | Maybe.None ->
-            if cmd.width + 2 >= ATLAS_DIM || cmd.height + 2 >= ATLAS_DIM then
+            if cmd.width + 4 >= ATLAS_DIM || cmd.height + 4 >= ATLAS_DIM then
                 stage_sized device ctx cmd atlas pages entries
             else
-                let (current, previous, fits) = image_space device cmd.width cmd.height atlas pages
+                let pw = cmd.width + 2
+                let ph = cmd.height + 2
+                let (current, previous, fits) = image_space device pw ph atlas pages
                 if not fits then
                     (current, previous, entries, Maybe.None)
                 else
                     let page = Vec.len (ref previous)
-                    let bmp = TextSystem.Bitmap { width: cmd.width, height: cmd.height, ascent: 0.0, descent: 0.0, bgra: bgra cmd }
+                    let raw = bgra cmd
+                    let bmp = TextSystem.Bitmap { width: pw, height: ph, ascent: 0.0, descent: 0.0, bgra: pad_bgra cmd.width cmd.height (ref raw) }
                     let (next, entry) = upload_glyph ctx 1.0 $"{key}" (ref bmp) current
                     match entry with
                     | Maybe.Some e ->
-                        let cache = entries |> HashMap.insert key (page, e)
-                        (next, previous, cache, Maybe.Some (page, e))
+                        let inv = 1.0f / (ATLAS_DIM as f32)
+                        let inner = AtlasEntry {
+                            uv_x: e.uv_x + inv,
+                            uv_y: e.uv_y + inv,
+                            uv_w: (cmd.width as f32) * inv,
+                            uv_h: (cmd.height as f32) * inv,
+                            logical_w: cmd.width as f32,
+                            logical_h: cmd.height as f32,
+                        }
+                        let cache = entries |> HashMap.insert key (page, inner)
+                        (next, previous, cache, Maybe.Some (page, inner))
                     | Maybe.None -> (next, previous, entries, Maybe.None)
 
 private def prepare_images :: ref ID3D11Device -> ref ID3D11DeviceContext -> ref [Primitive.ImageDrawCmd] -> own GlyphAtlas -> own Vec<ImagePage> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<ImagePage> * HashMap<string, (i64 * AtlasEntry)> * [(i64 * Primitive.PolychromeSprite)]) = \device ctx cmds atlas_in pages_in entries_in ->

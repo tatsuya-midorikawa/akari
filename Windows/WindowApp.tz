@@ -101,6 +101,7 @@ private def redraw_host :: i64 -> bool = \tok ->
         | Result.Ok () -> true
         | Result.Error _ -> false
     if ok then
+        refresh_candidate tok
         request_frame tok
     else
         ()
@@ -160,6 +161,21 @@ private def candidate_bounds :: ref HostState -> Maybe<Geom.Bounds> = \host ->
 private def sync_candidate :: ref HostState -> unit = \host ->
     match candidate_bounds host with
     | Maybe.Some rect -> Ime.update_candidate host.hwnd host.scale 16.0 rect
+    | Maybe.None -> ()
+
+private def refresh_candidate :: i64 -> unit = \tok ->
+    let target =
+        match tok |> Anchor.read (\(host: ref HostState) ->
+            if ImeState.is_marked (ref host.ime) then
+                match candidate_bounds host with
+                | Maybe.Some rect -> Maybe.Some (host.hwnd, host.scale, rect)
+                | Maybe.None -> Maybe.None
+            else
+                Maybe.None) with
+        | Result.Ok val -> val
+        | Result.Error _ -> Maybe.None
+    match target with
+    | Maybe.Some (hwnd, scale, rect) -> Ime.update_candidate hwnd scale 16.0 rect
     | Maybe.None -> ()
 
 private pure def forward_delete :: own ImeState -> (ImeState * Maybe<string>) = \state ->
@@ -225,8 +241,10 @@ private def dispatch_key :: i64 -> Focus.Key -> bool = \tok k ->
     let _ = redraw_host tok
     handled_out
 
-private def handle_char :: i64 -> i64u -> unit = \tok w_param ->
+private def handle_char :: i64 -> i64u -> i64 -> unit = \tok w_param l_param ->
     let ch = (w_param & 0xfffful) as i16u
+    let raw_rep = l_param & 0xffff
+    let repeat = if raw_rep <= 0 then 1 else raw_rep
     let mut changed = false
     let changed_ref = ref mut changed
     let _ = tok |> Anchor.update (\(host: HostState) ->
@@ -241,9 +259,13 @@ private def handle_char :: i64 -> i64u -> unit = \tok w_param ->
         else
             let text_opt =
                 if ch >= 0xdc00us && ch <= 0xdfffus then
-                    if host.high_surrogate != 0us then Maybe.Some (String.of_u16 [host.high_surrogate, ch]) else Maybe.None
+                    if host.high_surrogate != 0us then
+                        let hi = host.high_surrogate
+                        Maybe.Some (String.of_u16 (Array.init (repeat * 2) (\i -> if i % 2 == 0 then hi else ch)))
+                    else
+                        Maybe.None
                 else
-                    Maybe.Some (String.of_u16 [ch])
+                    Maybe.Some (String.of_u16 (Array.init repeat (\_ -> ch)))
             match text_opt with
             | Maybe.None -> { host with high_surrogate = 0us }
             | Maybe.Some piece ->
@@ -419,6 +441,9 @@ def on_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_param l_para
         Win32.release_capture ()
         let _ = tok |> Anchor.update (\(host: HostState) -> { host with drag = Maybe.None })
         0
+    elif msg == Win32.WM_CAPTURECHANGED || msg == Win32.WM_CANCELMODE then
+        let _ = tok |> Anchor.update (\(host: HostState) -> { host with drag = Maybe.None })
+        0
     elif msg == Win32.WM_KEYDOWN then
         let ctrl = Win32.key_down Ime.VK_CONTROL
         let alt = Win32.key_down Ime.VK_MENU
@@ -436,8 +461,10 @@ def on_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_param l_para
         else
             Win32.def_proc hwnd msg w_param l_param
     elif msg == Win32.WM_CHAR then
-        handle_char tok w_param
+        handle_char tok w_param l_param
         0
+    elif msg == Win32.WM_IME_SETCONTEXT then
+        Win32.def_proc hwnd msg w_param (l_param & (0xffffffff7ffffffful as i64))
     elif msg == Win32.WM_IME_STARTCOMPOSITION then
         let _ = tok |> Anchor.read (\(host: ref HostState) -> sync_candidate host)
         0
