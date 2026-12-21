@@ -1,0 +1,146 @@
+namespace Akari::Windows
+
+using Akari
+
+private const CF_UNICODETEXT: i32u = 13
+private const GMEM_MOVEABLE: i32u = 0x0002
+private const OPEN_RETRIES: i64 = 5
+private const OPEN_RETRY_MS: i32u = 5
+
+@trusted
+@link("user32")
+private extern "OpenClipboard" def c_open :: i64u -> i32
+
+@trusted
+@link("user32")
+private extern "CloseClipboard" def c_close :: unit -> i32
+
+@trusted
+@link("user32")
+private extern "EmptyClipboard" def c_empty :: unit -> i32
+
+@trusted
+@link("user32")
+private extern "GetClipboardData" def c_get_data :: i32u -> i64u
+
+@trusted
+@link("user32")
+private extern "SetClipboardData" def c_set_data :: i32u -> i64u -> i64u
+
+@trusted
+@link("kernel32")
+private extern "GlobalAlloc" def c_global_alloc :: i32u -> i64u -> i64u
+
+@trusted
+@link("kernel32")
+private extern "GlobalLock" def c_global_lock :: i64u -> i64u
+
+@trusted
+@link("kernel32")
+private extern "GlobalUnlock" def c_global_unlock :: i64u -> i32
+
+@trusted
+@link("kernel32")
+private extern "GlobalFree" def c_global_free :: i64u -> i64u
+
+@trusted
+@link("kernel32")
+private extern "GlobalSize" def c_global_size :: i64u -> i64u
+
+@trusted
+@link("kernel32")
+private extern "Sleep" def c_sleep :: i32u -> unit
+
+@trusted
+@count(2, none)
+private extern "memcpy" def c_copy_to_mem :: i64u -> ref [i16u] -> i64u -> i64u
+
+@trusted
+@count(1, none)
+private extern "memcpy" def c_copy_from_mem :: ref mut [i16u] -> i64u -> i64u -> i64u
+
+private def open_retry :: unit -> bool = \() ->
+    let mut attempt = 0
+    let mut opened = false
+    while attempt < OPEN_RETRIES && not opened do
+        if c_open 0ul != 0 then
+            opened = true
+        else
+            c_sleep OPEN_RETRY_MS
+        attempt += 1
+    opened
+
+/// Win32 システムクリップボードから UTF-16 文字列（CF_UNICODETEXT）を読み取ります。
+def read :: unit -> string = \() ->
+    if not (open_retry ()) then
+        ""
+    else
+        let hmem = c_get_data CF_UNICODETEXT
+        if hmem == 0ul then
+            let _ = c_close ()
+            ""
+        else
+            let bytes = c_global_size hmem
+            let ptr = c_global_lock hmem
+            if ptr == 0ul || bytes < 2ul then
+                if ptr != 0ul then
+                    let _ = c_global_unlock hmem
+                else
+                    ()
+                let _ = c_close ()
+                ""
+            else
+                let count = (bytes / 2ul) as i64
+                let mut units = Array.init count (\_ -> 0us)
+                let _ = c_copy_from_mem (ref mut units) ptr ((units.length as i64u) * 2ul)
+                let _ = c_global_unlock hmem
+                let _ = c_close ()
+                let mut len = 0
+                while len < units.length && units[len] != 0us do
+                    len += 1
+                let trimmed = Array.init len (\i -> units[i])
+                String.of_u16 trimmed
+
+/// UTF-16 文字列を Win32 システムクリップボード（CF_UNICODETEXT）へ書き込みます。
+def write :: ref string -> unit = \text ->
+    let units = Array.init (text.length + 1) (\i -> if i < text.length then text[i] else 0us)
+    let bytes = (units.length as i64u) * 2ul
+    let hmem = c_global_alloc GMEM_MOVEABLE bytes
+    if hmem == 0ul then
+        ()
+    else
+        let ptr = c_global_lock hmem
+        if ptr == 0ul then
+            let _ = c_global_free hmem
+            ()
+        else
+            let _ = c_copy_to_mem ptr (ref units) bytes
+            let _ = c_global_unlock hmem
+            if not (open_retry ()) then
+                let _ = c_global_free hmem
+                ()
+            else
+                let _ = c_empty ()
+                let res = c_set_data CF_UNICODETEXT hmem
+                let _ = c_close ()
+                if res == 0ul then
+                    let _ = c_global_free hmem
+                else
+                    ()
+
+/// Akari 共通の Clipboard インタフェースで Win32 クリップボードを返します。
+def system :: unit -> Akari::Clipboard = \() ->
+    Akari::Clipboard {
+        read: Owned.function (\() -> read ()),
+        write: Owned.function (\s -> write (ref s)),
+        store: Maybe.None,
+    }
+
+test "Windows Clipboard UTF-16 roundtrip preserves Japanese emoji and newlines" =
+    let saved = read ()
+    let board = system ()
+    let sample = "灯り😀\n改行テスト"
+    Akari::Clipboard.write sample (ref board)
+    let got = Akari::Clipboard.read (ref board)
+    write (ref saved)
+    assert (got == "灯り😀\n改行テスト")
