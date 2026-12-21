@@ -12,7 +12,8 @@
 - **タイマーとバックグラウンド処理**: `Effect.after` と `Effect.spawn` で遅延メッセージとバックグラウンド処理結果をメインスレッドへ配送します。
 - **複数行入力・仮想リスト・ポップオーバー**: 書記素を分割しない範囲選択とクリップボード、固定行高 `UniformList`、前面の `Anchored` を提供します。
 - **拡張描画・アニメーション**: `Shadow`・`Underline`・`Path`・RGBA 画像と、Reduced Motion を尊重する補間を提供します。
-- **Linux バックエンド**: Wayland / X11、Vulkan、Fontconfig・HarfBuzz・FreeType、日本語 IME とクリップボードに対応します。Windows はターゲットの型検査・LLVM 出力まで対応し、ネイティブバックエンドは `F12`〜`F15` で保留しています。
+- **Linux バックエンド**: Wayland / X11、Vulkan、Fontconfig・HarfBuzz・FreeType、日本語 IME とクリップボードに対応します。
+- **Windows バックエンド**: Win32（Per-Monitor DPI v2・`WHEEL_DELTA` 正規化・`WM_APP + 1` / `SetTimer` スケジューラ）、Direct3D 11（HLSL `Quad` / `Sprite` / `Shadow` / `Underline` / `Path` / RGBA 画像アトラス・WARP フォールバック）、DirectWrite / Direct2D テキスト計測・ラスタライズ、IMM32 日本語 IME、`CF_UNICODETEXT` クリップボード、DXGI VSync（`Present(1, 0)`）および `SPI_GETCLIENTAREAANIMATION` Reduced Motion 連携に対応します。
 
 ## ディレクトリ構成
 
@@ -21,7 +22,7 @@
 - `Scene/`: GPU 転送用 `@c_layout` インスタンス（`QuadInstance` / `SpriteInstance`）生成
 - `Runtime/`: UTF-16 `ImeState`、MVU セッション管理、フォーカス・スクロール・副作用
 - `MacOS/`: AppKit ウィンドウ・Metal シェーダ / グリフアトラス・CoreText・`NSTextInputClient` 実装
-- `Windows/`: `[sources]` と `@cfg` の最小エントリ（ネイティブ実装は `F12`〜`F15` で保留）
+- `Windows/`: Win32・Direct3D 11・DirectWrite・IMM32・`CF_UNICODETEXT` クリップボード・DXGI VSync / Reduced Motion 実装
 - `Linux/`: Wayland / X11・Vulkan・HarfBuzz / FreeType・`text-input-v3` 実装
 - `Sim/`: ヘッドレス UI シミュレータ
 - `_bench/`: 100・1,000 ノードのフレーム処理・確保のベンチマーク
@@ -57,4 +58,8 @@ open target/counter_ime.app
 
 通常の `tsuzuri build` は単体の実行ファイルを出力します。Finder で `Main` を開くとターミナルが起動し、そのウィンドウを閉じるとアプリも終了します。GUI だけで起動するには、`--emit app` で作成した `.app` を Finder または `open` で開いてください。`--emit app` に対応する Tsuzuri が必要です。
 
-Windows のネイティブ E2E は、Windows 11 VM のロック解除を待っているため `F12`〜`F15` を `blocked` にしています。再開条件は [FW01](_features/_completed/FW01-wave1-phase2-3-features-and-windows-linux-backends.md) に記録しています。
+Windows（`x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc`）では、PowerShell から次を実行してフォーマット・静的検査・単体テスト（`-O0` / `-O3`）・`_examples/counter_ime --e2e-smoke`・macOS クロスチェックを検証します。
+
+```powershell
+pwsh -File _scripts/run-e2e.ps1
+```

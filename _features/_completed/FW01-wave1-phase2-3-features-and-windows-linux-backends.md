@@ -91,10 +91,10 @@
 | [F09](F09-uniform-list-and-anchored-overlay.md) | `UniformList` と `Anchored` | 3 | P2 | M | F06 | macOS |
 | [F10](F10-extended-scene-primitives-and-animation.md) | `Shadow`・`Underline`・`Path`・画像 Sprite・アニメーション | 3 | P2 | L | F03, F07 | macOS |
 | [F11](F11-multiplatform-sources-and-backend-dispatch.md) | `[sources]` の分離・`@cfg` の切り替え・Windows の E2E の基盤 | 5 | P2 | S | F04（＋Tsuzuri の E31・E32） | macOS（Windows・Linux は型検査と IR の出力） |
-| [F12](../F12-windows-win32-window-and-d3d11-quad.md) | Win32 ウィンドウ・Direct3D 11 の Quad・メインスレッド通知 | 5 | P3 | M | F06, F07, F11 | Windows |
-| [F13](../F13-windows-directwrite-glyph-atlas-and-sprite.md) | DirectWrite の計測・グリフアトラス・Sprite | 5 | P3 | M | F12 | Windows |
-| [F14](../F14-windows-imm32-ime-and-clipboard.md) | IMM32 の日本語 IME・クリップボード・counter_ime の統合 | 5 | P3 | M | F05, F08, F13 | Windows |
-| [F15](../F15-windows-extended-primitives-and-animation.md) | Windows の拡張プリミティブと VSync のアニメーション | 5 | P3 | M | F10, F13 | Windows |
+| [F12](F12-windows-win32-window-and-d3d11-quad.md) | Win32 ウィンドウ・Direct3D 11 の Quad・メインスレッド通知 | 5 | P3 | M | F06, F07, F11 | Windows |
+| [F13](F13-windows-directwrite-glyph-atlas-and-sprite.md) | DirectWrite の計測・グリフアトラス・Sprite | 5 | P3 | M | F12 | Windows |
+| [F14](F14-windows-imm32-ime-and-clipboard.md) | IMM32 の日本語 IME・クリップボード・counter_ime の統合 | 5 | P3 | M | F05, F08, F13 | Windows |
+| [F15](F15-windows-extended-primitives-and-animation.md) | Windows の拡張プリミティブと VSync のアニメーション | 5 | P3 | M | F10, F13 | Windows |
 | [F16](F16-linux-wayland-vulkan-ime.md) | Linux バックエンド（Wayland/X11・Vulkan・HarfBuzz/FreeType・text-input-v3） | 5 | P3 | L | F05, F06, F07, F08, F10, F11 | Linux |
 
 ### Phase 1 の状態
@@ -207,10 +207,10 @@ SHA-256 `979d5f6b…` のビルドで、`03ae9bf` の akari を検査しまし�
 | 2 | 6 | [F08](F08-multiline-text-input-and-clipboard.md) | 複数行入力 | M | 複数行 `TextInput`、範囲選択、Copy／Cut／Paste |
 | 2 | 7 | [F09](F09-uniform-list-and-anchored-overlay.md) | 仮想リスト | M | `UniformList`、`Anchored` |
 | 2 | 8 | [F10](F10-extended-scene-primitives-and-animation.md) | 拡張描画 | L | `Shadow`・`Underline`・`Path`・`PolychromeSprite`、`Animation` |
-| 3 | 9 | [F12](../F12-windows-win32-window-and-d3d11-quad.md) | Win32・Direct3D 11 | M | Windows でウィンドウを開き、Quad を描ける |
-| 3 | 10 | [F13](../F13-windows-directwrite-glyph-atlas-and-sprite.md) | DirectWrite | M | Windows で日本語の文字列を描ける |
-| 3 | 11 | [F14](../F14-windows-imm32-ime-and-clipboard.md) | IMM32・クリップボード | M | Windows で `_examples/counter_ime` が動く |
-| 3 | 12 | [F15](../F15-windows-extended-primitives-and-animation.md) | Windows の拡張描画 | M | Windows で `F10` のプリミティブとアニメーションが動く |
+| 3 | 9 | [F12](F12-windows-win32-window-and-d3d11-quad.md) | Win32・Direct3D 11 | M | Windows でウィンドウを開き、Quad を描ける |
+| 3 | 10 | [F13](F13-windows-directwrite-glyph-atlas-and-sprite.md) | DirectWrite | M | Windows で日本語の文字列を描ける |
+| 3 | 11 | [F14](F14-windows-imm32-ime-and-clipboard.md) | IMM32・クリップボード | M | Windows で `_examples/counter_ime` が動く |
+| 3 | 12 | [F15](F15-windows-extended-primitives-and-animation.md) | Windows の拡張描画 | M | Windows で `F10` のプリミティブとアニメーションが動く |
 | 4 | 13 | [F16](F16-linux-wayland-vulkan-ime.md) | Linux | L | Linux で `_examples/counter_ime` が動く |
 
 ### トレインと開始できる時点

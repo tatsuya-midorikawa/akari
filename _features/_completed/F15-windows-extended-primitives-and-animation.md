@@ -49,4 +49,4 @@ Windows 11 ARM64 Parallels VM 上でネイティブ実装・ビルド・E2E 検�
 - [x] Windows および macOS ターゲットで `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
 - [x] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
 - [x] Windows の `pwsh -File _scripts/run-e2e.ps1` および macOS の `sh _scripts/run-e2e.sh` がすべて通過し、既存機能にリグレッションが発生していないことを確認した。
-- [ ] [README.md](../../README.md) およびチケット一覧の記載が実装状態と一致している。（Phase 2 の親統合で一括更新）
+- [x] [README.md](../../README.md) およびチケット一覧の記載が実装状態と一致している。
