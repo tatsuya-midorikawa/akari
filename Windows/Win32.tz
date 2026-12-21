@@ -14,9 +14,6 @@ const WM_POST: i32u = 0x8001
 /// Win32 カスタムメッセージ: UI スレッド上でのタイマー登録です。
 const WM_ARM_TIMER: i32u = 0x8002
 
-/// Win32 カスタムメッセージ: VSync 継続フレームの要求です。
-const WM_FRAME: i32u = 0x8003
-
 /// Win32 標準メッセージ定数です。
 const WM_SIZE: i32u = 0x0005
 const WM_SETFOCUS: i32u = 0x0007
@@ -28,6 +25,7 @@ const WM_DESTROY: i32u = 0x0002
 const WM_KEYDOWN: i32u = 0x0100
 const WM_KEYUP: i32u = 0x0101
 const WM_CHAR: i32u = 0x0102
+const WM_SYSKEYDOWN: i32u = 0x0104
 const WM_TIMER: i32u = 0x0113
 const WM_MOUSEMOVE: i32u = 0x0200
 const WM_LBUTTONDOWN: i32u = 0x0201
@@ -177,7 +175,7 @@ private extern "GetClientRect" def c_client_rect :: i64u -> ref mut Rect -> i32
 
 @trusted
 @link("user32")
-private extern "AdjustWindowRectEx" def c_adjust_rect :: ref mut Rect -> i32u -> i32 -> i32u -> i32
+private extern "AdjustWindowRectExForDpi" def c_adjust_rect_dpi :: ref mut Rect -> i32u -> i32 -> i32u -> i32u -> i32
 
 @trusted
 @link("user32")
@@ -358,7 +356,7 @@ def register_class :: ref ZString -> FnPtr<(i64u -> i32u -> i64u -> i64 -> i64)>
 /// 論理サイズとスタイルからクライアント領域に一致するウィンドウを生成します。
 def create_hwnd :: ref ZString -> ref ZString -> i32u -> i32 -> i32 -> i32 -> i32 -> i64u = \class_name title style x y cw ch ->
     let mut rc = Rect { left: 0, top: 0, right: cw, bottom: ch }
-    let _ = c_adjust_rect (ref mut rc) style 0 0
+    let _ = c_adjust_rect_dpi (ref mut rc) style 0 0 (BASE_DPI as i32u)
     let w = rc.right - rc.left
     let h = rc.bottom - rc.top
     c_create_window 0 class_name title style x y w h 0ul 0ul (module_handle ()) 0ul
@@ -384,7 +382,7 @@ def client_size :: i64u -> (i64 * i64) = \hwnd ->
 
 def resize_client :: i64u -> i32u -> i32 -> i32 -> unit = \hwnd style cw ch ->
     let mut rc = Rect { left: 0, top: 0, right: cw, bottom: ch }
-    let _ = c_adjust_rect (ref mut rc) style 0 0
+    let _ = c_adjust_rect_dpi (ref mut rc) style 0 0 (dpi hwnd as i32u)
     let _ = c_set_pos hwnd 0ul 0 0 (rc.right - rc.left) (rc.bottom - rc.top) (SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
 
 def apply_dpi_rect :: i64u -> i64 -> unit = \hwnd l_param ->

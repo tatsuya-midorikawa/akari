@@ -26,6 +26,8 @@ private record HostState {
     frames_drawn: i64,
     animation: bool,
     frame_pending: bool,
+    occluded: bool,
+    present_failed: bool,
     suppress_char: bool,
     high_surrogate: i16u,
     closed: bool,
@@ -60,21 +62,16 @@ private def sync_host :: own HostState -> HostState = \host ->
 
 private def request_frame :: i64 -> unit = \tok ->
     let reduced = Win32.reduced_motion ()
-    let mut mode = 0
     let mut hwnd_out = 0ul
-    let mode_ref = ref mut mode
     let hwnd_ref = ref mut hwnd_out
     let _ = tok |> Anchor.update (\(host: HostState) ->
-        if should_frame host.animation host.frame_pending host.closed reduced then
+        if should_frame host.animation host.frame_pending (host.closed || host.occluded || host.present_failed) reduced then
             deref hwnd_ref = host.hwnd
-            deref mode_ref = if host.renderer.is_warp then 2 else 1
             { host with frame_pending = true }
         else
             host)
-    if mode == 2 then
+    if hwnd_out != 0ul then
         Win32.set_timer hwnd_out FRAME_TIMER_ID FRAME_MS
-    elif mode == 1 then
-        let _ = Win32.post_msg hwnd_out Win32.WM_FRAME 0ul 0
     else
         ()
 
@@ -93,9 +90,13 @@ private def redraw_host :: i64 -> bool = \tok ->
                     | Maybe.None -> { current with scroll = scroll, animation = scene.animation }
                     | Maybe.Some t ->
                         let sync: i32u = if scene.animation && not current.renderer.is_warp && not reduced then 1 else 0
-                        let (next_r, drew) = current.renderer |> D3D11Renderer.draw_swap sync (ref scene) (ref t)
-                        let frames = if drew then current.frames_drawn + 1 else current.frames_drawn
-                        { current with renderer = next_r, target = Maybe.Some t, scroll = scroll, frames_drawn = frames, animation = scene.animation }
+                        let (next_r, status) = current.renderer |> D3D11Renderer.draw_swap sync (ref scene) (ref t)
+                        let (frames, occluded, failed) =
+                            match status with
+                            | D3D11Renderer.SwapStatus.Presented -> (current.frames_drawn + 1, false, false)
+                            | D3D11Renderer.SwapStatus.Occluded -> (current.frames_drawn, true, false)
+                            | D3D11Renderer.SwapStatus.Failed -> (current.frames_drawn, false, true)
+                        { current with renderer = next_r, target = Maybe.Some t, scroll = scroll, frames_drawn = frames, animation = scene.animation, occluded = occluded, present_failed = failed }
                 | _ -> current) with
         | Result.Ok () -> true
         | Result.Error _ -> false
@@ -105,16 +106,13 @@ private def redraw_host :: i64 -> bool = \tok ->
         ()
     ok
 
-private def handle_frame :: i64 -> i64u -> bool -> unit = \tok hwnd from_timer ->
-    if from_timer then
-        Win32.kill_timer hwnd FRAME_TIMER_ID
-    else
-        ()
+private def handle_frame :: i64 -> i64u -> unit = \tok hwnd ->
+    Win32.kill_timer hwnd FRAME_TIMER_ID
     let reduced = Win32.reduced_motion ()
     let mut should_draw = false
     let draw_ref = ref mut should_draw
     let _ = tok |> Anchor.update (\(host: HostState) ->
-        deref draw_ref = should_frame host.animation false host.closed reduced
+        deref draw_ref = should_frame host.animation false (host.closed || host.occluded || host.present_failed) reduced
         { host with frame_pending = false })
     if should_draw then
         let _ = redraw_host tok
@@ -135,7 +133,7 @@ private def handle_resize :: i64 -> i64u -> unit = \tok hwnd ->
             match host.target with
             | Maybe.Some t -> D3D11Renderer.resize pw ph (ref host.renderer) t
             | Maybe.None -> D3D11Renderer.swapchain hwnd pw ph (ref host.renderer)
-        { host with scale = next_scale, viewport = vp, target = next_target })
+        { host with scale = next_scale, viewport = vp, target = next_target, occluded = false, present_failed = false })
     let _ = redraw_host tok
 
 private def commit_ime :: i64 -> Geom.Size -> ref Scroll.State -> ref ImeState -> ref string -> unit = \driver_tok vp scroll ime text ->
@@ -180,14 +178,16 @@ private pure def forward_delete :: own ImeState -> (ImeState * Maybe<string>) = 
 
 private def dispatch_key :: i64 -> Focus.Key -> bool = \tok k ->
     let mut handled_out = false
+    let mut cancel_hwnd = 0ul
     let handled_ref = ref mut handled_out
+    let cancel_ref = ref mut cancel_hwnd
     let _ = tok |> Anchor.update (\(host: HostState) ->
         if k.code < 0 then
-            { host with suppress_char = k.cmd || k.ctrl || k.alt, high_surrogate = 0us }
+            { host with suppress_char = false, high_surrogate = 0us }
         else
             let prev_input = $"{host.ime.focused_id}"
             let prev_marked = ImeState.is_marked (ref host.ime)
-            let cmd = SessionDriver.Command.ClipKey (k, host.viewport, $"{host.focus}", ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll), Clipboard.system ())
+            let cmd = SessionDriver.Command.ClipKey (k, host.viewport, $"{host.focus}", ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll), Clipboard.owned host.hwnd)
             match invoke_driver host.driver_tok cmd with
             | Maybe.Some (SessionDriver.Response.KeyResult (next_fid, next_ime, handled)) ->
                 let (final_ime, edit_handled) =
@@ -209,15 +209,19 @@ private def dispatch_key :: i64 -> Focus.Key -> bool = \tok k ->
                     else
                         (next_ime, false)
                 if prev_marked && final_ime.focused_id != prev_input then
-                    Ime.cancel host.hwnd
+                    deref cancel_ref = host.hwnd
                 else
                     ()
                 let used = handled || edit_handled
                 deref handled_ref = used
-                let updated = { host with focus = next_fid, ime = final_ime, suppress_char = used || k.cmd || k.ctrl || k.alt, high_surrogate = 0us }
+                let updated = { host with focus = next_fid, ime = final_ime, suppress_char = used, high_surrogate = 0us }
                 sync_candidate (ref updated)
                 updated
-            | _ -> { host with suppress_char = k.cmd || k.ctrl || k.alt, high_surrogate = 0us })
+            | _ -> { host with suppress_char = false, high_surrogate = 0us })
+    if cancel_hwnd != 0ul then
+        Ime.cancel cancel_hwnd
+    else
+        ()
     let _ = redraw_host tok
     handled_out
 
@@ -317,16 +321,28 @@ private def handle_mouse_move :: i64 -> i64 -> unit = \tok l_param ->
 
 private def handle_down :: i64 -> i64u -> i64 -> unit = \tok hwnd l_param ->
     Win32.set_capture hwnd
+    let mut cancel_hwnd = 0ul
+    let cancel_ref = ref mut cancel_hwnd
     let _ = tok |> Anchor.update (\(host: HostState) ->
+        let prev_input = $"{host.ime.focused_id}"
+        let prev_marked = ImeState.is_marked (ref host.ime)
         let pt = logical_point host.scale l_param
         let cmd = SessionDriver.Command.ScrollDown (pt, host.viewport, $"{host.focus}", ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
         match invoke_driver host.driver_tok cmd with
         | Maybe.Some (SessionDriver.Response.FocusPointer (fid, ime, _)) ->
+            if prev_marked && ime.focused_id != prev_input then
+                deref cancel_ref = host.hwnd
+            else
+                ()
             let drag = if ime.focused_id == "" then Maybe.None else Maybe.Some (ImeState.caret (ref ime))
             let updated = { host with focus = fid, ime = ime, drag = drag, high_surrogate = 0us }
             sync_candidate (ref updated)
             updated
         | _ -> host)
+    if cancel_hwnd != 0ul then
+        Ime.cancel cancel_hwnd
+    else
+        ()
     let _ = redraw_host tok
 
 private def handle_wheel :: i64 -> i64u -> i32u -> i64u -> i64 -> unit = \tok hwnd msg w_param l_param ->
@@ -383,6 +399,7 @@ def on_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_param l_para
         Win32.def_proc hwnd msg w_param l_param
     elif msg == Win32.WM_PAINT then
         Win32.paint hwnd
+        let _ = tok |> Anchor.update (\(host: HostState) -> { host with occluded = false, present_failed = false })
         let _ = redraw_host tok
         0
     elif msg == Win32.WM_DPICHANGED then
@@ -409,6 +426,15 @@ def on_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_param l_para
         let win = Win32.key_down Ime.VK_LWIN || Win32.key_down Ime.VK_RWIN
         let _ = dispatch_key tok (Ime.translate_key (w_param as i32) ctrl alt shift win)
         0
+    elif msg == Win32.WM_SYSKEYDOWN then
+        let ctrl = Win32.key_down Ime.VK_CONTROL
+        let alt = Win32.key_down Ime.VK_MENU
+        let shift = Win32.key_down Ime.VK_SHIFT
+        let win = Win32.key_down Ime.VK_LWIN || Win32.key_down Ime.VK_RWIN
+        if dispatch_key tok (Ime.translate_key (w_param as i32) ctrl alt shift win) then
+            0
+        else
+            Win32.def_proc hwnd msg w_param l_param
     elif msg == Win32.WM_CHAR then
         handle_char tok w_param
         0
@@ -427,15 +453,12 @@ def on_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_param l_para
     elif msg == Win32.WM_POST then
         handle_post tok
         0
-    elif msg == Win32.WM_FRAME then
-        handle_frame tok hwnd false
-        0
     elif msg == Win32.WM_ARM_TIMER then
         handle_arm tok w_param l_param
         0
     elif msg == Win32.WM_TIMER then
         if w_param == FRAME_TIMER_ID then
-            handle_frame tok hwnd true
+            handle_frame tok hwnd
         else
             handle_timer tok w_param
         0
@@ -514,6 +537,8 @@ private def attach_host :: i64u -> Geom.Size -> f64 -> Color -> i64 -> own Win32
                 frames_drawn: 0,
                 animation: false,
                 frame_pending: false,
+                occluded: false,
+                present_failed: false,
                 suppress_char: false,
                 high_surrogate: 0us,
                 closed: false,
@@ -570,7 +595,10 @@ def run_effect :: Send<'msg> => WindowOptions -> own Owned.Function<('fx * ref E
     | Maybe.None -> 1
     | Maybe.Some (hwnd, vp, scale) ->
         let sched = Win32.scheduler hwnd
-        let sink = Effect.sink (Win32.platform (ref sched))
+        let notify = Owned.function (\() ->
+            let _ = Win32.post_msg hwnd Win32.WM_POST 0ul 0
+            ())
+        let sink = Effect.sink_notify notify (Win32.platform (ref sched))
         let (state_anchor, driver, pump) = effect_driver (Effect.share (ref sink)) fx_fn prog
         let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.of_array [pump] })
         let driver_tok = Anchor.token (ref driver_anchor)
@@ -648,9 +676,9 @@ private def smoke_ime :: i64u -> i64 -> ref string -> ref string -> bool = \hwnd
     let _ = dispatch_key tok (Ime.translate_key Ime.VK_BACK false false false false)
     has_marked && m_len_ok && cand_ok && suppressed && cleared
 
-private def smoke_multiline :: i64 -> bool = \tok ->
+private def smoke_multiline :: i64u -> i64 -> bool = \hwnd tok ->
     let saved = Clipboard.read ()
-    let board = Clipboard.system ()
+    let board = Clipboard.owned hwnd
     let cur = read_ime tok
     let before = $"{cur.buffer}"
     let start = ImeState.caret (ref cur)
@@ -710,7 +738,7 @@ def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'stat
             let back = read_focus tok == before
             let _ = dispatch_key tok (Ime.translate_key 0x4b true false false false)
             let ime_ok = smoke_ime hwnd tok (ref marked) (ref commit)
-            let multi_ok = smoke_multiline tok
+            let multi_ok = smoke_multiline hwnd tok
             let frames = match tok |> Anchor.read (\(host: ref HostState) -> host.frames_drawn) with
                          | Result.Ok n -> n
                          | Result.Error _ -> 0
@@ -731,3 +759,27 @@ test "D3D11Extended VSync frame scheduling and reduced motion" =
     let anim = Animation.create 100 Animation.Easing.Linear Animation.Repeat.Forever
     let done = Animation.advance 1 true anim
     assert (Animation.value (ref done) == 1.0 && not (Animation.active (ref done)))
+
+test "Effect windows sink_notify posts WM_POST on synchronous send" =
+    let cls = ZString.literal "AkariNotifyTestCls"
+    let title = ZString.literal "notify"
+    let _ = Win32.register_class (ref cls) (FnPtr.of on_wnd_proc)
+    let hwnd = Win32.create_hwnd (ref cls) (ref title) Win32.WS_POPUP 0 0 32 32
+    assert (hwnd != 0ul)
+    let sched = Win32.scheduler hwnd
+    let notify = Owned.function (\() ->
+        let _ = Win32.post_msg hwnd Win32.WM_POST 0ul 0
+        ())
+    let sink: Effect.RuntimeSink<i64> = Effect.sink_notify notify (Win32.platform (ref sched))
+    Effect.send 42 (ref sink)
+    let mut msg = Win32.empty_msg()
+    let mut saw_post = false
+    while Win32.peek_msg (ref mut msg) do
+        if msg.message == Win32.WM_POST then
+            saw_post = true
+        else
+            ()
+    assert (saw_post && Effect.drain (ref sink) == [42])
+    Effect.close (ref sink)
+    Win32.close_scheduler sched
+    Win32.destroy hwnd
