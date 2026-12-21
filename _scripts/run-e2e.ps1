@@ -43,7 +43,7 @@ try {
     $Exe = Join-Path $Target 'counter_ime_e2e.exe'
     Invoke-Checked $Tsuzuri @('build', '_examples/counter_ime', '-O3', '-o', $Exe)
     Invoke-Checked $Exe @('--e2e-smoke')
-    for ($i = 0; $i -lt 5 -and (Test-Path $Exe); $i++) {
+    for ($i = 0; $i -lt 20 -and (Test-Path $Exe); $i++) {
         try {
             Remove-Item -Force $Exe -ErrorAction Stop
         } catch {

@@ -38,6 +38,8 @@ private const QUAD_CB_BYTES: i32u = 40960
 private const SPRITE_CHUNK: i64 = 512
 private const SPRITE_FLOATS: i64 = 16
 private const SPRITE_CB_BYTES: i32u = 32768
+private const EFFECT_CHUNK: i64 = 512
+private const EFFECT_FLOATS: i64 = 20
 private const VP_CB_BYTES: i32u = 16
 private const ATLAS_DIM: i64 = 1024
 
@@ -436,7 +438,13 @@ record SwapTarget {
     height: i64,
 }
 
-/// Direct3D 11 デバイス・Quad / Sprite パイプライン・グリフアトラスを保持します。
+/// 画像アトラスページまたは専用テクスチャとその SRV を保持します。
+record ImagePage {
+    texture: ID3D11Texture2D,
+    srv: ID3D11ShaderResourceView,
+}
+
+/// Direct3D 11 デバイス・Quad / Sprite / 拡張シェーダ・アトラスを保持します。
 record Renderer {
     device: ID3D11Device,
     ctx: ID3D11DeviceContext,
@@ -444,6 +452,10 @@ record Renderer {
     quad_ps: ID3D11PixelShader,
     sprite_vs: ID3D11VertexShader,
     sprite_ps: ID3D11PixelShader,
+    effect_vs: ID3D11VertexShader,
+    shadow_ps: ID3D11PixelShader,
+    underline_ps: ID3D11PixelShader,
+    path_ps: ID3D11PixelShader,
     blend_alpha: ID3D11BlendState,
     blend_premul: ID3D11BlendState,
     raster: ID3D11RasterizerState,
@@ -452,6 +464,9 @@ record Renderer {
     quad_cb: ID3D11Buffer,
     sprite_cb: ID3D11Buffer,
     atlas: GlyphAtlas,
+    image_atlas: GlyphAtlas,
+    image_pages: Vec<ImagePage>,
+    image_entries: HashMap<string, (i64 * AtlasEntry)>,
     is_warp: bool,
 }
 
@@ -549,6 +564,83 @@ private pure def hlsl_sprite :: string =
     "    if (tex.a <= 0.002) { discard; }\n" +
     "    float a = input.color.a;\n" +
     "    return float4(tex.rgb * input.color.rgb * a, tex.a * a);\n" +
+    "}\n"
+
+private pure def hlsl_effects :: string =
+    "cbuffer ViewportCB : register(b0) { float4 vp; };\n" +
+    "cbuffer EffectCB : register(b1) { float4 items[2560]; };\n" +
+    "struct EffectOut {\n" +
+    "    float4 pos : SV_Position;\n" +
+    "    float2 local_p : TEXCOORD0;\n" +
+    "    float2 origin : TEXCOORD1;\n" +
+    "    float2 size : TEXCOORD2;\n" +
+    "    float4 geom : TEXCOORD3;\n" +
+    "    float4 params : TEXCOORD4;\n" +
+    "    float4 color : COLOR0;\n" +
+    "    float4 clip : TEXCOORD5;\n" +
+    "};\n" +
+    "bool is_clipped(float2 pos, float4 rect) {\n" +
+    "    return rect.z >= 0.0 && (rect.z <= 0.0 || rect.w <= 0.0 || pos.x < rect.x || pos.y < rect.y || pos.x >= rect.x + rect.z || pos.y >= rect.y + rect.w);\n" +
+    "}\n" +
+    "EffectOut effect_vs(uint vid : SV_VertexID, uint iid : SV_InstanceID) {\n" +
+    "    float2 corners[6] = {\n" +
+    "        float2(0.0, 0.0), float2(1.0, 0.0), float2(0.0, 1.0),\n" +
+    "        float2(0.0, 1.0), float2(1.0, 0.0), float2(1.0, 1.0)\n" +
+    "    };\n" +
+    "    uint base = iid * 5;\n" +
+    "    float4 b = items[base + 0];\n" +
+    "    float4 g = items[base + 1];\n" +
+    "    float4 pr = items[base + 2];\n" +
+    "    float4 col = items[base + 3];\n" +
+    "    float4 cl = items[base + 4];\n" +
+    "    float2 u = corners[vid];\n" +
+    "    float2 p = b.xy + u * b.zw;\n" +
+    "    float2 ndc = float2((p.x / vp.x) * 2.0 - 1.0, 1.0 - (p.y / vp.y) * 2.0);\n" +
+    "    EffectOut o;\n" +
+    "    o.pos = float4(ndc, 0.0, 1.0);\n" +
+    "    o.local_p = u * b.zw;\n" +
+    "    o.origin = b.xy;\n" +
+    "    o.size = b.zw;\n" +
+    "    o.geom = g;\n" +
+    "    o.params = pr;\n" +
+    "    o.color = col;\n" +
+    "    o.clip = cl * float4(vp.z, vp.w, vp.z, vp.w);\n" +
+    "    return o;\n" +
+    "}\n" +
+    "float4 shadow_fs(EffectOut input) : SV_Target {\n" +
+    "    if (is_clipped(input.pos.xy, input.clip)) { discard; }\n" +
+    "    float2 shape = input.geom.xy;\n" +
+    "    float blur = max(input.geom.z, 0.0);\n" +
+    "    float radius = min(input.geom.w, min(shape.x, shape.y) * 0.5);\n" +
+    "    float2 p = input.local_p - float2(input.params.z, input.params.z) - shape * 0.5;\n" +
+    "    float2 q = abs(p) - (shape * 0.5 - float2(radius, radius));\n" +
+    "    float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;\n" +
+    "    float a = dist <= 0.0 ? 1.0 : (blur <= 0.0 ? 1.0 - smoothstep(-0.5, 0.5, dist) : exp(-(dist * dist) / (2.0 * blur * blur)));\n" +
+    "    if (a <= 0.002) { discard; }\n" +
+    "    return float4(input.color.rgb, input.color.a * a);\n" +
+    "}\n" +
+    "float4 underline_fs(EffectOut input) : SV_Target {\n" +
+    "    if (is_clipped(input.pos.xy, input.clip)) { discard; }\n" +
+    "    float y = input.local_p.y;\n" +
+    "    float center = input.size.y * 0.5;\n" +
+    "    if (input.geom.w > 0.5) { center += sin(input.local_p.x * 6.2831853 / max(input.geom.z, 1.0)) * input.geom.y; }\n" +
+    "    float d = abs(y - center);\n" +
+    "    float a = 1.0 - smoothstep(max(0.0, input.geom.x * 0.5 - 0.5), input.geom.x * 0.5 + 0.5, d);\n" +
+    "    if (a <= 0.002) { discard; }\n" +
+    "    return float4(input.color.rgb, input.color.a * a);\n" +
+    "}\n" +
+    "float4 path_fs(EffectOut input) : SV_Target {\n" +
+    "    if (is_clipped(input.pos.xy, input.clip)) { discard; }\n" +
+    "    float2 p = input.origin + input.local_p;\n" +
+    "    float2 a = input.geom.xy;\n" +
+    "    float2 b = input.geom.zw;\n" +
+    "    float2 v = b - a;\n" +
+    "    float denom = dot(v, v);\n" +
+    "    float h = denom > 0.0 ? clamp(dot(p - a, v) / denom, 0.0, 1.0) : 0.0;\n" +
+    "    float d = length(p - a - v * h);\n" +
+    "    float alpha = 1.0 - smoothstep(max(0.0, input.params.x * 0.5 - 0.5), input.params.x * 0.5 + 0.5, d);\n" +
+    "    if (alpha <= 0.002) { discard; }\n" +
+    "    return float4(input.color.rgb, input.color.a * alpha);\n" +
     "}\n"
 
 private def compile_hlsl :: ref string -> ref string -> ref string -> Maybe<ID3DBlob> = \src entry target ->
@@ -705,6 +797,23 @@ private def make_atlas :: ref ID3D11Device -> Maybe<GlyphAtlas> = \device ->
                 row_height: 0,
             })
 
+private def build_effects :: ref ID3D11Device -> Maybe<(ID3D11VertexShader * ID3D11PixelShader * ID3D11PixelShader * ID3D11PixelShader)> = \device ->
+    let esrc = hlsl_effects()
+    let evs_opt = compile_hlsl (ref esrc) (ref "effect_vs") (ref "vs_4_0")
+    let sh_opt = compile_hlsl (ref esrc) (ref "shadow_fs") (ref "ps_4_0")
+    let un_opt = compile_hlsl (ref esrc) (ref "underline_fs") (ref "ps_4_0")
+    let pa_opt = compile_hlsl (ref esrc) (ref "path_fs") (ref "ps_4_0")
+    match (evs_opt, sh_opt, un_opt, pa_opt) with
+    | (Maybe.Some evs_b, Maybe.Some sh_b, Maybe.Some un_b, Maybe.Some pa_b) ->
+        let evs_r = ID3D11Device.create_vs device (ID3DBlob.get_ptr (ref evs_b)) (ID3DBlob.get_size (ref evs_b)) 0ul
+        let sh_r = ID3D11Device.create_ps device (ID3DBlob.get_ptr (ref sh_b)) (ID3DBlob.get_size (ref sh_b)) 0ul
+        let un_r = ID3D11Device.create_ps device (ID3DBlob.get_ptr (ref un_b)) (ID3DBlob.get_size (ref un_b)) 0ul
+        let pa_r = ID3D11Device.create_ps device (ID3DBlob.get_ptr (ref pa_b)) (ID3DBlob.get_size (ref pa_b)) 0ul
+        match (evs_r, sh_r, un_r, pa_r) with
+        | (Result.Ok evs, Result.Ok sh, Result.Ok un, Result.Ok pa) -> Maybe.Some (evs, sh, un, pa)
+        | _ -> Maybe.None
+    | _ -> Maybe.None
+
 private def build_renderer :: own ID3D11Device -> own ID3D11DeviceContext -> bool -> Maybe<Renderer> = \device ctx is_warp ->
     let qsrc = hlsl_quad()
     let ssrc = hlsl_sprite()
@@ -712,8 +821,9 @@ private def build_renderer :: own ID3D11Device -> own ID3D11DeviceContext -> boo
     let qps_opt = compile_hlsl (ref qsrc) (ref "quad_fs") (ref "ps_4_0")
     let svs_opt = compile_hlsl (ref ssrc) (ref "sprite_vs") (ref "vs_4_0")
     let sps_opt = compile_hlsl (ref ssrc) (ref "sprite_fs") (ref "ps_4_0")
-    match (qvs_opt, qps_opt, svs_opt, sps_opt) with
-    | (Maybe.Some qvs_b, Maybe.Some qps_b, Maybe.Some svs_b, Maybe.Some sps_b) ->
+    let fx_opt = build_effects (ref device)
+    match (qvs_opt, qps_opt, svs_opt, sps_opt, fx_opt) with
+    | (Maybe.Some qvs_b, Maybe.Some qps_b, Maybe.Some svs_b, Maybe.Some sps_b, Maybe.Some (evs, sh_ps, un_ps, pa_ps)) ->
         let qvs_r = ID3D11Device.create_vs (ref device) (ID3DBlob.get_ptr (ref qvs_b)) (ID3DBlob.get_size (ref qvs_b)) 0ul
         let qps_r = ID3D11Device.create_ps (ref device) (ID3DBlob.get_ptr (ref qps_b)) (ID3DBlob.get_size (ref qps_b)) 0ul
         let svs_r = ID3D11Device.create_vs (ref device) (ID3DBlob.get_ptr (ref svs_b)) (ID3DBlob.get_size (ref svs_b)) 0ul
@@ -726,8 +836,9 @@ private def build_renderer :: own ID3D11Device -> own ID3D11DeviceContext -> boo
         let qcb_opt = make_dynamic_cb (ref device) QUAD_CB_BYTES
         let scb_opt = make_dynamic_cb (ref device) SPRITE_CB_BYTES
         let atlas_opt = make_atlas (ref device)
-        match (qvs_r, qps_r, svs_r, sps_r, blend_a, blend_p, raster_opt, samp_opt, vp_opt, qcb_opt, scb_opt, atlas_opt) with
-        | (Result.Ok qvs, Result.Ok qps, Result.Ok svs, Result.Ok sps, Maybe.Some ba, Maybe.Some bp, Maybe.Some raster, Maybe.Some samp, Maybe.Some vp, Maybe.Some qcb, Maybe.Some scb, Maybe.Some atlas) ->
+        let img_atlas_opt = make_atlas (ref device)
+        match (qvs_r, qps_r, svs_r, sps_r, blend_a, blend_p, raster_opt, samp_opt, vp_opt, qcb_opt, scb_opt, atlas_opt, img_atlas_opt) with
+        | (Result.Ok qvs, Result.Ok qps, Result.Ok svs, Result.Ok sps, Maybe.Some ba, Maybe.Some bp, Maybe.Some raster, Maybe.Some samp, Maybe.Some vp, Maybe.Some qcb, Maybe.Some scb, Maybe.Some atlas, Maybe.Some img_atlas) ->
             Maybe.Some (Renderer {
                 device: device,
                 ctx: ctx,
@@ -735,6 +846,10 @@ private def build_renderer :: own ID3D11Device -> own ID3D11DeviceContext -> boo
                 quad_ps: qps,
                 sprite_vs: svs,
                 sprite_ps: sps,
+                effect_vs: evs,
+                shadow_ps: sh_ps,
+                underline_ps: un_ps,
+                path_ps: pa_ps,
                 blend_alpha: ba,
                 blend_premul: bp,
                 raster: raster,
@@ -743,6 +858,9 @@ private def build_renderer :: own ID3D11Device -> own ID3D11DeviceContext -> boo
                 quad_cb: qcb,
                 sprite_cb: scb,
                 atlas: atlas,
+                image_atlas: img_atlas,
+                image_pages: Vec.empty(),
+                image_entries: HashMap.empty(),
                 is_warp: is_warp,
             })
         | _ -> Maybe.None
@@ -918,6 +1036,279 @@ private pure def pack_sprites :: i64 -> i64 -> ref [Primitive.SpriteInstance] ->
         Vec.push sp.clip.height (ref mut out)
     Vec.to_array out
 
+private pure def pack_shadows :: ref [Primitive.ShadowInstance] -> [f32] = \items ->
+    let mut out: Vec<f32> = Vec.with_cap (items.length * EFFECT_FLOATS)
+    for s in items do
+        Vec.push s.x (ref mut out)
+        Vec.push s.y (ref mut out)
+        Vec.push s.width (ref mut out)
+        Vec.push s.height (ref mut out)
+        Vec.push s.shape_w (ref mut out)
+        Vec.push s.shape_h (ref mut out)
+        Vec.push s.blur (ref mut out)
+        Vec.push s.radius (ref mut out)
+        Vec.push s.offset_x (ref mut out)
+        Vec.push s.offset_y (ref mut out)
+        Vec.push s.pad (ref mut out)
+        Vec.push s.pad1 (ref mut out)
+        Vec.push s.r (ref mut out)
+        Vec.push s.g (ref mut out)
+        Vec.push s.b (ref mut out)
+        Vec.push s.a (ref mut out)
+        Vec.push s.clip.x (ref mut out)
+        Vec.push s.clip.y (ref mut out)
+        Vec.push s.clip.width (ref mut out)
+        Vec.push s.clip.height (ref mut out)
+    Vec.to_array out
+
+private pure def pack_underlines :: ref [Primitive.UnderlineInstance] -> [f32] = \items ->
+    let mut out: Vec<f32> = Vec.with_cap (items.length * EFFECT_FLOATS)
+    for u in items do
+        Vec.push u.x (ref mut out)
+        Vec.push u.y (ref mut out)
+        Vec.push u.width (ref mut out)
+        Vec.push u.height (ref mut out)
+        Vec.push u.thickness (ref mut out)
+        Vec.push u.amplitude (ref mut out)
+        Vec.push u.period (ref mut out)
+        Vec.push u.mode (ref mut out)
+        Vec.push u.pad0 (ref mut out)
+        Vec.push u.pad1 (ref mut out)
+        Vec.push u.pad2 (ref mut out)
+        Vec.push u.pad3 (ref mut out)
+        Vec.push u.r (ref mut out)
+        Vec.push u.g (ref mut out)
+        Vec.push u.b (ref mut out)
+        Vec.push u.a (ref mut out)
+        Vec.push u.clip.x (ref mut out)
+        Vec.push u.clip.y (ref mut out)
+        Vec.push u.clip.width (ref mut out)
+        Vec.push u.clip.height (ref mut out)
+    Vec.to_array out
+
+private pure def pack_paths :: ref [Primitive.PathInstance] -> [f32] = \items ->
+    let mut out: Vec<f32> = Vec.with_cap (items.length * EFFECT_FLOATS)
+    for p in items do
+        Vec.push p.x (ref mut out)
+        Vec.push p.y (ref mut out)
+        Vec.push p.width (ref mut out)
+        Vec.push p.height (ref mut out)
+        Vec.push p.x0 (ref mut out)
+        Vec.push p.y0 (ref mut out)
+        Vec.push p.x1 (ref mut out)
+        Vec.push p.y1 (ref mut out)
+        Vec.push p.thickness (ref mut out)
+        Vec.push p.pad0 (ref mut out)
+        Vec.push p.pad1 (ref mut out)
+        Vec.push p.pad2 (ref mut out)
+        Vec.push p.r (ref mut out)
+        Vec.push p.g (ref mut out)
+        Vec.push p.b (ref mut out)
+        Vec.push p.a (ref mut out)
+        Vec.push p.clip.x (ref mut out)
+        Vec.push p.clip.y (ref mut out)
+        Vec.push p.clip.width (ref mut out)
+        Vec.push p.clip.height (ref mut out)
+    Vec.to_array out
+
+private pure def pack_images :: i64 -> i64 -> ref [(i64 * Primitive.PolychromeSprite)] -> [f32] = \start end items ->
+    let mut out: Vec<f32> = Vec.with_cap ((end - start) * SPRITE_FLOATS)
+    for i in start ..< end do
+        let (_, s) = items[i]
+        Vec.push s.x (ref mut out)
+        Vec.push s.y (ref mut out)
+        Vec.push s.width (ref mut out)
+        Vec.push s.height (ref mut out)
+        Vec.push s.uv_x (ref mut out)
+        Vec.push s.uv_y (ref mut out)
+        Vec.push s.uv_w (ref mut out)
+        Vec.push s.uv_h (ref mut out)
+        Vec.push s.r (ref mut out)
+        Vec.push s.g (ref mut out)
+        Vec.push s.b (ref mut out)
+        Vec.push s.a (ref mut out)
+        Vec.push s.clip.x (ref mut out)
+        Vec.push s.clip.y (ref mut out)
+        Vec.push s.clip.width (ref mut out)
+        Vec.push s.clip.height (ref mut out)
+    Vec.to_array out
+
+private pure def premul :: i64 -> i64 -> ubyte = \value alpha ->
+    ((value * alpha + 127) / 255) as ubyte
+
+private pure def bgra :: ref Primitive.ImageDrawCmd -> [ubyte] = \cmd ->
+    let mut out = Array.init (cmd.width * cmd.height * 4) (\_ -> 0uy)
+    for i in 0 ..< cmd.width * cmd.height do
+        let p = i * 4
+        let a = cmd.rgba[p + 3] as i64
+        out[p] = premul (cmd.rgba[p + 2] as i64) a
+        out[p + 1] = premul (cmd.rgba[p + 1] as i64) a
+        out[p + 2] = premul (cmd.rgba[p] as i64) a
+        out[p + 3] = cmd.rgba[p + 3]
+    out
+
+private pure def image_key :: ref Primitive.ImageDrawCmd -> string = \cmd ->
+    $"image:{cmd.id}:{cmd.width}:{cmd.height}"
+
+private pure def fits_bitmap :: i64 -> i64 -> ref GlyphAtlas -> bool = \pw ph atlas ->
+    if pw + 2 >= ATLAS_DIM || ph + 2 >= ATLAS_DIM then
+        false
+    else
+        let wrapped = atlas.cursor_x + pw + 1 >= ATLAS_DIM
+        let y = if wrapped then atlas.cursor_y + atlas.row_height + 2 else atlas.cursor_y
+        y + ph + 1 < ATLAS_DIM
+
+private def reverse_pages :: own Vec<ImagePage> -> Vec<ImagePage> = \src ->
+    let mut input = src
+    let mut out: Vec<ImagePage> = Vec.empty()
+    while not (Vec.is_empty (ref input)) do
+        match Vec.pop_mut (ref mut input) with
+        | Maybe.Some page -> Vec.push page (ref mut out)
+        | Maybe.None -> ()
+    out
+
+private def referenced :: ref [Primitive.ImageDrawCmd] -> ref HashMap<string, (i64 * AtlasEntry)> -> (HashMap<string, (i64 * AtlasEntry)> * HashMap<i64, bool>) = \cmds entries ->
+    let mut kept: HashMap<string, (i64 * AtlasEntry)> = HashMap.empty()
+    let mut pages: HashMap<i64, bool> = HashMap.empty()
+    for cmd in cmds do
+        let key = image_key (ref cmd)
+        match HashMap.get $"{key}" entries with
+        | Maybe.Some (page, entry) ->
+            kept = HashMap.insert key (page, entry) kept
+            pages = HashMap.insert page true pages
+        | Maybe.None -> ()
+    (kept, pages)
+
+private def prune_images :: ref [Primitive.ImageDrawCmd] -> own GlyphAtlas -> own Vec<ImagePage> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<ImagePage> * HashMap<string, (i64 * AtlasEntry)>) = \cmds atlas pages entries ->
+    let (kept, referenced_pages) = referenced cmds (ref entries)
+    let old_current = Vec.len (ref pages)
+    let current_kept = HashMap.has old_current (ref referenced_pages)
+    let mut src = reverse_pages pages
+    let mut next_pages: Vec<ImagePage> = Vec.empty()
+    let mut remap: HashMap<i64, i64> = HashMap.empty()
+    let mut i = 0
+    while not (Vec.is_empty (ref src)) do
+        match Vec.pop_mut (ref mut src) with
+        | Maybe.Some page ->
+            if HashMap.has i (ref referenced_pages) then
+                let next = Vec.len (ref next_pages)
+                Vec.push page (ref mut next_pages)
+                remap = HashMap.insert i next remap
+            else
+                ()
+        | Maybe.None -> ()
+        i += 1
+    let current = Vec.len (ref next_pages)
+    if current_kept then remap = HashMap.insert old_current current remap else ()
+    let mut next_entries: HashMap<string, (i64 * AtlasEntry)> = HashMap.empty()
+    let mut atlas_entries: HashMap<string, AtlasEntry> = HashMap.empty()
+    for cmd in cmds do
+        let key = image_key (ref cmd)
+        match HashMap.get $"{key}" (ref kept) with
+        | Maybe.Some (old, entry) ->
+            match HashMap.get old (ref remap) with
+            | Maybe.Some page ->
+                next_entries = HashMap.insert $"{key}" (page, entry) next_entries
+                if current_kept && page == current then atlas_entries = HashMap.insert key entry atlas_entries else ()
+            | Maybe.None -> ()
+        | Maybe.None -> ()
+    let next_atlas =
+        if current_kept then { atlas with entries = atlas_entries }
+        else { atlas with entries = HashMap.empty(), cursor_x = 1, cursor_y = 1, row_height = 0 }
+    (next_atlas, next_pages, next_entries)
+
+private def image_space :: ref ID3D11Device -> i64 -> i64 -> own GlyphAtlas -> own Vec<ImagePage> -> (GlyphAtlas * Vec<ImagePage> * bool) = \device w h atlas pages ->
+    if w + 2 >= ATLAS_DIM || h + 2 >= ATLAS_DIM then
+        (atlas, pages, false)
+    elif fits_bitmap w h (ref atlas) then
+        (atlas, pages, true)
+    else
+        match make_atlas device with
+        | Maybe.Some fresh ->
+            let page = ImagePage { texture: atlas.texture, srv: atlas.srv }
+            (fresh, pages |> Vec.add page, true)
+        | Maybe.None -> (atlas, pages, false)
+
+private def stage_sized :: ref ID3D11Device -> ref ID3D11DeviceContext -> ref Primitive.ImageDrawCmd -> own GlyphAtlas -> own Vec<ImagePage> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<ImagePage> * HashMap<string, (i64 * AtlasEntry)> * Maybe<(i64 * AtlasEntry)>) = \device ctx cmd atlas pages entries ->
+    let key = image_key cmd
+    let tex_opt = make_tex2d device cmd.width cmd.height D3D11_USAGE_DEFAULT D3D11_BIND_SHADER_RESOURCE 0
+    let fresh_opt = make_atlas device
+    match (tex_opt, fresh_opt) with
+    | (Maybe.Some tex, Maybe.Some fresh) ->
+        match ID3D11Device.create_srv device (c_ptr_tex (ref tex) (ref tex) 0ul) 0ul with
+        | Result.Error _ -> (atlas, pages, entries, Maybe.None)
+        | Result.Ok srv ->
+            let bytes = bgra cmd
+            let region = Box { left: 0, top: 0, front: 0, right: cmd.width as i32u, bottom: cmd.height as i32u, back: 1 }
+            let row_pitch = (cmd.width * 4) as i32u
+            ID3D11DeviceContext.update_subresource ctx (c_ptr_tex (ref tex) (ref tex) 0ul) 0 (ref region) (ref bytes) row_pitch (row_pitch * (cmd.height as i32u))
+            let mut previous = pages
+            if not (HashMap.is_empty (ref atlas.entries)) then
+                previous = previous |> Vec.add (ImagePage { texture: atlas.texture, srv: atlas.srv })
+            else
+                ()
+            let page = Vec.len (ref previous)
+            previous = previous |> Vec.add (ImagePage { texture: tex, srv: srv })
+            let entry = AtlasEntry { uv_x: 0.0f, uv_y: 0.0f, uv_w: 1.0f, uv_h: 1.0f, logical_w: cmd.width as f32, logical_h: cmd.height as f32 }
+            let cache = entries |> HashMap.insert key (page, entry)
+            (fresh, previous, cache, Maybe.Some (page, entry))
+    | _ -> (atlas, pages, entries, Maybe.None)
+
+private def stage_image :: ref ID3D11Device -> ref ID3D11DeviceContext -> ref Primitive.ImageDrawCmd -> own GlyphAtlas -> own Vec<ImagePage> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<ImagePage> * HashMap<string, (i64 * AtlasEntry)> * Maybe<(i64 * AtlasEntry)>) = \device ctx cmd atlas pages entries ->
+    if cmd.width <= 0 || cmd.height <= 0 || cmd.rgba.length < cmd.width * cmd.height * 4 then
+        (atlas, pages, entries, Maybe.None)
+    else
+        let key = image_key cmd
+        match HashMap.get $"{key}" (ref entries) with
+        | Maybe.Some entry -> (atlas, pages, entries, Maybe.Some entry)
+        | Maybe.None ->
+            if cmd.width + 2 >= ATLAS_DIM || cmd.height + 2 >= ATLAS_DIM then
+                stage_sized device ctx cmd atlas pages entries
+            else
+                let (current, previous, fits) = image_space device cmd.width cmd.height atlas pages
+                if not fits then
+                    (current, previous, entries, Maybe.None)
+                else
+                    let page = Vec.len (ref previous)
+                    let bmp = TextSystem.Bitmap { width: cmd.width, height: cmd.height, ascent: 0.0, descent: 0.0, bgra: bgra cmd }
+                    let (next, entry) = upload_glyph ctx 1.0 $"{key}" (ref bmp) current
+                    match entry with
+                    | Maybe.Some e ->
+                        let cache = entries |> HashMap.insert key (page, e)
+                        (next, previous, cache, Maybe.Some (page, e))
+                    | Maybe.None -> (next, previous, entries, Maybe.None)
+
+private def prepare_images :: ref ID3D11Device -> ref ID3D11DeviceContext -> ref [Primitive.ImageDrawCmd] -> own GlyphAtlas -> own Vec<ImagePage> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<ImagePage> * HashMap<string, (i64 * AtlasEntry)> * [(i64 * Primitive.PolychromeSprite)]) = \device ctx cmds atlas_in pages_in entries_in ->
+    let mut atlas = atlas_in
+    let mut pages = pages_in
+    let mut entries = entries_in
+    let mut images: Vec<(i64 * Primitive.PolychromeSprite)> = Vec.empty()
+    for cmd in cmds do
+        let (next, previous, cache, entry) = stage_image device ctx (ref cmd) atlas pages entries
+        atlas = next
+        pages = previous
+        entries = cache
+        match entry with
+        | Maybe.Some (page, e) ->
+            let sp = Primitive.PolychromeSprite {
+                x: cmd.bounds.origin.x as f32,
+                y: cmd.bounds.origin.y as f32,
+                width: cmd.bounds.size.width as f32,
+                height: cmd.bounds.size.height as f32,
+                uv_x: e.uv_x,
+                uv_y: e.uv_y,
+                uv_w: e.uv_w,
+                uv_h: e.uv_h,
+                r: 1.0f,
+                g: 1.0f,
+                b: 1.0f,
+                a: cmd.alpha,
+                clip: cmd.clip,
+            }
+            Vec.push (page, sp) (ref mut images)
+        | Maybe.None -> ()
+    (atlas, pages, entries, Vec.to_array images)
+
 /// シェルフ方式の割り当て座標 (x, y, next_x, next_y, next_row, reset) を計算します。
 pure def shelf_place :: i64 -> i64 -> i64 -> i64 -> i64 -> i64 -> Maybe<(i64 * i64 * i64 * i64 * i64 * bool)> = \dim pw ph cx cy rh ->
     if pw <= 0 || ph <= 0 || pw + 2 >= dim || ph + 2 >= dim then
@@ -1061,13 +1452,73 @@ private def draw_sprites :: ref Renderer -> i64 -> i64 -> ref [Primitive.SpriteI
                 ()
             pos = stop
 
+private def draw_effect :: ref Renderer -> ref ID3D11PixelShader -> ref [f32] -> unit = \r ps packed ->
+    let total = packed.length / EFFECT_FLOATS
+    if total == 0 then
+        ()
+    else
+        let blend_fac = [0.0f, 0.0f, 0.0f, 0.0f]
+        ID3D11DeviceContext.om_set_blend (ref r.ctx) (ref r.blend_alpha) (ref blend_fac) 0xffffffff
+        ID3D11DeviceContext.vs_set_shader (ref r.ctx) (ref r.effect_vs) 0ul 0
+        ID3D11DeviceContext.ps_set_shader (ref r.ctx) ps 0ul 0
+        let mut pos = 0
+        while pos < total do
+            let stop = if pos + EFFECT_CHUNK < total then pos + EFFECT_CHUNK else total
+            let base = pos * EFFECT_FLOATS
+            let count = (stop - pos) * EFFECT_FLOATS
+            let ok =
+                if pos == 0 && stop == total then
+                    upload_cb (ref r.ctx) (ref r.quad_cb) packed
+                else
+                    let chunk = Array.init count (\i -> packed[base + i])
+                    upload_cb (ref r.ctx) (ref r.quad_cb) (ref chunk)
+            if ok then
+                let cb_arr = [c_ptr_buf (ref r.quad_cb) (ref r.quad_cb) 0ul]
+                ID3D11DeviceContext.vs_set_cb (ref r.ctx) 1 1 (ref cb_arr)
+                ID3D11DeviceContext.draw_inst (ref r.ctx) 6 ((stop - pos) as i32u) 0 0
+            else
+                ()
+            pos = stop
+
+private def draw_images :: ref Renderer -> ref [(i64 * Primitive.PolychromeSprite)] -> unit = \r images ->
+    if images.length == 0 then
+        ()
+    else
+        let blend_fac = [0.0f, 0.0f, 0.0f, 0.0f]
+        let samp_arr = [c_ptr_samp (ref r.sampler) (ref r.sampler) 0ul]
+        ID3D11DeviceContext.om_set_blend (ref r.ctx) (ref r.blend_premul) (ref blend_fac) 0xffffffff
+        ID3D11DeviceContext.vs_set_shader (ref r.ctx) (ref r.sprite_vs) 0ul 0
+        ID3D11DeviceContext.ps_set_shader (ref r.ctx) (ref r.sprite_ps) 0ul 0
+        ID3D11DeviceContext.ps_set_samplers (ref r.ctx) 0 1 (ref samp_arr)
+        let mut start = 0
+        while start < images.length do
+            let (page, _) = images[start]
+            let mut end = start + 1
+            let mut same = true
+            while end < images.length && same && end - start < SPRITE_CHUNK do
+                let (next, _) = images[end]
+                if next == page then end += 1 else same = false
+            let packed = pack_images start end images
+            if upload_cb (ref r.ctx) (ref r.sprite_cb) (ref packed) then
+                let srv = if page < Vec.len (ref r.image_pages) then ref (Vec.at page (ref r.image_pages)).srv else ref r.image_atlas.srv
+                let srv_arr = [c_ptr_srv srv srv 0ul]
+                let scb_arr = [c_ptr_buf (ref r.sprite_cb) (ref r.sprite_cb) 0ul]
+                ID3D11DeviceContext.ps_set_srv (ref r.ctx) 0 1 (ref srv_arr)
+                ID3D11DeviceContext.vs_set_cb (ref r.ctx) 1 1 (ref scb_arr)
+                ID3D11DeviceContext.draw_inst (ref r.ctx) 6 ((end - start) as i32u) 0 0
+            else
+                ()
+            start = end
+
 private def encode_rtv :: i64 -> i64 -> ref ID3D11RenderTargetView -> ref Primitive.SceneBatch -> own Renderer -> (Renderer * bool) = \w h rtv scene r_in ->
     let sx = ratio w scene.viewport.width
     let sy = ratio h scene.viewport.height
     let scale = if sx > sy then sx else sy
     let groups = scene_groups scene
     let (next_atlas, sprites, counts) = prepare_sprites (ref r_in.ctx) scale (ref scene.texts) (ref groups) r_in.atlas
-    let r = { r_in with atlas = next_atlas }
+    let (pruned_atlas, pruned_pages, pruned_entries) = prune_images (ref scene.images) r_in.image_atlas r_in.image_pages r_in.image_entries
+    let (image_atlas, image_pages, image_entries, images) = prepare_images (ref r_in.device) (ref r_in.ctx) (ref scene.images) pruned_atlas pruned_pages pruned_entries
+    let r = { r_in with atlas = next_atlas, image_atlas = image_atlas, image_pages = image_pages, image_entries = image_entries }
     let vp_data = [scene.viewport.width as f32, scene.viewport.height as f32, sx as f32, sy as f32]
     if not (upload_cb (ref r.ctx) (ref r.vp_cb) (ref vp_data)) then
         (r, false)
@@ -1089,7 +1540,20 @@ private def encode_rtv :: i64 -> i64 -> ref ID3D11RenderTargetView -> ref Primit
             let (q_count, _) = groups[i]
             let s_count = counts[i]
             let q_end = Int.clamp (q + q_count) q scene.quads.length
+            if i == 0 then
+                let sh_data = pack_shadows (ref scene.shadows)
+                draw_effect (ref r) (ref r.shadow_ps) (ref sh_data)
+            else
+                ()
             draw_quads (ref r) q q_end (ref scene.quads)
+            if i == 0 then
+                let un_data = pack_underlines (ref scene.underlines)
+                let pa_data = pack_paths (ref scene.paths)
+                draw_effect (ref r) (ref r.underline_ps) (ref un_data)
+                draw_effect (ref r) (ref r.path_ps) (ref pa_data)
+                draw_images (ref r) (ref images)
+            else
+                ()
             draw_sprites (ref r) s (s + s_count) (ref sprites)
             q = q_end
             s += s_count
@@ -1275,3 +1739,106 @@ test "D3D11 sprite renders Japanese text clips mask and respects front layer" =
         | Maybe.None -> assert false
         | Maybe.Some px2 ->
             assert (px_is (ref px2) 160 30 25 0uy 0uy 255uy)
+
+test "D3D11Extended renders shadow solid wave underline path and color sprite" =
+    match create_warp () with
+    | Maybe.None -> assert false
+    | Maybe.Some r0 ->
+        let shadow = Primitive.shadow (Geom.point 2.0 2.0) 3.0 4.0 (Color.rgba 1.0f 0.0f 0.0f 1.0f) (Geom.bounds 8.0 8.0 24.0 24.0)
+        let solid = Primitive.underline Primitive.UnderlineStyle.Solid 2.0 0.0 8.0 (Color.rgba 0.0f 1.0f 0.0f 1.0f) (Geom.bounds 55.0 10.0 30.0 8.0)
+        let wave = Primitive.underline Primitive.UnderlineStyle.Wave 2.0 3.0 12.0 (Color.rgba 1.0f 1.0f 0.0f 1.0f) (Geom.bounds 55.0 25.0 30.0 10.0)
+        let path = Primitive.path 4.0 (Color.rgba 0.0f 0.0f 1.0f 1.0f) (Geom.point 10.0 60.0) (Geom.point 45.0 60.0)
+        let image = Primitive.image "rgb" 2 2 [255uy, 0uy, 0uy, 255uy, 0uy, 255uy, 0uy, 255uy, 0uy, 0uy, 255uy, 255uy, 255uy, 255uy, 0uy, 255uy] (Geom.bounds 70.0 55.0 32.0 32.0)
+        let scene = Primitive.SceneBatch {
+            viewport: Geom.size 128.0 96.0,
+            clear_color: Color.rgba 0.0f 0.0f 0.0f 1.0f,
+            quads: [],
+            texts: [],
+            quad_front: 0,
+            text_front: 0,
+            layers: [],
+            shadows: [shadow],
+            underlines: [solid, wave],
+            paths: [path],
+            images: [image],
+            animation: false,
+        }
+        let (_r1, px_opt) = r0 |> offscreen 128 96 (ref scene)
+        match px_opt with
+        | Maybe.None -> assert false
+        | Maybe.Some px ->
+            let sh = (20 * 128 + 20) * 4
+            let bl = (20 * 128 + 38) * 4
+            let so = (14 * 128 + 65) * 4
+            let wa = (30 * 128 + 55) * 4
+            let pa = (60 * 128 + 25) * 4
+            let off = (66 * 128 + 25) * 4
+            let red = (63 * 128 + 78) * 4
+            let grn = (63 * 128 + 94) * 4
+            let blu = (79 * 128 + 78) * 4
+            let yel = (79 * 128 + 94) * 4
+            assert (px[sh + 2] > 180uy && px[sh] < 30uy)
+            assert (px[bl + 2] > 40uy && px[bl + 2] < 220uy)
+            assert (px[so + 1] > 180uy && px[so] < 30uy)
+            assert (px[wa + 2] > 180uy && px[wa + 1] > 180uy)
+            assert (px[pa] > 180uy && px[pa + 2] < 30uy)
+            assert (px[off] < 30uy)
+            assert (px[red + 2] > 180uy && px[red + 1] < 30uy)
+            assert (px[grn + 1] > 180uy && px[grn + 2] < 30uy)
+            assert (px[blu] > 180uy && px[blu + 2] < 30uy)
+            assert (px[yel + 2] > 180uy && px[yel + 1] > 180uy)
+
+test "D3D11Extended clips primitives and manages multi-page and oversized image atlas" =
+    match create_warp () with
+    | Maybe.None -> assert false
+    | Maybe.Some r0 ->
+        let red = Array.init (600 * 600 * 4) (\i -> if i % 4 == 0 || i % 4 == 3 then 255uy else 0uy)
+        let green = Array.init (600 * 600 * 4) (\i -> if i % 4 == 1 || i % 4 == 3 then 255uy else 0uy)
+        let large_scene = Primitive.SceneBatch {
+            viewport: Geom.size 1200.0 600.0,
+            clear_color: Color.rgba 0.0f 0.0f 0.0f 1.0f,
+            quads: [],
+            texts: [],
+            quad_front: 0,
+            text_front: 0,
+            layers: [],
+            shadows: [],
+            underlines: [],
+            paths: [],
+            images: [
+                Primitive.image "large-red" 600 600 red (Geom.bounds 0.0 0.0 600.0 600.0),
+                Primitive.image "large-green" 600 600 green (Geom.bounds 600.0 0.0 600.0 600.0),
+            ],
+            animation: false,
+        }
+        let (r1, px_opt) = r0 |> offscreen 1200 600 (ref large_scene)
+        assert (Vec.len (ref r1.image_pages) == 1)
+        match px_opt with
+        | Maybe.None -> assert false
+        | Maybe.Some px ->
+            assert (px_is (ref px) 1200 300 300 0uy 0uy 255uy)
+            assert (px_is (ref px) 1200 900 300 0uy 255uy 0uy)
+        let wide_blue = Array.init (1024 * 16 * 4) (\i -> if i % 4 == 2 || i % 4 == 3 then 255uy else 0uy)
+        let clipped_path = { (Primitive.path 4.0 (Color.rgba 1.0f 0.0f 0.0f 1.0f) (Geom.point 10.0 24.0) (Geom.point 60.0 24.0)) with clip = Primitive.mask (Maybe.Some (Geom.bounds 10.0 20.0 20.0 10.0)) }
+        let pruned_scene = Primitive.SceneBatch {
+            viewport: Geom.size 1024.0 32.0,
+            clear_color: Color.rgba 0.0f 0.0f 0.0f 1.0f,
+            quads: [],
+            texts: [],
+            quad_front: 0,
+            text_front: 0,
+            layers: [],
+            shadows: [],
+            underlines: [],
+            paths: [clipped_path],
+            images: [Primitive.image "wide" 1024 16 wide_blue (Geom.bounds 0.0 0.0 1024.0 16.0)],
+            animation: false,
+        }
+        let (r2, px2_opt) = r1 |> offscreen 1024 32 (ref pruned_scene)
+        assert (HashMap.len (ref r2.image_entries) == 1 && Vec.len (ref r2.image_pages) == 1)
+        match px2_opt with
+        | Maybe.None -> assert false
+        | Maybe.Some px2 ->
+            assert (px_is (ref px2) 1024 512 8 255uy 0uy 0uy)
+            assert (px_is (ref px2) 1024 20 24 0uy 0uy 255uy)
+            assert (px_is (ref px2) 1024 50 24 0uy 0uy 0uy)

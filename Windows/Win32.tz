@@ -14,6 +14,9 @@ const WM_POST: i32u = 0x8001
 /// Win32 カスタムメッセージ: UI スレッド上でのタイマー登録です。
 const WM_ARM_TIMER: i32u = 0x8002
 
+/// Win32 カスタムメッセージ: VSync 継続フレームの要求です。
+const WM_FRAME: i32u = 0x8003
+
 /// Win32 標準メッセージ定数です。
 const WM_SIZE: i32u = 0x0005
 const WM_SETFOCUS: i32u = 0x0007
@@ -441,6 +444,12 @@ def send_msg :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_param l_param -
 
 def post_quit :: i32 -> unit = \code ->
     c_post_quit code
+
+def set_timer :: i64u -> i64u -> i32u -> unit = \hwnd id elapse_ms ->
+    let _ = c_set_timer hwnd id elapse_ms 0ul
+
+def kill_timer :: i64u -> i64u -> unit = \hwnd id ->
+    let _ = c_kill_timer hwnd id
 
 def get_msg :: ref mut Msg -> i32 = \msg ->
     c_get_message msg 0ul 0 0
