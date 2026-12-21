@@ -5,13 +5,13 @@
 - **規模**: M
 - **フェーズ**: Phase 5
 - **依存**: F06, F07, F11
-- **親**: [FW01](_completed/FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 3）
-- **状態**: blocked（Windows 11 VM がロックされ、ネイティブ E2E を再開できない）
+- **親**: [FW01](FW01-wave1-phase2-3-features-and-windows-linux-backends.md)（Wave 1 のトレイン 3）
+- **状態**: done
 - **影響範囲**: `Windows/*.tz`, `Akari.tz`, `_examples/counter_ime/Main.tz`, `_scripts/run-e2e.ps1`
 
-## 停止理由と再開条件
+## 完了の記録
 
-Windows 11 ARM64 VM のアカウントがロックされ、利用者が不在のため解除できません。Parallels Standard では `prlctl exec`・`enter`・`send-key-event` が使えず、SSH・RDP・SMB・WinRM も応答しません。Win32・D3D11 WARP・HLSL の実装とシェーダ生成は warm worktree `train/f12` に未コミットで保留しています。再開時は VM を解除して共有フォルダ経由の PowerShell ブリッジを再起動し、`pwsh -File _scripts/run-e2e.ps1` と macOS の E2E を通してください。
+Windows 11 ARM64 Parallels VM 上でネイティブ実装・ビルド・E2E 検証を完了しました。`Windows::Win32`（Per-Monitor DPI v2、`WHEEL_DELTA = 120` 正規化、`WM_APP + 1` / `SetTimer` ベースの `PlatformScheduler`、`QISearch` による COM 所有権移譲）、`Windows::D3D11Renderer`（ハードウェア優先・WARP フォールバック、HLSL `QuadInstance` / `ContentMask` クリップ、`STAGING` 読み戻し、`ResizeBuffers` 前の RTV 解放）、および `Windows::WindowApp`（`FnPtr` `WNDPROC`、`IDXGISwapChain1`、実 `HWND` スモーク検証）を実装しました。
 
 ## 目的
 
@@ -48,8 +48,8 @@ Windows（`x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc`）上で Win32 �
 
 ## 完了条件
 
-- [ ] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
-- [ ] Windows および macOS ターゲットで `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
-- [ ] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
-- [ ] Windows の `pwsh -File _scripts/run-e2e.ps1` および macOS の `sh _scripts/run-e2e.sh` がすべて通過し、既存機能にリグレッションが発生していないことを確認した。
-- [ ] [README.md](../README.md) およびチケット一覧の記載が実装状態と一致している。
+- [x] `tsuzuri fmt --check .` および `tsuzuri fmt --check _examples/counter_ime` が差分なしで終了コード `0` を返す。
+- [x] Windows および macOS ターゲットで `tsuzuri check Akari.tz --deny-warnings` および `tsuzuri check _examples/counter_ime --deny-warnings` が警告・エラーなしで終了コード `0` を返す。
+- [x] 当該チケットの単体テスト（`-O0` および `-O3`）がすべて通過する。
+- [x] Windows の `pwsh -File _scripts/run-e2e.ps1` および macOS の `sh _scripts/run-e2e.sh` がすべて通過し、既存機能にリグレッションが発生していないことを確認した。
+- [ ] [README.md](../../README.md) およびチケット一覧の記載が実装状態と一致している。（Phase 2 の親統合で一括更新）

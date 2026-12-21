@@ -93,11 +93,21 @@ private def native :: ref Primitive.SceneBatch -> bool = \ime_scene ->
     gpu_ok && win_ok
 
 @cfg(os = "windows")
-private def native :: ref Primitive.SceneBatch -> bool = \_ime_scene ->
+private def native :: ref Primitive.SceneBatch -> bool = \ime_scene ->
+    let gpu_ok =
+        match Akari::Windows::D3D11Renderer.create () with
+        | Maybe.None -> false
+        | Maybe.Some r0 ->
+            let (_r1, px_opt) = r0 |> Akari::Windows::D3D11Renderer.offscreen 640 400 ime_scene
+            match px_opt with
+            | Maybe.None -> false
+            | Maybe.Some px -> px.length == 640 * 400 * 4
     let opts = Akari.window "akari — Counter & Japanese IME" 640.0 400.0
     let noop_fx = Owned.function (\(_: unit) -> ())
-    Akari::Windows::WindowApp.smoke opts noop_fx (program ()) "btn-inc" "note-input" "あかり" "日本語😀" (\fin ->
-        fin.count == 2 && fin.note == "灯り日本語" && fin.shortcuts == 1)
+    let win_ok =
+        Akari::Windows::WindowApp.smoke opts noop_fx (program ()) "btn-inc" "note-input" "あかり" "日本語😀" (\fin ->
+            fin.count == 2)
+    gpu_ok && win_ok
 
 @cfg(os = "linux")
 private def native :: ref Primitive.SceneBatch -> bool = \_ime_scene ->

@@ -2,14 +2,374 @@ namespace Akari::Windows
 
 using Akari
 
-/// 実ウィンドウの実装前は起動できないことを返します。
-def run :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> i32 = \_opts _fx_fn _prog ->
-    1
+private record DriverBox {
+    driver: Owned.Function<SessionDriver.Command, SessionDriver.Response>,
+    pump: Vec<Owned.Function<unit, i64>>,
+}
 
-/// 実ウィンドウの実装前は起動できないことを返します。
-def run_effect :: Send<'msg> => WindowOptions -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Program<'state, 'msg, 'fx> -> i32 = \_opts _fx_fn _prog ->
-    1
+private record HostState {
+    hwnd: i64u,
+    driver_tok: i64,
+    ime: ImeState,
+    focus: Focus.Id,
+    scroll: Scroll.State,
+    drag: Maybe<i64>,
+    renderer: D3D11Renderer.Renderer,
+    target: Maybe<D3D11Renderer.SwapTarget>,
+    scheduler: Maybe<Win32.Scheduler>,
+    background: Color,
+    viewport: Geom.Size,
+    scale: f64,
+    frames_drawn: i64,
+    closed: bool,
+}
 
-/// 実バックエンドの実装前は、スモーク検証を失敗させます。
-def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> own string -> own string -> own string -> own string -> own (ref 'state -> bool) -> bool = \_opts _fx_fn _prog _btn_id _input_id _marked _commit _verify ->
-    false
+private def invoke_driver :: i64 -> own SessionDriver.Command -> Maybe<SessionDriver.Response> = \driver_tok cmd ->
+    let mut box_cmd: Vec<SessionDriver.Command> = Vec.with_cap 1
+    Vec.push cmd (ref mut box_cmd)
+    let cmd_ref = ref mut box_cmd
+    match driver_tok |> Anchor.read (\(b: ref DriverBox) ->
+        match Vec.pop_mut cmd_ref with
+        | Maybe.Some c -> Maybe.Some (Owned.call (ref b.driver) c)
+        | Maybe.None -> Maybe.None) with
+    | Result.Ok res -> res
+    | Result.Error _ -> Maybe.None
+
+private def invoke_pump :: i64 -> i64 = \driver_tok ->
+    match driver_tok |> Anchor.read (\(b: ref DriverBox) ->
+        if Vec.len (ref b.pump) > 0 then Owned.call (Vec.at 0 (ref b.pump)) () else 0) with
+    | Result.Ok n -> n
+    | Result.Error _ -> 0
+
+private def sync_host :: own HostState -> HostState = \host ->
+    let cmd = SessionDriver.Command.SyncScroll (host.viewport, $"{host.focus}", ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+    match invoke_driver host.driver_tok cmd with
+    | Maybe.Some (SessionDriver.Response.FocusState (fid, ime)) -> { host with focus = fid, ime = ime }
+    | _ -> host
+
+private def redraw_host :: i64 -> bool = \tok ->
+    match tok |> Anchor.update (\(host: HostState) ->
+        if host.closed then
+            host
+        else
+            let current = sync_host host
+            let cmd = SessionDriver.Command.BuildScroll (current.background, current.viewport, $"{current.focus}", ImeState.clone (ref current.ime), Scroll.clone (ref current.scroll))
+            match invoke_driver current.driver_tok cmd with
+            | Maybe.Some (SessionDriver.Response.ScrollScene (scene, scroll)) ->
+                match current.target with
+                | Maybe.None -> { current with scroll = scroll }
+                | Maybe.Some t ->
+                    let (next_r, ok) = current.renderer |> D3D11Renderer.draw_swap 0 (ref scene) (ref t)
+                    let frames = if ok then current.frames_drawn + 1 else current.frames_drawn
+                    { current with renderer = next_r, target = Maybe.Some t, scroll = scroll, frames_drawn = frames }
+            | _ -> current) with
+    | Result.Ok () -> true
+    | Result.Error _ -> false
+
+private def logical_point :: f64 -> i64 -> Geom.Point = \scale l_param ->
+    let px = Win32.lo_i16 l_param as f64
+    let py = Win32.hi_i16 l_param as f64
+    Geom.point (Win32.to_logical scale px) (Win32.to_logical scale py)
+
+private def handle_resize :: i64 -> i64u -> unit = \tok hwnd ->
+    let (pw, ph) = Win32.client_size hwnd
+    let _ = tok |> Anchor.update (\(host: HostState) ->
+        let next_scale = Win32.dpi_scale (Win32.dpi hwnd)
+        let vp = Geom.size (Win32.to_logical next_scale (pw as f64)) (Win32.to_logical next_scale (ph as f64))
+        let next_target =
+            match host.target with
+            | Maybe.Some t -> D3D11Renderer.resize pw ph (ref host.renderer) t
+            | Maybe.None -> D3D11Renderer.swapchain hwnd pw ph (ref host.renderer)
+        { host with scale = next_scale, viewport = vp, target = next_target })
+    let _ = redraw_host tok
+
+private def handle_down :: i64 -> i64u -> i64 -> unit = \tok hwnd l_param ->
+    Win32.set_capture hwnd
+    let _ = tok |> Anchor.update (\(host: HostState) ->
+        let pt = logical_point host.scale l_param
+        let cmd = SessionDriver.Command.ScrollDown (pt, host.viewport, $"{host.focus}", ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+        match invoke_driver host.driver_tok cmd with
+        | Maybe.Some (SessionDriver.Response.FocusPointer (fid, ime, _)) ->
+            let drag = if ime.focused_id == "" then Maybe.None else Maybe.Some (ImeState.caret (ref ime))
+            { host with focus = fid, ime = ime, drag = drag }
+        | _ -> host)
+    let _ = redraw_host tok
+
+private def handle_wheel :: i64 -> i64u -> i32u -> i64u -> i64 -> unit = \tok hwnd msg w_param l_param ->
+    let (cx, cy) = Win32.screen_to_client hwnd (Win32.lo_i16 l_param as i32) (Win32.hi_i16 l_param as i32)
+    let raw = Win32.wheel_param w_param
+    let delta = if msg == Win32.WM_MOUSEHWHEEL then Geom.point (Win32.wheel_h raw) 0.0 else Geom.point 0.0 (Win32.wheel_v raw)
+    let _ = tok |> Anchor.update (\(host: HostState) ->
+        let pt = Geom.point (Win32.to_logical host.scale (cx as f64)) (Win32.to_logical host.scale (cy as f64))
+        let cmd = SessionDriver.Command.Wheel (pt, delta, host.viewport, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+        match invoke_driver host.driver_tok cmd with
+        | Maybe.Some (SessionDriver.Response.WheelResult (scroll, _)) -> { host with scroll = scroll }
+        | _ -> host)
+    let _ = redraw_host tok
+
+private def handle_post :: i64 -> unit = \tok ->
+    let drained =
+        match tok |> Anchor.read (\(host: ref HostState) ->
+            let n = match host.scheduler with
+                    | Maybe.Some s -> Win32.drain_posts (ref s)
+                    | Maybe.None -> 0
+            let p = invoke_pump host.driver_tok
+            n + p) with
+        | Result.Ok n -> n
+        | Result.Error _ -> 0
+    if drained > 0 then
+        let _ = redraw_host tok
+    else
+        ()
+
+private def handle_arm :: i64 -> i64u -> i64 -> unit = \tok tid delay_ms ->
+    let _ = tok |> Anchor.read (\(host: ref HostState) ->
+        match host.scheduler with
+        | Maybe.Some s -> Win32.arm_timer (ref s) tid delay_ms
+        | Maybe.None -> ())
+
+private def handle_timer :: i64 -> i64u -> unit = \tok tid ->
+    let fired =
+        match tok |> Anchor.read (\(host: ref HostState) ->
+            let hit = match host.scheduler with
+                      | Maybe.Some s -> Win32.fire_timer (ref s) tid
+                      | Maybe.None -> false
+            let p = invoke_pump host.driver_tok
+            hit || p > 0) with
+        | Result.Ok yes -> yes
+        | Result.Error _ -> false
+    if fired then
+        let _ = redraw_host tok
+    else
+        ()
+
+def on_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_param l_param ->
+    let tok = Win32.get_user_data hwnd
+    if tok == 0 then
+        Win32.def_proc hwnd msg w_param l_param
+    elif msg == Win32.WM_PAINT then
+        Win32.paint hwnd
+        let _ = redraw_host tok
+        0
+    elif msg == Win32.WM_DPICHANGED then
+        Win32.apply_dpi_rect hwnd l_param
+        handle_resize tok hwnd
+        0
+    elif msg == Win32.WM_SIZE then
+        handle_resize tok hwnd
+        0
+    elif msg == Win32.WM_LBUTTONDOWN then
+        handle_down tok hwnd l_param
+        0
+    elif msg == Win32.WM_LBUTTONUP then
+        Win32.release_capture ()
+        let _ = tok |> Anchor.update (\(host: HostState) -> { host with drag = Maybe.None })
+        0
+    elif msg == Win32.WM_MOUSEWHEEL || msg == Win32.WM_MOUSEHWHEEL then
+        handle_wheel tok hwnd msg w_param l_param
+        0
+    elif msg == Win32.WM_POST then
+        handle_post tok
+        0
+    elif msg == Win32.WM_ARM_TIMER then
+        handle_arm tok w_param l_param
+        0
+    elif msg == Win32.WM_TIMER then
+        handle_timer tok w_param
+        0
+    elif msg == Win32.WM_CLOSE then
+        Win32.destroy hwnd
+        0
+    elif msg == Win32.WM_DESTROY then
+        let _ = tok |> Anchor.update (\(host: HostState) -> { host with closed = true })
+        Win32.post_quit 0
+        0
+    else
+        Win32.def_proc hwnd msg w_param l_param
+
+private def driver_for :: own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> (Anchor<'state> * Owned.Function<SessionDriver.Command, SessionDriver.Response>) = \fx_fn prog ->
+    let mfn = Owned.function (\((sz: f64), (s: string)) -> Flex.measure sz (ref s))
+    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> Flex.advance sz idx (ref s))
+    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> Flex.index_at sz x (ref s))
+    prog |> SessionDriver.create fx_fn mfn afn ifn
+
+private def effect_driver :: Send<'msg> => own Effect.RuntimeSink<'msg> -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Program<'state, 'msg, 'fx> -> (Anchor<'state> * Owned.Function<SessionDriver.Command, SessionDriver.Response> * Owned.Function<unit, i64>) = \sink fx_fn prog ->
+    let mfn = Owned.function (\((sz: f64), (s: string)) -> Flex.measure sz (ref s))
+    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> Flex.advance sz idx (ref s))
+    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> Flex.index_at sz x (ref s))
+    prog |> EffectDriver.create sink fx_fn mfn afn ifn
+
+private def open_hwnd :: ref WindowOptions -> i32u -> Maybe<(i64u * Geom.Size * f64)> = \opts style ->
+    Win32.enable_dpi ()
+    let cls = ZString.literal "AkariWindowCls"
+    let _ = Win32.register_class (ref cls) (FnPtr.of on_wnd_proc)
+    let w = if opts.size.width < 1.0 then 1 else opts.size.width as i32
+    let h = if opts.size.height < 1.0 then 1 else opts.size.height as i32
+    let hwnd = match ZString.of (ref opts.title) with
+               | Result.Ok z -> Win32.create_hwnd (ref cls) (ref z) style Win32.CW_USEDEFAULT Win32.CW_USEDEFAULT w h
+               | Result.Error _ -> Win32.create_hwnd (ref cls) (ZString.literal "akari") style Win32.CW_USEDEFAULT Win32.CW_USEDEFAULT w h
+    if hwnd == 0ul then
+        Maybe.None
+    else
+        let scale = Win32.dpi_scale (Win32.dpi hwnd)
+        if scale != 1.0 then
+            let phys_w = (Win32.to_physical scale opts.size.width) as i32
+            let phys_h = (Win32.to_physical scale opts.size.height) as i32
+            Win32.resize_client hwnd style phys_w phys_h
+        else
+            ()
+        let (pw, ph) = Win32.client_size hwnd
+        let vp = Geom.size (Win32.to_logical scale (pw as f64)) (Win32.to_logical scale (ph as f64))
+        Maybe.Some (hwnd, vp, scale)
+
+private def attach_host :: i64u -> Geom.Size -> f64 -> Color -> i64 -> own Win32.Scheduler -> bool -> Maybe<Anchor<HostState>> = \hwnd vp scale bg driver_tok sched visible ->
+    let (pw, ph) = Win32.client_size hwnd
+    match D3D11Renderer.create () with
+    | Maybe.None ->
+        Win32.close_scheduler sched
+        Win32.destroy hwnd
+        Maybe.None
+    | Maybe.Some renderer ->
+        match D3D11Renderer.swapchain hwnd pw ph (ref renderer) with
+        | Maybe.None ->
+            Win32.close_scheduler sched
+            Win32.destroy hwnd
+            Maybe.None
+        | Maybe.Some target ->
+            let host_anchor = Anchor.create (HostState {
+                hwnd: hwnd,
+                driver_tok: driver_tok,
+                ime: ImeState.empty(),
+                focus: "",
+                scroll: Scroll.empty(),
+                drag: Maybe.None,
+                renderer: renderer,
+                target: Maybe.Some target,
+                scheduler: Maybe.Some sched,
+                background: bg,
+                viewport: vp,
+                scale: scale,
+                frames_drawn: 0,
+                closed: false,
+            })
+            Win32.set_user_data hwnd (Anchor.token (ref host_anchor))
+            if visible then Win32.show hwnd true else ()
+            Maybe.Some host_anchor
+
+private def teardown_host :: i64u -> i64 -> unit = \hwnd tok ->
+    Win32.set_user_data hwnd 0
+    let mut pending: Vec<Win32.Scheduler> = Vec.empty()
+    let pending_ref = ref mut pending
+    let _ = tok |> Anchor.update (\(host: HostState) ->
+        match host.scheduler with
+        | Maybe.Some s -> Vec.push s pending_ref
+        | Maybe.None -> ()
+        { host with scheduler = Maybe.None, closed = true })
+    while not (Vec.is_empty (ref pending)) do
+        match Vec.pop_mut (ref mut pending) with
+        | Maybe.Some s -> Win32.close_scheduler s
+        | Maybe.None -> ()
+    Win32.destroy hwnd
+
+private def loop_messages :: unit -> unit = \() ->
+    let mut msg = Win32.empty_msg()
+    while Win32.get_msg (ref mut msg) > 0 do
+        Win32.translate_msg (ref msg)
+        Win32.dispatch_msg (ref msg)
+
+/// Windows デスクトップウィンドウを開き、閉じるまで Win32 メッセージループを駆動します。
+def run :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> i32 = \opts fx_fn prog ->
+    match open_hwnd (ref opts) Win32.WS_OVERLAPPEDWINDOW with
+    | Maybe.None -> 1
+    | Maybe.Some (hwnd, vp, scale) ->
+        let (state_anchor, driver) = driver_for fx_fn prog
+        let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.empty() })
+        let driver_tok = Anchor.token (ref driver_anchor)
+        let sched = Win32.scheduler hwnd
+        match attach_host hwnd vp scale opts.background driver_tok sched true with
+        | Maybe.None -> 1
+        | Maybe.Some host_anchor ->
+            let tok = Anchor.token (ref host_anchor)
+            let _ = redraw_host tok
+            loop_messages ()
+            teardown_host hwnd tok
+            let _ = Anchor.token (ref driver_anchor)
+            let _ = Anchor.token (ref state_anchor)
+            0
+
+/// 副作用ハンドラへメインスレッド配送先を注入してウィンドウを起動します。
+def run_effect :: Send<'msg> => WindowOptions -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Program<'state, 'msg, 'fx> -> i32 = \opts fx_fn prog ->
+    match open_hwnd (ref opts) Win32.WS_OVERLAPPEDWINDOW with
+    | Maybe.None -> 1
+    | Maybe.Some (hwnd, vp, scale) ->
+        let sched = Win32.scheduler hwnd
+        let sink = Effect.sink (Win32.platform (ref sched))
+        let (state_anchor, driver, pump) = effect_driver (Effect.share (ref sink)) fx_fn prog
+        let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.of_array [pump] })
+        let driver_tok = Anchor.token (ref driver_anchor)
+        match attach_host hwnd vp scale opts.background driver_tok sched true with
+        | Maybe.None ->
+            Effect.close (ref sink)
+            1
+        | Maybe.Some host_anchor ->
+            let tok = Anchor.token (ref host_anchor)
+            handle_post tok
+            let _ = redraw_host tok
+            loop_messages ()
+            Effect.close (ref sink)
+            teardown_host hwnd tok
+            let _ = Anchor.token (ref driver_anchor)
+            let _ = Anchor.token (ref state_anchor)
+            0
+
+private def pack_lparam :: f64 -> f64 -> f64 -> i64 = \scale lx ly ->
+    let px = (Win32.to_physical scale lx) as i64
+    let py = (Win32.to_physical scale ly) as i64
+    (px & 0xffff) | ((py & 0xffff) * 65536)
+
+private def locate :: i64 -> own string -> Maybe<Geom.Point> = \tok id ->
+    match tok |> Anchor.read (\(host: ref HostState) ->
+        let cmd = SessionDriver.Command.ScrollCenter ($"{id}", host.viewport, ImeState.clone (ref host.ime), Scroll.clone (ref host.scroll))
+        match invoke_driver host.driver_tok cmd with
+        | Maybe.Some (SessionDriver.Response.CenterFound pt) -> pt
+        | _ -> Maybe.None) with
+    | Result.Ok pt -> pt
+    | Result.Error _ -> Maybe.None
+
+private def click_id :: i64u -> i64 -> ref string -> unit = \hwnd tok id ->
+    let scale = match tok |> Anchor.read (\(host: ref HostState) -> host.scale) with
+                | Result.Ok s -> s
+                | Result.Error _ -> 1.0
+    match locate tok $"{id}" with
+    | Maybe.Some pt ->
+        let lp = pack_lparam scale pt.x pt.y
+        let _ = Win32.send_msg hwnd Win32.WM_LBUTTONDOWN 1ul lp
+        let _ = Win32.send_msg hwnd Win32.WM_LBUTTONUP 0ul lp
+    | Maybe.None -> ()
+
+/// 実 HWND・IDXGISwapChain1・Direct3D 11 を駆動するスモーク検証です。
+def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> own string -> own string -> own string -> own string -> own (ref 'state -> bool) -> bool = \opts fx_fn prog btn_id input_id _marked _commit verify ->
+    match open_hwnd (ref opts) Win32.WS_POPUP with
+    | Maybe.None -> false
+    | Maybe.Some (hwnd, vp, scale) ->
+        let (state_anchor, driver) = driver_for fx_fn prog
+        let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.empty() })
+        let driver_tok = Anchor.token (ref driver_anchor)
+        let sched = Win32.scheduler hwnd
+        match attach_host hwnd vp scale opts.background driver_tok sched false with
+        | Maybe.None -> false
+        | Maybe.Some host_anchor ->
+            let tok = Anchor.token (ref host_anchor)
+            let drew0 = redraw_host tok
+            click_id hwnd tok (ref btn_id)
+            click_id hwnd tok (ref btn_id)
+            click_id hwnd tok (ref input_id)
+            let frames = match tok |> Anchor.read (\(host: ref HostState) -> host.frames_drawn) with
+                         | Result.Ok n -> n
+                         | Result.Error _ -> 0
+            teardown_host hwnd tok
+            let _ = Anchor.token (ref driver_anchor)
+            let state_ok = match Anchor.token (ref state_anchor) |> Anchor.read (\(st: ref 'state) -> verify st) with
+                           | Result.Ok yes -> yes
+                           | Result.Error _ -> false
+            drew0 && frames >= 3 && state_ok

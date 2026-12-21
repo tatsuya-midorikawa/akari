@@ -1,0 +1,695 @@
+namespace Akari::Windows
+
+using Akari
+
+/// Per-Monitor DPI v2 の基準 DPI（100% 倍率）です。
+const BASE_DPI: i64 = 96
+
+/// Win32 WM_MOUSEWHEEL / WM_MOUSEHWHEEL の 1 ノッチ基準値です。
+const WHEEL_DELTA: i64 = 120
+
+/// Win32 カスタムメッセージ: バックグラウンド配送の排出と再描画です。
+const WM_POST: i32u = 0x8001
+
+/// Win32 カスタムメッセージ: UI スレッド上でのタイマー登録です。
+const WM_ARM_TIMER: i32u = 0x8002
+
+/// Win32 標準メッセージ定数です。
+const WM_SIZE: i32u = 0x0005
+const WM_SETFOCUS: i32u = 0x0007
+const WM_KILLFOCUS: i32u = 0x0008
+const WM_PAINT: i32u = 0x000f
+const WM_CLOSE: i32u = 0x0010
+const WM_QUIT: i32u = 0x0012
+const WM_DESTROY: i32u = 0x0002
+const WM_KEYDOWN: i32u = 0x0100
+const WM_KEYUP: i32u = 0x0101
+const WM_CHAR: i32u = 0x0102
+const WM_TIMER: i32u = 0x0113
+const WM_MOUSEMOVE: i32u = 0x0200
+const WM_LBUTTONDOWN: i32u = 0x0201
+const WM_LBUTTONUP: i32u = 0x0202
+const WM_MOUSEWHEEL: i32u = 0x020a
+const WM_MOUSEHWHEEL: i32u = 0x020e
+const WM_DPICHANGED: i32u = 0x02e0
+const WM_IME_STARTCOMPOSITION: i32u = 0x010d
+const WM_IME_ENDCOMPOSITION: i32u = 0x010e
+const WM_IME_COMPOSITION: i32u = 0x010f
+
+const GWLP_USERDATA: i32 = -21
+const WS_OVERLAPPEDWINDOW: i32u = 0x00cf0000
+const WS_POPUP: i32u = 0x80000000
+const CW_USEDEFAULT: i32 = -2147483648
+const SW_SHOW: i32 = 5
+const SW_HIDE: i32 = 0
+const PM_REMOVE: i32u = 1
+const SPI_GETCLIENTAREAANIMATION: i32u = 0x1042
+const IDC_ARROW: i64u = 32512
+const DPI_AWARENESS_PER_MONITOR_V2: i64 = -4
+const LINE_PX: f64 = 48.0
+
+private const SWP_NOMOVE: i32u = 0x0002
+private const SWP_NOZORDER: i32u = 0x0004
+private const SWP_NOACTIVATE: i32u = 0x0010
+
+/// Win32 RECT 構造体です。
+@c_layout
+record Rect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+} deriving (Eq, Display)
+
+/// Win32 POINT 構造体です。
+@c_layout
+record Point {
+    x: i32,
+    y: i32,
+} deriving (Eq, Display)
+
+/// Win32 WNDCLASSEXW 構造体です。
+@c_layout
+record WndClassExW {
+    cb_size: i32u,
+    style: i32u,
+    lpfn_wnd_proc: FnPtr<(i64u -> i32u -> i64u -> i64 -> i64)>,
+    cb_cls_extra: i32,
+    cb_wnd_extra: i32,
+    h_instance: i64u,
+    h_icon: i64u,
+    h_cursor: i64u,
+    h_br_background: i64u,
+    lpsz_menu_name: i64u,
+    lpsz_class_name: i64u,
+    h_icon_sm: i64u,
+}
+
+/// Win32 MSG 構造体です。
+@c_layout
+record Msg {
+    hwnd: i64u,
+    message: i32u,
+    pad0: i32u,
+    w_param: i64u,
+    l_param: i64,
+    time: i32u,
+    pt_x: i32,
+    pt_y: i32,
+    pad1: i32u,
+}
+
+/// Win32 PAINTSTRUCT 構造体です。
+@c_layout
+record PaintStruct {
+    hdc: i64u,
+    f_erase: i32,
+    rc_paint: Rect,
+    f_restore: i32,
+    f_inc_update: i32,
+    rgb0: i64u,
+    rgb1: i64u,
+    rgb2: i64u,
+    rgb3: i64u,
+    pad: i32u,
+}
+
+@c_layout
+private record QiTab {
+    piid: i64u,
+    offset: i32,
+    pad: i32,
+}
+
+/// メインスレッドへの post と SetTimer ベースの after を仲介するスケジューラです。
+record Scheduler {
+    hwnd: i64u,
+    next_id: Arc<Mutex<i64u>>,
+    posts: Arc<Anchor.Shared<Channel<Owned.Function<unit, unit>>>>,
+    timers: Arc<Anchor.Shared<Channel<(i64u * i64u * Owned.Function<unit, unit>)>>>,
+    token_posts: i64,
+    token_timers: i64,
+}
+
+@trusted
+@link("user32")
+private extern "SetThreadDpiAwarenessContext" def c_set_dpi_ctx :: i64 -> i64
+
+@trusted
+@link("user32")
+private extern "GetDpiForWindow" def c_get_dpi :: i64u -> i32u
+
+@trusted
+@link("kernel32")
+private extern "GetModuleHandleW" def c_module_handle :: i64u -> i64u
+
+@trusted
+@link("user32")
+private extern "LoadCursorW" def c_load_cursor :: i64u -> i64u -> i64u
+
+@trusted
+@link("user32")
+private extern "RegisterClassExW" def c_register_class :: ref WndClassExW -> i16u
+
+@trusted
+@link("user32")
+private extern "CreateWindowExW" def c_create_window ::
+    i32u -> ref ZString -> ref ZString -> i32u -> i32 -> i32 -> i32 -> i32 -> i64u -> i64u -> i64u -> i64u -> i64u
+
+@trusted
+@link("user32")
+private extern "DestroyWindow" def c_destroy_window :: i64u -> i32
+
+@trusted
+@link("user32")
+private extern "ShowWindow" def c_show_window :: i64u -> i32 -> i32
+
+@trusted
+@link("user32")
+private extern "UpdateWindow" def c_update_window :: i64u -> i32
+
+@trusted
+@link("user32")
+private extern "GetClientRect" def c_client_rect :: i64u -> ref mut Rect -> i32
+
+@trusted
+@link("user32")
+private extern "AdjustWindowRectEx" def c_adjust_rect :: ref mut Rect -> i32u -> i32 -> i32u -> i32
+
+@trusted
+@link("user32")
+private extern "SetWindowPos" def c_set_pos :: i64u -> i64u -> i32 -> i32 -> i32 -> i32 -> i32u -> i32
+
+@trusted
+@link("user32")
+private extern "ScreenToClient" def c_screen_to_client :: i64u -> ref mut Point -> i32
+
+@trusted
+@link("user32")
+private extern "SetCapture" def c_set_capture :: i64u -> i64u
+
+@trusted
+@link("user32")
+private extern "ReleaseCapture" def c_release_capture :: unit -> i32
+
+@trusted
+@link("user32")
+private extern "GetWindowLongPtrW" def c_get_long_ptr :: i64u -> i32 -> i64
+
+@trusted
+@link("user32")
+private extern "SetWindowLongPtrW" def c_set_long_ptr :: i64u -> i32 -> i64 -> i64
+
+@trusted
+@link("user32")
+private extern "DefWindowProcW" def c_def_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64
+
+@trusted
+@link("user32")
+private extern "BeginPaint" def c_begin_paint :: i64u -> ref mut PaintStruct -> i64u
+
+@trusted
+@link("user32")
+private extern "EndPaint" def c_end_paint :: i64u -> ref PaintStruct -> i32
+
+@trusted
+@link("user32")
+private extern "InvalidateRect" def c_invalidate :: i64u -> i64u -> i32 -> i32
+
+@trusted
+@link("user32")
+private extern "GetMessageW" def c_get_message :: ref mut Msg -> i64u -> i32u -> i32u -> i32
+
+@trusted
+@link("user32")
+private extern "PeekMessageW" def c_peek_message :: ref mut Msg -> i64u -> i32u -> i32u -> i32u -> i32
+
+@trusted
+@link("user32")
+private extern "TranslateMessage" def c_translate_message :: ref Msg -> i32
+
+@trusted
+@link("user32")
+private extern "DispatchMessageW" def c_dispatch_message :: ref Msg -> i64
+
+@trusted
+@link("user32")
+private extern "PostMessageW" def c_post_message :: i64u -> i32u -> i64u -> i64 -> i32
+
+@trusted
+@link("user32")
+private extern "SendMessageW" def c_send_message :: i64u -> i32u -> i64u -> i64 -> i64
+
+@trusted
+@link("user32")
+private extern "PostQuitMessage" def c_post_quit :: i32 -> unit
+
+@trusted
+@link("user32")
+private extern "SetTimer" def c_set_timer :: i64u -> i64u -> i32u -> i64u -> i64u
+
+@trusted
+@link("user32")
+private extern "KillTimer" def c_kill_timer :: i64u -> i64u -> i32
+
+@trusted
+@link("user32")
+private extern "GetKeyState" def c_get_key_state :: i32 -> i16
+
+@trusted
+@link("user32")
+private extern "SystemParametersInfoW" def c_sys_param_bool :: i32u -> i32u -> ref mut i32 -> i32u -> i32
+
+@trusted
+@link("shlwapi")
+@count(2, none)
+private extern "QISearch" def c_qi_search :: i64u -> ref [QiTab] -> Com.Iid<Com.IUnknown> -> Result<Com.IUnknown, i32>
+
+@trusted
+@link("shlwapi")
+private extern "IUnknown_AtomicRelease" def c_iunknown_release :: ref mut i64u -> unit
+
+@trusted
+private extern "memmove" def c_addr_zstr :: ref ZString -> ref ZString -> i64u -> i64u
+
+@trusted
+@count(1, none)
+@count(2, none)
+private extern "memmove" def c_addr_u64 :: ref [i64u] -> ref [i64u] -> i64u -> i64u
+
+@trusted
+private extern view def read_rect :: ExternAddr -> Rect
+
+/// Per-Monitor DPI v2 を現在のスレッドへ適用します。
+def enable_dpi :: unit -> unit = \() ->
+    let _ = c_set_dpi_ctx DPI_AWARENESS_PER_MONITOR_V2
+
+/// ウィンドウの現在 DPI を取得します。0 以下の場合は 96 を返します。
+def dpi :: i64u -> i64 = \hwnd ->
+    let raw = if hwnd == 0ul then 0 else c_get_dpi hwnd as i64
+    if raw <= 0 then BASE_DPI else raw
+
+/// DPI 値から論理ピクセルに対する倍率を返します。
+pure def dpi_scale :: i64 -> f64 = \dpi_val ->
+    let eff = if dpi_val <= 0 then BASE_DPI else dpi_val
+    (eff as f64) / (BASE_DPI as f64)
+
+/// 論理座標を物理ピクセル座標へ変換します。
+pure def to_physical :: f64 -> f64 -> f64 = \scale logical ->
+    logical * (if scale <= 0.0 then 1.0 else scale)
+
+/// 物理ピクセル座標を論理座標へ変換します。
+pure def to_logical :: f64 -> f64 -> f64 = \scale physical ->
+    physical / (if scale <= 0.0 then 1.0 else scale)
+
+/// 垂直ホイール差分（上方向が正）をコンテンツ位置の差分へ正規化します。
+pure def wheel_v :: i64 -> f64 = \raw ->
+    -((raw as f64) / (WHEEL_DELTA as f64)) * LINE_PX
+
+/// 水平ホイール差分（右方向が正）をコンテンツ位置の差分へ正規化します。
+pure def wheel_h :: i64 -> f64 = \raw ->
+    ((raw as f64) / (WHEEL_DELTA as f64)) * LINE_PX
+
+/// 16 ビット符号付き下位・上位ワードを取り出します。
+pure def lo_i16 :: i64 -> i64 = \value ->
+    let raw = value & 0xffff
+    if raw >= 0x8000 then raw - 0x10000 else raw
+
+/// 16 ビット符号付き上位ワードを取り出します。
+pure def hi_i16 :: i64 -> i64 = \value ->
+    let raw = (value >>> 16) & 0xffff
+    if raw >= 0x8000 then raw - 0x10000 else raw
+
+/// WPARAM の上位 16 ビットから符号付きホイール量を取り出します。
+pure def wheel_param :: i64u -> i64 = \w_param ->
+    let raw = ((w_param >>> 16) & 0xfffful) as i64
+    if raw >= 0x8000 then raw - 0x10000 else raw
+
+/// モジュールハンドルを取得します。
+def module_handle :: unit -> i64u = \() ->
+    c_module_handle 0ul
+
+/// 既定の矢印カーソルを取得します。
+def arrow_cursor :: unit -> i64u = \() ->
+    c_load_cursor 0ul IDC_ARROW
+
+/// ウィンドウクラスを登録します。
+def register_class :: ref ZString -> FnPtr<(i64u -> i32u -> i64u -> i64 -> i64)> -> bool = \class_name proc ->
+    let wc = WndClassExW {
+        cb_size: 80,
+        style: 3,
+        lpfn_wnd_proc: proc,
+        cb_cls_extra: 0,
+        cb_wnd_extra: 0,
+        h_instance: module_handle (),
+        h_icon: 0ul,
+        h_cursor: arrow_cursor (),
+        h_br_background: 0ul,
+        lpsz_menu_name: 0ul,
+        lpsz_class_name: c_addr_zstr class_name class_name 0ul,
+        h_icon_sm: 0ul,
+    }
+    let atom = c_register_class (ref wc)
+    atom != 0us
+
+/// 論理サイズとスタイルからクライアント領域に一致するウィンドウを生成します。
+def create_hwnd :: ref ZString -> ref ZString -> i32u -> i32 -> i32 -> i32 -> i32 -> i64u = \class_name title style x y cw ch ->
+    let mut rc = Rect { left: 0, top: 0, right: cw, bottom: ch }
+    let _ = c_adjust_rect (ref mut rc) style 0 0
+    let w = rc.right - rc.left
+    let h = rc.bottom - rc.top
+    c_create_window 0 class_name title style x y w h 0ul 0ul (module_handle ()) 0ul
+
+def destroy :: i64u -> unit = \hwnd ->
+    if hwnd != 0ul then
+        let _ = c_destroy_window hwnd
+    else
+        ()
+
+def show :: i64u -> bool -> unit = \hwnd visible ->
+    let _ = c_show_window hwnd (if visible then SW_SHOW else SW_HIDE)
+    let _ = c_update_window hwnd
+
+def client_size :: i64u -> (i64 * i64) = \hwnd ->
+    let mut rc = Rect { left: 0, top: 0, right: 0, bottom: 0 }
+    if c_client_rect hwnd (ref mut rc) != 0 then
+        let w = (rc.right - rc.left) as i64
+        let h = (rc.bottom - rc.top) as i64
+        (if w < 1 then 1 else w, if h < 1 then 1 else h)
+    else
+        (1, 1)
+
+def resize_client :: i64u -> i32u -> i32 -> i32 -> unit = \hwnd style cw ch ->
+    let mut rc = Rect { left: 0, top: 0, right: cw, bottom: ch }
+    let _ = c_adjust_rect (ref mut rc) style 0 0
+    let _ = c_set_pos hwnd 0ul 0 0 (rc.right - rc.left) (rc.bottom - rc.top) (SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+
+def apply_dpi_rect :: i64u -> i64 -> unit = \hwnd l_param ->
+    match ExternAddr.of_i64 l_param with
+    | Maybe.Some addr ->
+        let rc = read_rect addr
+        let _ = c_set_pos hwnd 0ul rc.left rc.top (rc.right - rc.left) (rc.bottom - rc.top) (SWP_NOZORDER | SWP_NOACTIVATE)
+    | Maybe.None -> ()
+
+def screen_to_client :: i64u -> i32 -> i32 -> (i64 * i64) = \hwnd sx sy ->
+    let mut pt = Point { x: sx, y: sy }
+    let _ = c_screen_to_client hwnd (ref mut pt)
+    (pt.x as i64, pt.y as i64)
+
+def set_capture :: i64u -> unit = \hwnd ->
+    let _ = c_set_capture hwnd
+
+def release_capture :: unit -> unit = \() ->
+    let _ = c_release_capture ()
+
+def get_user_data :: i64u -> i64 = \hwnd ->
+    c_get_long_ptr hwnd GWLP_USERDATA
+
+def set_user_data :: i64u -> i64 -> unit = \hwnd value ->
+    let _ = c_set_long_ptr hwnd GWLP_USERDATA value
+
+def def_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_param l_param ->
+    c_def_wnd_proc hwnd msg w_param l_param
+
+def paint :: i64u -> unit = \hwnd ->
+    let mut ps = PaintStruct {
+        hdc: 0ul,
+        f_erase: 0,
+        rc_paint: Rect { left: 0, top: 0, right: 0, bottom: 0 },
+        f_restore: 0,
+        f_inc_update: 0,
+        rgb0: 0ul,
+        rgb1: 0ul,
+        rgb2: 0ul,
+        rgb3: 0ul,
+        pad: 0,
+    }
+    let _ = c_begin_paint hwnd (ref mut ps)
+    let _ = c_end_paint hwnd (ref ps)
+
+def invalidate :: i64u -> unit = \hwnd ->
+    if hwnd != 0ul then
+        let _ = c_invalidate hwnd 0ul 0
+    else
+        ()
+
+def post_msg :: i64u -> i32u -> i64u -> i64 -> bool = \hwnd msg w_param l_param ->
+    c_post_message hwnd msg w_param l_param != 0
+
+def send_msg :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_param l_param ->
+    c_send_message hwnd msg w_param l_param
+
+def post_quit :: i32 -> unit = \code ->
+    c_post_quit code
+
+def get_msg :: ref mut Msg -> i32 = \msg ->
+    c_get_message msg 0ul 0 0
+
+def peek_msg :: ref mut Msg -> bool = \msg ->
+    c_peek_message msg 0ul 0 0 PM_REMOVE != 0
+
+def translate_msg :: ref Msg -> unit = \msg ->
+    let _ = c_translate_message msg
+
+def dispatch_msg :: ref Msg -> unit = \msg ->
+    let _ = c_dispatch_message msg
+
+def key_down :: i32 -> bool = \vk ->
+    (c_get_key_state vk as i64) < 0
+
+pure def empty_msg :: Msg =
+    Msg { hwnd: 0ul, message: 0, pad0: 0, w_param: 0ul, l_param: 0, time: 0, pt_x: 0, pt_y: 0, pad1: 0 }
+
+/// 生の COM 出力ポインターを Com.IUnknown として所有権移譲し、元の参照カウントを解放します。
+def adopt_unknown :: ref mut i64u -> Maybe<Com.IUnknown> = \raw ->
+    let ptr = deref raw
+    if ptr == 0ul then
+        Maybe.None
+    else
+        let guid = [0x0000000000000000ul, 0x46000000000000c0ul]
+        let tabs = [
+            QiTab { piid: c_addr_u64 (ref guid) (ref guid) 0ul, offset: 0, pad: 0 },
+            QiTab { piid: 0ul, offset: 0, pad: 0 },
+        ]
+        let res = c_qi_search ptr (ref tabs) Com.iid
+        c_iunknown_release raw
+        match res with
+        | Result.Ok unk -> Maybe.Some unk
+        | Result.Error _ -> Maybe.None
+
+/// クライアント領域アニメーションが OS 設定で無効化されているかを返します。
+def reduced_motion :: unit -> bool = \() ->
+    let mut enabled = 1
+    if c_sys_param_bool SPI_GETCLIENTAREAANIMATION 0 (ref mut enabled) 0 != 0 then
+        enabled == 0
+    else
+        false
+
+/// HWND へポストするメインスレッド配送スケジューラを生成します。
+def scheduler :: i64u -> Scheduler = \hwnd ->
+    let posts = Channel.make 65536
+    let post_share = Channel.share (ref posts)
+    let store_posts = Arc.new (Anchor.create_shared posts)
+    let token_posts = Anchor.detach_shared (Anchor.create_shared post_share)
+    let timers = Channel.make 65536
+    let timer_share = Channel.share (ref timers)
+    let store_timers = Arc.new (Anchor.create_shared timers)
+    let token_timers = Anchor.detach_shared (Anchor.create_shared timer_share)
+    Scheduler {
+        hwnd: hwnd,
+        next_id: Arc.new (Mutex.create 1ul),
+        posts: store_posts,
+        timers: store_timers,
+        token_posts: token_posts,
+        token_timers: token_timers,
+    }
+
+/// 同じ HWND とキューを共有するスケジューラを返します。
+def share_scheduler :: ref Scheduler -> Scheduler = \s ->
+    Scheduler {
+        hwnd: s.hwnd,
+        next_id: Arc.share (ref s.next_id),
+        posts: Arc.share (ref s.posts),
+        timers: Arc.share (ref s.timers),
+        token_posts: s.token_posts,
+        token_timers: s.token_timers,
+    }
+
+private def enqueue_post :: i64u -> i64 -> own Owned.Function<unit, unit> -> unit = \hwnd tok job ->
+    let pending = Channel.make 1
+    Channel.send (ref pending) job
+    let pending_ref = ref pending
+    let _ = tok |> Anchor.read_shared (\(queue: ref Channel<Owned.Function<unit, unit>>) ->
+        match Channel.try_recv pending_ref with
+        | Channel.Item f -> Channel.send queue f
+        | _ -> unreachable ())
+    let _ = c_post_message hwnd WM_POST 0ul 0
+
+private def enqueue_timer :: i64u -> i64 -> ref Mutex<i64u> -> i64 -> own Owned.Function<unit, unit> -> unit = \hwnd tok next_ref delay_ms job ->
+    let ms = if delay_ms <= 0 then 0ul else delay_ms as i64u
+    let id = Mutex.with_lock next_ref (\next ->
+        let cur = deref next
+        deref next = cur + 1ul
+        cur)
+    let pending = Channel.make 1
+    Channel.send (ref pending) job
+    let pending_ref = ref pending
+    let _ = tok |> Anchor.read_shared (\(queue: ref Channel<(i64u * i64u * Owned.Function<unit, unit>)>) ->
+        match Channel.try_recv pending_ref with
+        | Channel.Item f -> Channel.send queue (id, ms, f)
+        | _ -> unreachable ())
+    let _ = c_post_message hwnd WM_ARM_TIMER id (ms as i64)
+
+/// 共通 PlatformScheduler を返します。
+def platform :: ref Scheduler -> PlatformScheduler = \s ->
+    let hwnd = s.hwnd
+    let post_tok = s.token_posts
+    let timer_tok = s.token_timers
+    let next_ref = Arc.share (ref s.next_id)
+    PlatformScheduler {
+        post: Owned.function (\job -> enqueue_post hwnd post_tok job),
+        after: Owned.function (\(ms, job) -> enqueue_timer hwnd timer_tok (Arc.get (ref next_ref)) ms job),
+    }
+
+/// UI スレッドで WM_ARM_TIMER を処理し、SetTimer を登録します。
+def arm_timer :: ref Scheduler -> i64u -> i64 -> unit = \s id delay_ms ->
+    let ms =
+        if delay_ms <= 0 then 1
+        elif delay_ms > 2147483647 then 2147483647
+        else delay_ms as i32u
+    let _ = c_set_timer s.hwnd id ms 0ul
+
+/// UI スレッドで WM_POST を処理し、待機中の即時ジョブをすべて実行します。
+def drain_posts :: ref Scheduler -> i64 = \s ->
+    let mut ran = 0
+    let mut running = true
+    while running do
+        let jobs = Channel.make 1
+        let jobs_ref = ref jobs
+        let has_job =
+            match s.token_posts |> Anchor.read_shared (\(queue: ref Channel<Owned.Function<unit, unit>>) ->
+                match Channel.try_recv queue with
+                | Channel.Item f ->
+                    Channel.send jobs_ref f
+                    true
+                | _ -> false) with
+            | Result.Ok yes -> yes
+            | Result.Error _ -> false
+        if has_job then
+            match Channel.try_recv (ref jobs) with
+            | Channel.Item f ->
+                Owned.call (ref f) ()
+                ran += 1
+            | _ -> ()
+        else
+            running = false
+    ran
+
+/// UI スレッドで WM_TIMER を処理し、該当タイマーを破棄してジョブを実行します。
+def fire_timer :: ref Scheduler -> i64u -> bool = \s id ->
+    let _ = c_kill_timer s.hwnd id
+    let jobs: Channel<Owned.Function<unit, unit>> = Channel.make 1
+    let jobs_ref = ref jobs
+    let found =
+        match s.token_timers |> Anchor.read_shared (\(queue: ref Channel<(i64u * i64u * Owned.Function<unit, unit>)>) ->
+            let count = Channel.len queue
+            let mut hit = false
+            for _ in 0 ..< count do
+                match Channel.try_recv queue with
+                | Channel.Item (tid, ms, f) ->
+                    if tid == id && not hit then
+                        Channel.send jobs_ref f
+                        hit = true
+                    else
+                        Channel.send queue (tid, ms, f)
+                | _ -> ()
+            hit) with
+        | Result.Ok yes -> yes
+        | Result.Error _ -> false
+    if found then
+        match Channel.try_recv (ref jobs) with
+        | Channel.Item f -> Owned.call (ref f) ()
+        | _ -> ()
+    else
+        ()
+    found
+
+/// 未発火のタイマーと post キューの共有ハンドルを破棄します。
+def close_scheduler :: own Scheduler -> unit = \s ->
+    let hwnd = s.hwnd
+    let _ = s.token_timers |> Anchor.read_shared (\(queue: ref Channel<(i64u * i64u * Owned.Function<unit, unit>)>) ->
+        let count = Channel.len queue
+        for _ in 0 ..< count do
+            match Channel.try_recv queue with
+            | Channel.Item (tid, _, _) ->
+                let _ = c_kill_timer hwnd tid
+            | _ -> ())
+    let _ = Anchor.release_shared s.token_timers
+    let _ = Anchor.release_shared s.token_posts
+
+private def test_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_param l_param ->
+    def_proc hwnd msg w_param l_param
+
+private def pump_once :: i64u -> ref Scheduler -> unit = \_hwnd sched ->
+    let mut msg = empty_msg()
+    while peek_msg (ref mut msg) do
+        if msg.message == WM_POST then
+            let _ = drain_posts sched
+        elif msg.message == WM_ARM_TIMER then
+            arm_timer sched msg.w_param msg.l_param
+        elif msg.message == WM_TIMER then
+            let _ = fire_timer sched msg.w_param
+        else
+            translate_msg (ref msg)
+            dispatch_msg (ref msg)
+
+test "Win32 DPI scaling and WHEEL_DELTA normalization" =
+    assert (dpi_scale 96 == 1.0)
+    assert (dpi_scale 144 == 1.5)
+    assert (dpi_scale 192 == 2.0)
+    assert (to_physical 1.5 100.0 == 150.0)
+    assert (to_logical 1.5 150.0 == 100.0)
+    assert (to_physical 2.0 32.0 == 64.0)
+    assert (to_logical 2.0 64.0 == 32.0)
+    assert (wheel_v (- 120) == 48.0)
+    assert (wheel_v 120 == -48.0)
+    assert (wheel_v 60 == -24.0)
+    assert (wheel_h 120 == 48.0)
+    assert (wheel_h (- 120) == -48.0)
+    assert (wheel_param 0xff880000ul == -120)
+    assert (wheel_param 0x00780000ul == 120)
+
+test "Win32 PlatformScheduler posts and fires SetTimer on hidden HWND" =
+    enable_dpi ()
+    let cls = ZString.literal "AkariWin32TestCls"
+    let title = ZString.literal "akari test"
+    let _ = register_class (ref cls) (FnPtr.of test_wnd_proc)
+    let hwnd = create_hwnd (ref cls) (ref title) WS_POPUP 0 0 64 64
+    assert (hwnd != 0ul)
+    let sched = scheduler hwnd
+    let plat = platform (ref sched)
+    let sum = Arc.new (Mutex.create 0)
+    let a = Arc.share (ref sum)
+    let b = Arc.share (ref sum)
+    Owned.call (ref plat.post) (Owned.function (\() -> Mutex.with_lock (Arc.get (ref a)) (\n -> deref n = deref n + 1)))
+    Owned.call (ref plat.after) (10, Owned.function (\() -> Mutex.with_lock (Arc.get (ref b)) (\n -> deref n = deref n + 10)))
+    let mut waited = 0
+    while waited < 200 && Mutex.with_lock (Arc.get (ref sum)) (\n -> deref n) != 11 do
+        pump_once hwnd (ref sched)
+        waited += 1
+        let mut msg = empty_msg()
+        if Mutex.with_lock (Arc.get (ref sum)) (\n -> deref n) != 11 && get_msg (ref mut msg) > 0 then
+            if msg.message == WM_POST then
+                let _ = drain_posts (ref sched)
+            elif msg.message == WM_ARM_TIMER then
+                arm_timer (ref sched) msg.w_param msg.l_param
+            elif msg.message == WM_TIMER then
+                let _ = fire_timer (ref sched) msg.w_param
+            else
+                translate_msg (ref msg)
+                dispatch_msg (ref msg)
+        else
+            ()
+    assert (Mutex.with_lock (Arc.get (ref sum)) (\n -> deref n) == 11)
+    close_scheduler sched
+    destroy hwnd
