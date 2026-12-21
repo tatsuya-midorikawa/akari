@@ -1,0 +1,601 @@
+namespace Akari::Windows
+
+using Akari
+
+private const DWRITE_FACTORY_SHARED: i32u = 0
+private const DWRITE_WEIGHT_NORMAL: i32u = 400
+private const DWRITE_STYLE_NORMAL: i32u = 0
+private const DWRITE_STRETCH_NORMAL: i32u = 5
+private const DWRITE_WRAP_ENABLED: i32u = 0
+private const DWRITE_WRAP_NONE: i32u = 1
+private const D2D1_FACTORY_SINGLE_THREADED: i32u = 0
+private const D2D1_RT_SOFTWARE: i32u = 1
+private const DXGI_FORMAT_B8G8R8A8_UNORM: i32u = 87
+private const D2D1_ALPHA_PREMULTIPLIED: i32u = 1
+private const D2D1_AA_GRAYSCALE: i32u = 2
+private const D2D1_DRAW_COLOR_FONT: i32u = 4
+private const BI_RGB: i32u = 0
+private const DIB_RGB_COLORS: i32u = 0
+private const MAX_DIM: f32 = 100000.0f
+
+/// DirectWrite DWRITE_TEXT_METRICS 構造体です。
+@c_layout
+record TextMetrics {
+    left: f32,
+    top: f32,
+    width: f32,
+    width_with_trailing: f32,
+    height: f32,
+    layout_width: f32,
+    layout_height: f32,
+    max_bidi_depth: i32u,
+    line_count: i32u,
+}
+
+/// DirectWrite DWRITE_LINE_METRICS 構造体です。
+@c_layout
+record LineMetrics {
+    length: i32u,
+    trailing_ws: i32u,
+    newline_len: i32u,
+    height: f32,
+    baseline: f32,
+    is_trimmed: i32,
+}
+
+/// DirectWrite DWRITE_HIT_TEST_METRICS 構造体です。
+@c_layout
+record HitTestMetrics {
+    position: i32u,
+    length: i32u,
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+    bidi_level: i32u,
+    is_text: i32,
+    is_trimmed: i32,
+}
+
+/// Direct2D D2D1_COLOR_F 構造体です。
+@c_layout
+record D2DColorF {
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+}
+
+/// Direct2D D2D1_POINT_2F 構造体です。
+@c_layout
+record D2DPoint2F {
+    x: f32,
+    y: f32,
+}
+
+/// Direct2D D2D1_PIXEL_FORMAT 構造体です。
+@c_layout
+record D2DPixelFormat {
+    format: i32u,
+    alpha_mode: i32u,
+}
+
+/// Direct2D D2D1_RENDER_TARGET_PROPERTIES 構造体です。
+@c_layout
+record D2DRtProps {
+    rt_type: i32u,
+    pixel_format: D2DPixelFormat,
+    dpi_x: f32,
+    dpi_y: f32,
+    usage: i32u,
+    min_level: i32u,
+}
+
+@c_layout
+private record BitmapInfoHeader {
+    bi_size: i32u,
+    bi_width: i32,
+    bi_height: i32,
+    bi_planes: i16u,
+    bi_bit_count: i16u,
+    bi_compression: i32u,
+    bi_size_image: i32u,
+    bi_x_ppm: i32,
+    bi_y_ppm: i32,
+    bi_clr_used: i32u,
+    bi_clr_important: i32u,
+}
+
+@c_layout
+private record BitmapInfo {
+    header: BitmapInfoHeader,
+    color0: i32u,
+}
+
+/// ラスタライズ済み文字列のプリマルチプライド BGRA8 ビットマップです。
+record Bitmap {
+    width: i64,
+    height: i64,
+    ascent: f64,
+    descent: f64,
+    bgra: [ubyte],
+}
+
+@trusted
+extern interface IDWriteTextFormat : Com.IUnknown "9c906818-31d7-4fd3-a151-7c5e225db55a" {
+    set_align :: i32u -> i32
+    set_para_align :: i32u -> i32
+    set_word_wrap :: i32u -> i32
+    s06 :: i32u -> i32
+    s07 :: i32u -> i32
+    s08 :: f32 -> i32
+    s09 :: i64u -> i64u -> i32
+    s10 :: i32u -> f32 -> f32 -> i32
+    s11 :: unit -> i32u
+    s12 :: unit -> i32u
+    s13 :: unit -> i32u
+    s14 :: unit -> i32u
+    s15 :: unit -> i32u
+    s16 :: unit -> f32
+    s17 :: i64u -> i64u -> i32
+    s18 :: i64u -> i64u -> i64u -> i32
+    s19 :: i64u -> i32
+    s20 :: unit -> i32u
+    s21 :: i64u -> i32u -> i32
+    s22 :: unit -> i32u
+    s23 :: unit -> i32u
+    s24 :: unit -> i32u
+    s25 :: unit -> f32
+    s26 :: unit -> i32u
+    s27 :: i64u -> i32u -> i32
+}
+
+@trusted
+extern interface IDWriteTextLayout : IDWriteTextFormat "53737037-6d14-410b-9bfe-0b182bb70961" {
+    set_max_width :: f32 -> i32
+    set_max_height :: f32 -> i32
+    s30 :: i64u -> i64u -> i32
+    s31 :: i64u -> i64u -> i32
+    s32 :: i32u -> i64u -> i32
+    s33 :: i32u -> i64u -> i32
+    s34 :: i32u -> i64u -> i32
+    s35 :: f32 -> i64u -> i32
+    s36 :: i32 -> i64u -> i32
+    s37 :: i32 -> i64u -> i32
+    s38 :: i64u -> i64u -> i32
+    s39 :: i64u -> i64u -> i32
+    s40 :: i64u -> i64u -> i32
+    s41 :: i64u -> i64u -> i32
+    s42 :: unit -> f32
+    s43 :: unit -> f32
+    s44 :: i32u -> i64u -> i64u -> i32
+    s45 :: i32u -> i64u -> i64u -> i32
+    s46 :: i32u -> i64u -> i32u -> i64u -> i32
+    s47 :: i32u -> i64u -> i64u -> i32
+    s48 :: i32u -> i64u -> i64u -> i32
+    s49 :: i32u -> i64u -> i64u -> i32
+    s50 :: i32u -> i64u -> i64u -> i32
+    s51 :: i32u -> i64u -> i64u -> i32
+    s52 :: i32u -> i64u -> i64u -> i32
+    s53 :: i32u -> i64u -> i64u -> i32
+    s54 :: i32u -> i64u -> i64u -> i32
+    s55 :: i32u -> i64u -> i64u -> i32
+    s56 :: i32u -> i64u -> i64u -> i32
+    s57 :: i32u -> i64u -> i32u -> i64u -> i32
+    s58 :: i64u -> i64u -> f32 -> f32 -> i32
+    @count(1, i32u)
+    get_line_metrics :: ref mut [LineMetrics] -> ref mut i32u -> i32
+    get_metrics :: ref mut TextMetrics -> i32
+    s61 :: i64u -> i32
+    s62 :: i64u -> i32u -> i64u -> i32
+    s63 :: i64u -> i32
+    hit_test_point :: f32 -> f32 -> ref mut i32 -> ref mut i32 -> ref mut HitTestMetrics -> i32
+    hit_test_pos :: i32u -> i32 -> ref mut f32 -> ref mut f32 -> ref mut HitTestMetrics -> i32
+}
+
+@trusted
+extern interface IDWriteFactory : Com.IUnknown "b859ee5a-d838-4b5b-a2e8-1adc7d93db48" {
+    s03 :: i64u -> i32 -> i32
+    s04 :: i64u -> i64u -> i32u -> i64u -> i32
+    s05 :: i64u -> i32
+    s06 :: i64u -> i32
+    s07 :: i64u -> i64u -> i64u -> i32
+    s08 :: i64u -> i32u -> i64u -> i64u -> i32
+    s09 :: i32u -> i32u -> i64u -> i32u -> i32u -> i64u -> i32
+    s10 :: i64u -> i32
+    s11 :: i64u -> i64u -> i32
+    s12 :: f32 -> f32 -> f32 -> i32u -> i32u -> i64u -> i32
+    s13 :: i64u -> i32
+    s14 :: i64u -> i32
+    create_format :: ref ZString -> i64u -> i32u -> i32u -> i32u -> f32 -> ref ZString -> Result<IDWriteTextFormat, i32>
+    s16 :: i64u -> i32
+    s17 :: i64u -> i32
+    @count(1, i32u)
+    create_layout :: ref string -> ref IDWriteTextFormat -> f32 -> f32 -> Result<IDWriteTextLayout, i32>
+}
+
+@trusted
+extern interface ID2D1Resource : Com.IUnknown "2cd90691-12e2-11dc-9fed-001143a055f9" {
+    get_factory :: i64u -> unit
+}
+
+@trusted
+extern interface ID2D1Brush : ID2D1Resource "2cd906a8-12e2-11dc-9fed-001143a055f9" {
+    set_opacity :: f32 -> unit
+    set_transform :: i64u -> unit
+    get_opacity :: unit -> f32
+    get_transform :: i64u -> unit
+}
+
+@trusted
+extern interface ID2D1SolidColorBrush : ID2D1Brush "2cd906a9-12e2-11dc-9fed-001143a055f9" {
+    set_color :: ref D2DColorF -> unit
+}
+
+@trusted
+extern interface ID2D1RenderTarget : ID2D1Resource "2cd90694-12e2-11dc-9fed-001143a055f9" {
+    m00 :: i64u -> i64u -> i32u -> i64u -> i64u -> i32
+    m01 :: i64u -> i64u -> i64u -> i32
+    m02 :: i64u -> i64u -> i64u -> i64u -> i32
+    m03 :: i64u -> i64u -> i64u -> i64u -> i32
+    create_solid_brush :: ref D2DColorF -> i64u -> Result<ID2D1SolidColorBrush, i32>
+    m05 :: i64u -> i32u -> i32u -> i32u -> i64u -> i32
+    m06 :: i64u -> i64u -> i64u -> i64u -> i32
+    m07 :: i64u -> i64u -> i64u -> i64u -> i32
+    m08 :: i64u -> i64u -> i64u -> i32u -> i64u -> i32
+    m09 :: i64u -> i64u -> i32
+    m10 :: i64u -> i32
+    m11 :: i64u -> i64u -> i64u -> f32 -> i64u -> unit
+    m12 :: i64u -> i64u -> f32 -> i64u -> unit
+    m13 :: i64u -> i64u -> unit
+    m14 :: i64u -> i64u -> f32 -> i64u -> unit
+    m15 :: i64u -> i64u -> unit
+    m16 :: i64u -> i64u -> f32 -> i64u -> unit
+    m17 :: i64u -> i64u -> unit
+    m18 :: i64u -> i64u -> f32 -> i64u -> unit
+    m19 :: i64u -> i64u -> i64u -> unit
+    m20 :: i64u -> i64u -> unit
+    m21 :: i64u -> i64u -> i32u -> i64u -> i64u -> unit
+    m22 :: i64u -> i64u -> f32 -> i32u -> i64u -> unit
+    m23 :: i64u -> i32u -> i64u -> i64u -> i64u -> i32u -> i32u -> unit
+    draw_layout :: D2DPoint2F -> ref IDWriteTextLayout -> ref ID2D1Brush -> i32u -> unit
+    m25 :: i64u -> i64u -> i64u -> i32u -> unit
+    m26 :: i64u -> unit
+    m27 :: i64u -> unit
+    m28 :: i32u -> unit
+    m29 :: unit -> i32u
+    set_text_aa :: i32u -> unit
+    m31 :: unit -> i32u
+    m32 :: i64u -> unit
+    m33 :: i64u -> unit
+    m34 :: i64u -> i64u -> unit
+    m35 :: i64u -> i64u -> unit
+    m36 :: i64u -> i64u -> unit
+    m37 :: unit -> unit
+    m38 :: i64u -> i64u -> i32
+    m39 :: i64u -> unit
+    m40 :: i64u -> unit
+    m41 :: i64u -> i32u -> unit
+    m42 :: unit -> unit
+    clear :: ref D2DColorF -> unit
+    begin_draw :: unit -> unit
+    end_draw :: i64u -> i64u -> i32
+    m46 :: i64u -> i64u
+    m47 :: f32 -> f32 -> unit
+    m48 :: i64u -> i64u -> unit
+    m49 :: i64u -> i64u
+    m50 :: i64u -> i64u
+    m51 :: unit -> i32u
+    m52 :: i64u -> i32
+}
+
+@trusted
+extern interface ID2D1DCRenderTarget : ID2D1RenderTarget "1c51bc64-de61-46fd-9899-63a5d8f03950" {
+    bind_dc :: i64u -> ref Win32.Rect -> i32
+}
+
+@trusted
+extern interface ID2D1Factory : Com.IUnknown "06152247-6f50-465a-9245-118bfd3b6007" {
+    f00 :: unit -> i32
+    f01 :: i64u -> i64u -> unit
+    f02 :: i64u -> i64u -> i32
+    f03 :: i64u -> i64u -> i32
+    f04 :: i64u -> i64u -> i32
+    f05 :: i32u -> i64u -> i32u -> i64u -> i32
+    f06 :: i64u -> i64u -> i64u -> i32
+    f07 :: i64u -> i32
+    f08 :: i64u -> i64u -> i32u -> i64u -> i32
+    f09 :: i64u -> i64u -> i64u -> i32
+    f10 :: i64u -> i64u -> i64u -> i32
+    f11 :: i64u -> i64u -> i64u -> i32
+    f12 :: i64u -> i64u -> i64u -> i32
+    create_dc_rt :: ref D2DRtProps -> Result<ID2D1DCRenderTarget, i32>
+}
+
+@trusted
+@link("dwrite")
+private extern "DWriteCreateFactory" def c_dwrite_factory :: i32u -> Com.Iid<IDWriteFactory> -> Result<IDWriteFactory, i32>
+
+@trusted
+@link("d2d1")
+private extern "D2D1CreateFactory" def c_d2d_factory :: i32u -> Com.Iid<ID2D1Factory> -> i64u -> Result<ID2D1Factory, i32>
+
+@trusted
+@link("gdi32")
+private extern "CreateCompatibleDC" def c_create_dc :: i64u -> i64u
+
+@trusted
+@link("gdi32")
+private extern "DeleteDC" def c_delete_dc :: i64u -> i32
+
+@trusted
+@link("gdi32")
+private extern "CreateDIBSection" def c_create_dib :: i64u -> ref BitmapInfo -> i32u -> ref mut i64u -> i64u -> i32u -> i64u
+
+@trusted
+@link("gdi32")
+private extern "SelectObject" def c_select_obj :: i64u -> i64u -> i64u
+
+@trusted
+@link("gdi32")
+private extern "DeleteObject" def c_delete_obj :: i64u -> i32
+
+@trusted
+@count(1, none)
+private extern "memcpy" def c_copy_u8 :: ref mut [ubyte] -> i64u -> i64u -> i64u
+
+private pure def empty_metrics :: TextMetrics =
+    TextMetrics {
+        left: 0.0f,
+        top: 0.0f,
+        width: 0.0f,
+        width_with_trailing: 0.0f,
+        height: 0.0f,
+        layout_width: 0.0f,
+        layout_height: 0.0f,
+        max_bidi_depth: 0,
+        line_count: 0,
+    }
+
+private pure def empty_hit :: HitTestMetrics =
+    HitTestMetrics {
+        position: 0,
+        length: 0,
+        left: 0.0f,
+        top: 0.0f,
+        width: 0.0f,
+        height: 0.0f,
+        bidi_level: 0,
+        is_text: 0,
+        is_trimmed: 0,
+    }
+
+private def make_layout :: f64 -> f64 -> bool -> ref string -> Maybe<IDWriteTextLayout> = \font_size max_w wrap text ->
+    match c_dwrite_factory DWRITE_FACTORY_SHARED Com.iid with
+    | Result.Error _ -> Maybe.None
+    | Result.Ok factory ->
+        let sz = (if font_size < 1.0 then 1.0 else font_size) as f32
+        let font = ZString.literal "Yu Gothic UI"
+        let locale = ZString.literal "ja-jp"
+        match IDWriteFactory.create_format (ref factory) font 0ul DWRITE_WEIGHT_NORMAL DWRITE_STYLE_NORMAL DWRITE_STRETCH_NORMAL sz locale with
+        | Result.Error _ -> Maybe.None
+        | Result.Ok fmt ->
+            let _ = IDWriteTextFormat.set_word_wrap (ref fmt) (if wrap then DWRITE_WRAP_ENABLED else DWRITE_WRAP_NONE)
+            let mw = if max_w > 0.0 then max_w as f32 else MAX_DIM
+            match IDWriteFactory.create_layout (ref factory) text (ref fmt) mw MAX_DIM with
+            | Result.Ok layout -> Maybe.Some layout
+            | Result.Error _ -> Maybe.None
+
+private def line_metrics :: ref IDWriteTextLayout -> (f64 * f64) = \layout ->
+    let mut lm = [LineMetrics { length: 0, trailing_ws: 0, newline_len: 0, height: 0.0f, baseline: 0.0f, is_trimmed: 0 }]
+    let mut actual = 0
+    let _ = IDWriteTextLayout.get_line_metrics layout (ref mut lm) (ref mut actual)
+    let h = lm[0].height as f64
+    let b = lm[0].baseline as f64
+    (b, if h > b then h - b else 0.0)
+
+/// DirectWrite で単行文字列の論理ピクセル寸法を計測します。
+def measure :: f64 -> ref string -> Geom.Size = \font_size text ->
+    Routine.with_locked_thread (\() ->
+        let sz = if font_size < 1.0 then 1.0 else font_size
+        if text.length == 0 then
+            let space = " "
+            match make_layout sz 0.0 false (ref space) with
+            | Maybe.None -> Geom.size 0.0 (sz * 1.3)
+            | Maybe.Some layout ->
+                let mut m = empty_metrics()
+                let _ = IDWriteTextLayout.get_metrics (ref layout) (ref mut m)
+                Geom.size 0.0 (if m.height > 0.0f then m.height as f64 else sz * 1.3)
+        else
+            match make_layout sz 0.0 false text with
+            | Maybe.None -> Flex.measure sz text
+            | Maybe.Some layout ->
+                let mut m = empty_metrics()
+                if IDWriteTextLayout.get_metrics (ref layout) (ref mut m) < 0 then
+                    Flex.measure sz text
+                else
+                    let w = m.width_with_trailing as f64
+                    let h = m.height as f64
+                    Geom.size (if w < 0.0 then 0.0 else w) (if h < 1.0 then sz * 1.3 else h))
+
+/// 指定幅での折り返し寸法と行数を DirectWrite で計測します。
+def measure_wrapped :: f64 -> f64 -> ref string -> (Geom.Size * i64) = \font_size max_w text ->
+    let sz = if font_size < 1.0 then 1.0 else font_size
+    let width = if max_w <= 1.0 then 1.0 else max_w
+    match make_layout sz width true text with
+    | Maybe.None -> (Flex.measure sz text, 1)
+    | Maybe.Some layout ->
+        let mut m = empty_metrics()
+        if IDWriteTextLayout.get_metrics (ref layout) (ref mut m) < 0 then
+            (Flex.measure sz text, 1)
+        else
+            let lines = if m.line_count == 0 then 1 else m.line_count as i64
+            (Geom.size (m.width_with_trailing as f64) (m.height as f64), lines)
+
+/// 指定 UTF-16 インデックスのキャレット矩形を DirectWrite で算出します。
+def caret_rect :: f64 -> f64 -> i64 -> ref string -> Geom.Bounds = \font_size max_w idx text ->
+    Routine.with_locked_thread (\() ->
+        let sz = if font_size < 1.0 then 1.0 else font_size
+        let clamped = Int.clamp idx 0 text.length
+        let wrap = max_w > 0.0
+        match make_layout sz max_w wrap text with
+        | Maybe.None -> Geom.bounds (Flex.advance sz clamped text) 0.0 0.0 (sz * 1.3)
+        | Maybe.Some layout ->
+            let mut px = 0.0f
+            let mut py = 0.0f
+            let mut hm = empty_hit()
+            let _ = IDWriteTextLayout.hit_test_pos (ref layout) (clamped as i32u) 0 (ref mut px) (ref mut py) (ref mut hm)
+            let h = if hm.height > 0.0f then hm.height as f64 else sz * 1.3
+            Geom.bounds (if px < 0.0f then 0.0 else px as f64) (if hm.top < 0.0f then 0.0 else hm.top as f64) (hm.width as f64) h)
+
+/// 指定 UTF-16 インデックス位置までの水平オフセットを DirectWrite で計算します。
+def advance :: f64 -> i64 -> ref string -> f64 = \font_size idx text ->
+    if text.length == 0 || idx <= 0 then
+        0.0
+    else
+        let rect = caret_rect font_size 0.0 idx text
+        if rect.origin.x < 0.0 then 0.0 else rect.origin.x
+
+/// 行内の相対 X 座標から最も近い UTF-16 インデックスを返します。
+def index_at :: f64 -> f64 -> ref string -> i64 = \font_size rel_x text ->
+    if text.length == 0 || rel_x <= 0.0 then
+        0
+    else
+        Routine.with_locked_thread (\() ->
+            match make_layout font_size 0.0 false text with
+            | Maybe.None -> Flex.index_at font_size rel_x text
+            | Maybe.Some layout ->
+                let mut trailing = 0
+                let mut inside = 0
+                let mut hm = empty_hit()
+                if IDWriteTextLayout.hit_test_point (ref layout) (rel_x as f32) 1.0f (ref mut trailing) (ref mut inside) (ref mut hm) < 0 then
+                    0
+                else
+                    let pos = hm.position as i64
+                    let step = if trailing != 0 then hm.length as i64 else 0
+                    Int.clamp (pos + step) 0 text.length)
+
+private def draw_to_dc :: ref IDWriteTextLayout -> i64 -> i64 -> f64 -> f64 -> Maybe<Bitmap> = \layout pw ph asc desc ->
+    let props = D2DRtProps {
+        rt_type: D2D1_RT_SOFTWARE,
+        pixel_format: D2DPixelFormat { format: DXGI_FORMAT_B8G8R8A8_UNORM, alpha_mode: D2D1_ALPHA_PREMULTIPLIED },
+        dpi_x: 96.0f,
+        dpi_y: 96.0f,
+        usage: 0,
+        min_level: 0,
+    }
+    match c_d2d_factory D2D1_FACTORY_SINGLE_THREADED Com.iid 0ul with
+    | Result.Error _ -> Maybe.None
+    | Result.Ok d2d ->
+        match ID2D1Factory.create_dc_rt (ref d2d) (ref props) with
+        | Result.Error _ -> Maybe.None
+        | Result.Ok rt ->
+            let white = D2DColorF { r: 1.0f, g: 1.0f, b: 1.0f, a: 1.0f }
+            let clear_col = D2DColorF { r: 0.0f, g: 0.0f, b: 0.0f, a: 0.0f }
+            match ID2D1DCRenderTarget.create_solid_brush (ref rt) (ref white) 0ul with
+            | Result.Error _ -> Maybe.None
+            | Result.Ok solid ->
+                match Com.cast (ref solid) with
+                | Result.Error _ -> Maybe.None
+                | Result.Ok brush ->
+                    let hdc = c_create_dc 0ul
+                    let bi = BitmapInfo {
+                        header: BitmapInfoHeader {
+                            bi_size: 40,
+                            bi_width: pw as i32,
+                            bi_height: -(ph as i32),
+                            bi_planes: 1,
+                            bi_bit_count: 32,
+                            bi_compression: BI_RGB,
+                            bi_size_image: (pw * ph * 4) as i32u,
+                            bi_x_ppm: 0,
+                            bi_y_ppm: 0,
+                            bi_clr_used: 0,
+                            bi_clr_important: 0,
+                        },
+                        color0: 0,
+                    }
+                    let mut bits = 0ul
+                    let dib = c_create_dib hdc (ref bi) DIB_RGB_COLORS (ref mut bits) 0ul 0
+                    if hdc == 0ul || dib == 0ul || bits == 0ul then
+                        if dib != 0ul then
+                            let _ = c_delete_obj dib
+                        else
+                            ()
+                        if hdc != 0ul then
+                            let _ = c_delete_dc hdc
+                        else
+                            ()
+                        Maybe.None
+                    else
+                        let old = c_select_obj hdc dib
+                        let rc = Win32.Rect { left: 0, top: 0, right: pw as i32, bottom: ph as i32 }
+                        let out =
+                            if ID2D1DCRenderTarget.bind_dc (ref rt) hdc (ref rc) < 0 then
+                                Maybe.None
+                            else
+                                ID2D1DCRenderTarget.begin_draw (ref rt)
+                                ID2D1DCRenderTarget.clear (ref rt) (ref clear_col)
+                                ID2D1DCRenderTarget.set_text_aa (ref rt) D2D1_AA_GRAYSCALE
+                                ID2D1DCRenderTarget.draw_layout (ref rt) (D2DPoint2F { x: 1.0f, y: 1.0f }) layout (ref brush) D2D1_DRAW_COLOR_FONT
+                                if ID2D1DCRenderTarget.end_draw (ref rt) 0ul 0ul < 0 then
+                                    Maybe.None
+                                else
+                                    let total = pw * ph * 4
+                                    let mut buf = Array.init total (\_ -> 0uy)
+                                    let _ = c_copy_u8 (ref mut buf) bits (total as i64u)
+                                    Maybe.Some (Bitmap { width: pw, height: ph, ascent: asc, descent: desc, bgra: buf })
+                        let _ = c_select_obj hdc old
+                        let _ = c_delete_obj dib
+                        let _ = c_delete_dc hdc
+                        out
+
+/// 文字列を DirectWrite + Direct2D でプリマルチプライド BGRA8 ビットマップへラスタライズします。
+def raster :: f64 -> f64 -> ref string -> Maybe<Bitmap> = \font_size scale text ->
+    if text.length == 0 then
+        Maybe.None
+    else
+        let eff = if scale < 1.0 then 1.0 else scale
+        let scaled = (if font_size < 1.0 then 1.0 else font_size) * eff
+        match make_layout scaled 0.0 false text with
+        | Maybe.None -> Maybe.None
+        | Maybe.Some layout ->
+            let mut m = empty_metrics()
+            if IDWriteTextLayout.get_metrics (ref layout) (ref mut m) < 0 then
+                Maybe.None
+            else
+                let (asc, desc) = line_metrics (ref layout)
+                let pw = ((Math.ceil (m.width_with_trailing as f64)) as i64) + 4
+                let ph = ((Math.ceil (m.height as f64)) as i64) + 4
+                if pw <= 0 || ph <= 0 then
+                    Maybe.None
+                else
+                    draw_to_dc (ref layout) pw ph (asc / eff) (desc / eff)
+
+test "DirectWrite measures wraps hit-tests and rasterizes Japanese and emoji" =
+    let ascii = "Count: 0"
+    let jp = "灯り あかり 😀"
+    let sa = measure 18.0 (ref ascii)
+    let sj = measure 18.0 (ref jp)
+    assert (sa.width > 30.0 && sa.height >= 16.0)
+    assert (sj.width > 40.0 && sj.height >= 16.0)
+
+    let (wrapped, lines) = measure_wrapped 18.0 40.0 (ref jp)
+    assert (lines >= 2 && wrapped.height > sj.height)
+
+    let r0 = caret_rect 18.0 0.0 0 (ref jp)
+    let r2 = caret_rect 18.0 0.0 2 (ref jp)
+    let r_end = caret_rect 18.0 0.0 jp.length (ref jp)
+    assert (r0.origin.x == 0.0 && r2.origin.x > 10.0 && r_end.origin.x > r2.origin.x)
+    assert (index_at 18.0 r0.origin.x (ref jp) == 0)
+    assert (index_at 18.0 (r2.origin.x + 1.0) (ref jp) == 2)
+    assert (index_at 18.0 (r_end.origin.x + 10.0) (ref jp) == jp.length)
+
+    match raster 18.0 1.0 (ref jp) with
+    | Maybe.None -> assert false
+    | Maybe.Some bmp ->
+        assert (bmp.width > 40 && bmp.height > 16)
+        let mut lit = 0
+        for i in 0 ..< (bmp.width * bmp.height) do
+            if bmp.bgra[i * 4 + 3] > 0uy then lit += 1 else ()
+        assert (lit > 40 && bmp.bgra[3] == 0uy)
