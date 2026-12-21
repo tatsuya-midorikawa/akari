@@ -42,6 +42,14 @@ private const EFFECT_CHUNK: i64 = 512
 private const EFFECT_FLOATS: i64 = 20
 private const VP_CB_BYTES: i32u = 16
 private const ATLAS_DIM: i64 = 1024
+private const DXGI_STATUS_OCCLUDED: i32 = 0x087a0001
+
+/// SwapChain1::Present の結果状態です。
+union SwapStatus =
+    | Presented
+    | Occluded
+    | Failed
+    deriving (Eq, Display)
 
 @c_layout
 record BufferDesc {
@@ -464,6 +472,8 @@ record Renderer {
     quad_cb: ID3D11Buffer,
     sprite_cb: ID3D11Buffer,
     atlas: GlyphAtlas,
+    glyph_pages: Vec<ImagePage>,
+    glyph_entries: HashMap<string, (i64 * AtlasEntry)>,
     image_atlas: GlyphAtlas,
     image_pages: Vec<ImagePage>,
     image_entries: HashMap<string, (i64 * AtlasEntry)>,
@@ -858,6 +868,8 @@ private def build_renderer :: own ID3D11Device -> own ID3D11DeviceContext -> boo
                 quad_cb: qcb,
                 sprite_cb: scb,
                 atlas: atlas,
+                glyph_pages: Vec.empty(),
+                glyph_entries: HashMap.empty(),
                 image_atlas: img_atlas,
                 image_pages: Vec.empty(),
                 image_entries: HashMap.empty(),
@@ -1014,10 +1026,10 @@ private pure def pack_quads :: i64 -> i64 -> ref [Primitive.QuadInstance] -> [f3
 private pure def ratio :: i64 -> f64 -> f64 = \pixels logical ->
     if logical > 0.0 then (pixels as f64) / logical else 1.0
 
-private pure def pack_sprites :: i64 -> i64 -> ref [Primitive.SpriteInstance] -> [f32] = \start end sprites ->
+private pure def pack_sprites :: i64 -> i64 -> ref [(i64 * Primitive.SpriteInstance)] -> [f32] = \start end sprites ->
     let mut out: Vec<f32> = Vec.with_cap ((end - start) * SPRITE_FLOATS)
     for i in start ..< end do
-        let sp = sprites[i]
+        let (_, sp) = sprites[i]
         Vec.push sp.x (ref mut out)
         Vec.push sp.y (ref mut out)
         Vec.push sp.width (ref mut out)
@@ -1354,16 +1366,110 @@ private def upload_glyph :: ref ID3D11DeviceContext -> f64 -> own string -> ref 
         let entries = atlas.entries |> HashMap.insert key entry
         ({ atlas with entries = entries, cursor_x = nx, cursor_y = ny, row_height = nrh }, Maybe.Some entry)
 
-private def resolve_glyph :: ref ID3D11DeviceContext -> f64 -> ref Primitive.TextDrawCmd -> own GlyphAtlas -> (GlyphAtlas * Maybe<AtlasEntry>) = \ctx scale cmd atlas ->
+private pure def glyph_key :: f64 -> ref Primitive.TextDrawCmd -> string = \scale cmd ->
     let s_tag = (scale * 100.0) as i64
     let f_tag = (cmd.font_size * 10.0) as i64
-    let key = $"{s_tag}:{f_tag}:{cmd.text}"
-    match HashMap.get $"{key}" (ref atlas.entries) with
-    | Maybe.Some entry -> (atlas, Maybe.Some entry)
+    $"{s_tag}:{f_tag}:{cmd.text}"
+
+private def referenced_glyphs :: f64 -> ref [Primitive.TextDrawCmd] -> ref HashMap<string, (i64 * AtlasEntry)> -> (HashMap<string, (i64 * AtlasEntry)> * HashMap<i64, bool>) = \scale cmds entries ->
+    let mut kept: HashMap<string, (i64 * AtlasEntry)> = HashMap.empty()
+    let mut pages: HashMap<i64, bool> = HashMap.empty()
+    for cmd in cmds do
+        let key = glyph_key scale (ref cmd)
+        match HashMap.get $"{key}" entries with
+        | Maybe.Some (page, entry) ->
+            kept = HashMap.insert key (page, entry) kept
+            pages = HashMap.insert page true pages
+        | Maybe.None -> ()
+    (kept, pages)
+
+private def prune_glyphs :: f64 -> ref [Primitive.TextDrawCmd] -> own GlyphAtlas -> own Vec<ImagePage> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<ImagePage> * HashMap<string, (i64 * AtlasEntry)>) = \scale cmds atlas pages entries ->
+    if Vec.is_empty (ref pages) then
+        (atlas, pages, entries)
+    else
+        let (kept, referenced_pages) = referenced_glyphs scale cmds (ref entries)
+        let old_current = Vec.len (ref pages)
+        let current_kept = HashMap.has old_current (ref referenced_pages)
+        let mut src = reverse_pages pages
+        let mut next_pages: Vec<ImagePage> = Vec.empty()
+        let mut remap: HashMap<i64, i64> = HashMap.empty()
+        let mut i = 0
+        while not (Vec.is_empty (ref src)) do
+            match Vec.pop_mut (ref mut src) with
+            | Maybe.Some page ->
+                if HashMap.has i (ref referenced_pages) then
+                    let next = Vec.len (ref next_pages)
+                    Vec.push page (ref mut next_pages)
+                    remap = HashMap.insert i next remap
+                else
+                    ()
+            | Maybe.None -> ()
+            i += 1
+        let current = Vec.len (ref next_pages)
+        if current_kept then remap = HashMap.insert old_current current remap else ()
+        let mut next_entries: HashMap<string, (i64 * AtlasEntry)> = HashMap.empty()
+        let mut atlas_entries: HashMap<string, AtlasEntry> = HashMap.empty()
+        for cmd in cmds do
+            let key = glyph_key scale (ref cmd)
+            match HashMap.get $"{key}" (ref kept) with
+            | Maybe.Some (old, entry) ->
+                match HashMap.get old (ref remap) with
+                | Maybe.Some page ->
+                    next_entries = HashMap.insert $"{key}" (page, entry) next_entries
+                    if current_kept && page == current then atlas_entries = HashMap.insert key entry atlas_entries else ()
+                | Maybe.None -> ()
+            | Maybe.None -> ()
+        let next_atlas =
+            if current_kept then { atlas with entries = atlas_entries }
+            else { atlas with entries = HashMap.empty(), cursor_x = 1, cursor_y = 1, row_height = 0 }
+        (next_atlas, next_pages, next_entries)
+
+private def stage_sized_glyph :: ref ID3D11Device -> ref ID3D11DeviceContext -> f64 -> own string -> ref TextSystem.Bitmap -> own GlyphAtlas -> own Vec<ImagePage> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<ImagePage> * HashMap<string, (i64 * AtlasEntry)> * Maybe<(i64 * AtlasEntry)>) = \device ctx scale key bmp atlas pages entries ->
+    let tex_opt = make_tex2d device bmp.width bmp.height D3D11_USAGE_DEFAULT D3D11_BIND_SHADER_RESOURCE 0
+    let fresh_opt = make_atlas device
+    match (tex_opt, fresh_opt) with
+    | (Maybe.Some tex, Maybe.Some fresh) ->
+        match ID3D11Device.create_srv device (c_ptr_tex (ref tex) (ref tex) 0ul) 0ul with
+        | Result.Error _ -> (atlas, pages, entries, Maybe.None)
+        | Result.Ok srv ->
+            let region = Box { left: 0, top: 0, front: 0, right: bmp.width as i32u, bottom: bmp.height as i32u, back: 1 }
+            let row_pitch = (bmp.width * 4) as i32u
+            ID3D11DeviceContext.update_subresource ctx (c_ptr_tex (ref tex) (ref tex) 0ul) 0 (ref region) (ref bmp.bgra) row_pitch (row_pitch * (bmp.height as i32u))
+            let mut previous = pages
+            if not (HashMap.is_empty (ref atlas.entries)) then
+                previous = previous |> Vec.add (ImagePage { texture: atlas.texture, srv: atlas.srv })
+            else
+                ()
+            let page = Vec.len (ref previous)
+            previous = previous |> Vec.add (ImagePage { texture: tex, srv: srv })
+            let eff_s = (if scale < 1.0 then 1.0 else scale) as f32
+            let entry = AtlasEntry { uv_x: 0.0f, uv_y: 0.0f, uv_w: 1.0f, uv_h: 1.0f, logical_w: (bmp.width as f32) / eff_s, logical_h: (bmp.height as f32) / eff_s }
+            let cache = entries |> HashMap.insert key (page, entry)
+            (fresh, previous, cache, Maybe.Some (page, entry))
+    | _ -> (atlas, pages, entries, Maybe.None)
+
+private def resolve_glyph :: ref ID3D11Device -> ref ID3D11DeviceContext -> f64 -> ref Primitive.TextDrawCmd -> own GlyphAtlas -> own Vec<ImagePage> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<ImagePage> * HashMap<string, (i64 * AtlasEntry)> * Maybe<(i64 * AtlasEntry)>) = \device ctx scale cmd atlas pages entries ->
+    let key = glyph_key scale cmd
+    match HashMap.get $"{key}" (ref entries) with
+    | Maybe.Some entry -> (atlas, pages, entries, Maybe.Some entry)
     | Maybe.None ->
         match TextSystem.raster cmd.font_size scale (ref cmd.text) with
-        | Maybe.None -> (atlas, Maybe.None)
-        | Maybe.Some bmp -> upload_glyph ctx scale key (ref bmp) atlas
+        | Maybe.None -> (atlas, pages, entries, Maybe.None)
+        | Maybe.Some bmp ->
+            if bmp.width + 2 >= ATLAS_DIM || bmp.height + 2 >= ATLAS_DIM then
+                stage_sized_glyph device ctx scale key (ref bmp) atlas pages entries
+            else
+                let (current, previous, fits) = image_space device bmp.width bmp.height atlas pages
+                if not fits then
+                    (current, previous, entries, Maybe.None)
+                else
+                    let page = Vec.len (ref previous)
+                    let (next, entry) = upload_glyph ctx scale $"{key}" (ref bmp) current
+                    match entry with
+                    | Maybe.Some e ->
+                        let cache = entries |> HashMap.insert key (page, e)
+                        (next, previous, cache, Maybe.Some (page, e))
+                    | Maybe.None -> (next, previous, entries, Maybe.None)
 
 private pure def scene_groups :: ref Primitive.SceneBatch -> [(i64 * i64)] = \scene ->
     if scene.layers.length > 0 then
@@ -1373,9 +1479,11 @@ private pure def scene_groups :: ref Primitive.SceneBatch -> [(i64 * i64)] = \sc
     else
         [(scene.quad_front, scene.text_front), (scene.quads.length - scene.quad_front, scene.texts.length - scene.text_front)]
 
-private def prepare_sprites :: ref ID3D11DeviceContext -> f64 -> ref [Primitive.TextDrawCmd] -> ref [(i64 * i64)] -> own GlyphAtlas -> (GlyphAtlas * [Primitive.SpriteInstance] * [i64]) = \ctx scale cmds groups atlas_in ->
+private def prepare_sprites :: ref ID3D11Device -> ref ID3D11DeviceContext -> f64 -> ref [Primitive.TextDrawCmd] -> ref [(i64 * i64)] -> own GlyphAtlas -> own Vec<ImagePage> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<ImagePage> * HashMap<string, (i64 * AtlasEntry)> * [(i64 * Primitive.SpriteInstance)] * [i64]) = \device ctx scale cmds groups atlas_in pages_in entries_in ->
     let mut atlas = atlas_in
-    let mut sprites: Vec<Primitive.SpriteInstance> = Vec.with_cap cmds.length
+    let mut pages = pages_in
+    let mut entries = entries_in
+    let mut sprites: Vec<(i64 * Primitive.SpriteInstance)> = Vec.with_cap cmds.length
     let mut counts: Vec<i64> = Vec.empty()
     let mut start = 0
     for (_, count) in groups do
@@ -1383,10 +1491,12 @@ private def prepare_sprites :: ref ID3D11DeviceContext -> f64 -> ref [Primitive.
         let end = Int.clamp (start + count) start cmds.length
         for i in start ..< end do
             let cmd = ref cmds[i]
-            let (next_atlas, entry_opt) = resolve_glyph ctx scale cmd atlas
+            let (next_atlas, next_pages, next_entries, entry_opt) = resolve_glyph device ctx scale cmd atlas pages entries
             atlas = next_atlas
+            pages = next_pages
+            entries = next_entries
             match entry_opt with
-            | Maybe.Some e ->
+            | Maybe.Some (page, e) ->
                 let sp = Primitive.SpriteInstance {
                     x: cmd.origin.x as f32,
                     y: cmd.origin.y as f32,
@@ -1402,11 +1512,11 @@ private def prepare_sprites :: ref ID3D11DeviceContext -> f64 -> ref [Primitive.
                     a: cmd.color.a,
                     clip: cmd.clip,
                 }
-                Vec.push sp (ref mut sprites)
+                Vec.push (page, sp) (ref mut sprites)
             | Maybe.None -> ()
         Vec.push (Vec.len (ref sprites) - before) (ref mut counts)
         start = end
-    (atlas, Vec.to_array sprites, Vec.to_array counts)
+    (atlas, pages, entries, Vec.to_array sprites, Vec.to_array counts)
 
 private def draw_quads :: ref Renderer -> i64 -> i64 -> ref [Primitive.QuadInstance] -> unit = \r start end quads ->
     if end <= start then
@@ -1428,24 +1538,30 @@ private def draw_quads :: ref Renderer -> i64 -> i64 -> ref [Primitive.QuadInsta
                 ()
             pos = stop
 
-private def draw_sprites :: ref Renderer -> i64 -> i64 -> ref [Primitive.SpriteInstance] -> unit = \r start end sprites ->
+private def draw_sprites :: ref Renderer -> i64 -> i64 -> ref [(i64 * Primitive.SpriteInstance)] -> unit = \r start end sprites ->
     if end <= start then
         ()
     else
         let blend_fac = [0.0f, 0.0f, 0.0f, 0.0f]
-        let srv_arr = [c_ptr_srv (ref r.atlas.srv) (ref r.atlas.srv) 0ul]
         let samp_arr = [c_ptr_samp (ref r.sampler) (ref r.sampler) 0ul]
         ID3D11DeviceContext.om_set_blend (ref r.ctx) (ref r.blend_premul) (ref blend_fac) 0xffffffff
         ID3D11DeviceContext.vs_set_shader (ref r.ctx) (ref r.sprite_vs) 0ul 0
         ID3D11DeviceContext.ps_set_shader (ref r.ctx) (ref r.sprite_ps) 0ul 0
-        ID3D11DeviceContext.ps_set_srv (ref r.ctx) 0 1 (ref srv_arr)
         ID3D11DeviceContext.ps_set_samplers (ref r.ctx) 0 1 (ref samp_arr)
         let mut pos = start
         while pos < end do
-            let stop = if pos + SPRITE_CHUNK < end then pos + SPRITE_CHUNK else end
+            let (page, _) = sprites[pos]
+            let mut stop = pos + 1
+            let mut same = true
+            while stop < end && same && stop - pos < SPRITE_CHUNK do
+                let (next, _) = sprites[stop]
+                if next == page then stop += 1 else same = false
             let packed = pack_sprites pos stop sprites
             if upload_cb (ref r.ctx) (ref r.sprite_cb) (ref packed) then
+                let srv = if page < Vec.len (ref r.glyph_pages) then ref (Vec.at page (ref r.glyph_pages)).srv else ref r.atlas.srv
+                let srv_arr = [c_ptr_srv srv srv 0ul]
                 let scb_arr = [c_ptr_buf (ref r.sprite_cb) (ref r.sprite_cb) 0ul]
+                ID3D11DeviceContext.ps_set_srv (ref r.ctx) 0 1 (ref srv_arr)
                 ID3D11DeviceContext.vs_set_cb (ref r.ctx) 1 1 (ref scb_arr)
                 ID3D11DeviceContext.draw_inst (ref r.ctx) 6 ((stop - pos) as i32u) 0 0
             else
@@ -1515,10 +1631,11 @@ private def encode_rtv :: i64 -> i64 -> ref ID3D11RenderTargetView -> ref Primit
     let sy = ratio h scene.viewport.height
     let scale = if sx > sy then sx else sy
     let groups = scene_groups scene
-    let (next_atlas, sprites, counts) = prepare_sprites (ref r_in.ctx) scale (ref scene.texts) (ref groups) r_in.atlas
+    let (pruned_g_atlas, pruned_g_pages, pruned_g_entries) = prune_glyphs scale (ref scene.texts) r_in.atlas r_in.glyph_pages r_in.glyph_entries
+    let (next_atlas, glyph_pages, glyph_entries, sprites, counts) = prepare_sprites (ref r_in.device) (ref r_in.ctx) scale (ref scene.texts) (ref groups) pruned_g_atlas pruned_g_pages pruned_g_entries
     let (pruned_atlas, pruned_pages, pruned_entries) = prune_images (ref scene.images) r_in.image_atlas r_in.image_pages r_in.image_entries
     let (image_atlas, image_pages, image_entries, images) = prepare_images (ref r_in.device) (ref r_in.ctx) (ref scene.images) pruned_atlas pruned_pages pruned_entries
-    let r = { r_in with atlas = next_atlas, image_atlas = image_atlas, image_pages = image_pages, image_entries = image_entries }
+    let r = { r_in with atlas = next_atlas, glyph_pages = glyph_pages, glyph_entries = glyph_entries, image_atlas = image_atlas, image_pages = image_pages, image_entries = image_entries }
     let vp_data = [scene.viewport.width as f32, scene.viewport.height as f32, sx as f32, sy as f32]
     if not (upload_cb (ref r.ctx) (ref r.vp_cb) (ref vp_data)) then
         (r, false)
@@ -1559,14 +1676,18 @@ private def encode_rtv :: i64 -> i64 -> ref ID3D11RenderTargetView -> ref Primit
             s += s_count
         (r, true)
 
-/// SwapChain のバックバッファへ SceneBatch を描画し、Present します。
-def draw_swap :: i32u -> ref Primitive.SceneBatch -> ref SwapTarget -> own Renderer -> (Renderer * bool) = \sync scene target r ->
+/// SwapChain のバックバッファへ SceneBatch を描画し、Present の結果を返します。
+def draw_swap :: i32u -> ref Primitive.SceneBatch -> ref SwapTarget -> own Renderer -> (Renderer * SwapStatus) = \sync scene target r ->
     let (next_r, ok) = encode_rtv target.width target.height (ref target.rtv) scene r
     if ok then
-        let _ = IDXGISwapChain1.present (ref target.swap) sync 0
-        (next_r, true)
+        let hr = IDXGISwapChain1.present (ref target.swap) sync 0
+        let status =
+            if hr == DXGI_STATUS_OCCLUDED then SwapStatus.Occluded
+            elif hr < 0 then SwapStatus.Failed
+            else SwapStatus.Presented
+        (next_r, status)
     else
-        (next_r, false)
+        (next_r, SwapStatus.Failed)
 
 private def readback :: ref ID3D11DeviceContext -> ref ID3D11Texture2D -> ref ID3D11Texture2D -> i64 -> i64 -> Maybe<[ubyte]> = \ctx src stage w h ->
     let src_ptr = c_ptr_tex src src 0ul
@@ -1842,3 +1963,74 @@ test "D3D11Extended clips primitives and manages multi-page and oversized image 
             assert (px_is (ref px2) 1024 512 8 255uy 0uy 0uy)
             assert (px_is (ref px2) 1024 20 24 0uy 0uy 255uy)
             assert (px_is (ref px2) 1024 50 24 0uy 0uy 0uy)
+
+test "D3D11 glyph atlas keeps frame-live pages and renders oversized text" =
+    match create_warp () with
+    | Maybe.None -> assert false
+    | Maybe.Some r0 ->
+        let mut r_tight = r0
+        r_tight.atlas.cursor_y = ATLAS_DIM - 50
+        r_tight.atlas.cursor_x = ATLAS_DIM - 200
+        r_tight.atlas.row_height = 0
+        let t1 = Primitive.TextDrawCmd { text: "灯りテスト１", origin: Geom.point 8.0 8.0, font_size: 20.0, color: Color.rgba 1.0f 1.0f 0.0f 1.0f, clip: Primitive.clear() }
+        let t2 = Primitive.TextDrawCmd { text: "灯りテスト２", origin: Geom.point 8.0 44.0, font_size: 20.0, color: Color.rgba 0.0f 1.0f 1.0f 1.0f, clip: Primitive.clear() }
+        let page_scene = Primitive.SceneBatch {
+            viewport: Geom.size 160.0 96.0,
+            clear_color: Color.rgba 0.0f 0.0f 0.0f 1.0f,
+            quads: [],
+            texts: [t1, t2],
+            quad_front: 0,
+            text_front: 2,
+            layers: [(0, 2)],
+            shadows: [],
+            underlines: [],
+            paths: [],
+            images: [],
+            animation: false,
+        }
+        let (r1, px_opt) = r_tight |> offscreen 160 96 (ref page_scene)
+        assert (Vec.len (ref r1.glyph_pages) >= 1)
+        match px_opt with
+        | Maybe.None -> assert false
+        | Maybe.Some px ->
+            let mut yel = 0
+            let mut cyn = 0
+            for y in 8 ..< 40 do
+                for x in 8 ..< 140 do
+                    let i = (y * 160 + x) * 4
+                    if px[i + 2] > 60uy && px[i + 1] > 60uy && px[i] < 40uy then yel += 1 else ()
+            for y in 44 ..< 76 do
+                for x in 8 ..< 140 do
+                    let i = (y * 160 + x) * 4
+                    if px[i] > 60uy && px[i + 1] > 60uy && px[i + 2] < 40uy then cyn += 1 else ()
+            assert (yel > 20 && cyn > 20)
+        let long_txt = "灯りあかり漢字表示テスト灯りあかり漢字表示テスト灯りあかり漢字表示テスト灯りあかり漢字表示テスト灯りあかり漢字表示テスト"
+        let wide_cmd = Primitive.TextDrawCmd { text: long_txt, origin: Geom.point 4.0 8.0, font_size: 24.0, color: Color.rgba 1.0f 1.0f 1.0f 1.0f, clip: Primitive.clear() }
+        let wide_scene = Primitive.SceneBatch {
+            viewport: Geom.size 1200.0 48.0,
+            clear_color: Color.rgba 0.0f 0.0f 0.0f 1.0f,
+            quads: [],
+            texts: [wide_cmd],
+            quad_front: 0,
+            text_front: 1,
+            layers: [(0, 1)],
+            shadows: [],
+            underlines: [],
+            paths: [],
+            images: [],
+            animation: false,
+        }
+        let (_r2, wide_opt) = r1 |> offscreen 1200 48 (ref wide_scene)
+        match wide_opt with
+        | Maybe.None -> assert false
+        | Maybe.Some px ->
+            let mut left_lit = 0
+            let mut right_lit = 0
+            for y in 8 ..< 44 do
+                for x in 4 ..< 300 do
+                    let i = (y * 1200 + x) * 4
+                    if px[i] > 40uy && px[i + 1] > 40uy && px[i + 2] > 40uy then left_lit += 1 else ()
+                for x in 800 ..< 1180 do
+                    let i = (y * 1200 + x) * 4
+                    if px[i] > 40uy && px[i + 1] > 40uy && px[i + 2] > 40uy then right_lit += 1 else ()
+            assert (left_lit > 40 && right_lit > 40)

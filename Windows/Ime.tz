@@ -129,6 +129,13 @@ pure def apply_comp :: i64 -> Maybe<string> -> Maybe<string> -> i64 -> own ImeSt
                         let pos = if cursor < 0 then comp.length else Int.clamp cursor 0 comp.length
                         ImeState.mark $"{comp}" pos 0 ImeState.NOT_FOUND 0ul after_res
                 | Maybe.None -> after_res
+            elif (flags & (GCS_CURSORPOS as i64)) != 0 && cursor >= 0 then
+                match after_res.marked with
+                | Maybe.Some (mloc, mlen) ->
+                    let pos = Int.clamp cursor 0 mlen
+                    let target = ImeState.boundary (mloc + pos) (ref after_res.buffer)
+                    { after_res with selected_loc = target, selected_len = 0, anchor = -1, trailing = false }
+                | Maybe.None -> after_res
             else
                 after_res
         (final_state, committed_opt)
@@ -254,7 +261,9 @@ test "WindowsIme applies composition updates commits and clears on empty or zero
     let s0 = ImeState.empty() |> ImeState.focus "note" "灯り"
     let (s1, c1) = apply_comp (GCS_COMPSTR as i64 | GCS_CURSORPOS as i64) Maybe.None (Maybe.Some "あかり") 3 s0
     assert (c1 == Maybe.None && ImeState.is_marked (ref s1) && s1.buffer == "灯りあかり" && ImeState.caret (ref s1) == 5)
-    let (s2, c2) = apply_comp (GCS_COMPSTR as i64) Maybe.None (Maybe.Some "") 0 s1
+    let (s1_cur, c1_cur) = apply_comp (GCS_CURSORPOS as i64) Maybe.None Maybe.None 1 s1
+    assert (c1_cur == Maybe.None && ImeState.is_marked (ref s1_cur) && s1_cur.buffer == "灯りあかり" && s1_cur.marked == Maybe.Some (2, 3) && ImeState.caret (ref s1_cur) == 3)
+    let (s2, c2) = apply_comp (GCS_COMPSTR as i64) Maybe.None (Maybe.Some "") 0 s1_cur
     assert (c2 == Maybe.None && not (ImeState.is_marked (ref s2)) && s2.buffer == "灯り")
     let (s3, _) = apply_comp (GCS_COMPSTR as i64) Maybe.None (Maybe.Some "にほん") 3 s2
     let (s4, c4) = apply_comp 0 Maybe.None Maybe.None (- 1) s3

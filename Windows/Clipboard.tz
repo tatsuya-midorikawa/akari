@@ -6,6 +6,16 @@ private const CF_UNICODETEXT: i32u = 13
 private const GMEM_MOVEABLE: i32u = 0x0002
 private const OPEN_RETRIES: i64 = 5
 private const OPEN_RETRY_MS: i32u = 5
+private const HWND_MESSAGE: i64u = 0xfffffffffffffffdul
+
+@trusted
+@link("user32")
+private extern "CreateWindowExW" def c_create_owner ::
+    i32u -> ref ZString -> ref ZString -> i32u -> i32 -> i32 -> i32 -> i32 -> i64u -> i64u -> i64u -> i64u -> i64u
+
+@trusted
+@link("user32")
+private extern "DestroyWindow" def c_destroy_owner :: i64u -> i32
 
 @trusted
 @link("user32")
@@ -59,11 +69,11 @@ private extern "memcpy" def c_copy_to_mem :: i64u -> ref [i16u] -> i64u -> i64u
 @count(1, none)
 private extern "memcpy" def c_copy_from_mem :: ref mut [i16u] -> i64u -> i64u -> i64u
 
-private def open_retry :: unit -> bool = \() ->
+private def open_retry :: i64u -> bool = \owner ->
     let mut attempt = 0
     let mut opened = false
     while attempt < OPEN_RETRIES && not opened do
-        if c_open 0ul != 0 then
+        if c_open owner != 0 then
             opened = true
         else
             c_sleep OPEN_RETRY_MS
@@ -72,7 +82,7 @@ private def open_retry :: unit -> bool = \() ->
 
 /// Win32 システムクリップボードから UTF-16 文字列（CF_UNICODETEXT）を読み取ります。
 def read :: unit -> string = \() ->
-    if not (open_retry ()) then
+    if not (open_retry 0ul) then
         ""
     else
         let hmem = c_get_data CF_UNICODETEXT
@@ -101,40 +111,58 @@ def read :: unit -> string = \() ->
                 let trimmed = Array.init len (\i -> units[i])
                 String.of_u16 trimmed
 
-/// UTF-16 文字列を Win32 システムクリップボード（CF_UNICODETEXT）へ書き込みます。
-def write :: ref string -> unit = \text ->
-    let units = Array.init (text.length + 1) (\i -> if i < text.length then text[i] else 0us)
-    let bytes = (units.length as i64u) * 2ul
-    let hmem = c_global_alloc GMEM_MOVEABLE bytes
-    if hmem == 0ul then
+private def write_owned :: i64u -> ref string -> unit = \owner text ->
+    let temp = if owner != 0ul then 0ul else c_create_owner 0 (ZString.literal "STATIC") (ZString.literal "") 0 0 0 0 0 HWND_MESSAGE 0ul 0ul 0ul
+    let eff_owner = if owner != 0ul then owner else temp
+    if eff_owner == 0ul then
         ()
     else
-        let ptr = c_global_lock hmem
-        if ptr == 0ul then
-            let _ = c_global_free hmem
+        let units = Array.init (text.length + 1) (\i -> if i < text.length then text[i] else 0us)
+        let bytes = (units.length as i64u) * 2ul
+        let hmem = c_global_alloc GMEM_MOVEABLE bytes
+        if hmem == 0ul then
             ()
         else
-            let _ = c_copy_to_mem ptr (ref units) bytes
-            let _ = c_global_unlock hmem
-            if not (open_retry ()) then
+            let ptr = c_global_lock hmem
+            if ptr == 0ul then
                 let _ = c_global_free hmem
                 ()
             else
-                let _ = c_empty ()
-                let res = c_set_data CF_UNICODETEXT hmem
-                let _ = c_close ()
-                if res == 0ul then
+                let _ = c_copy_to_mem ptr (ref units) bytes
+                let _ = c_global_unlock hmem
+                if not (open_retry eff_owner) then
                     let _ = c_global_free hmem
-                else
                     ()
+                elif c_empty () != 0 then
+                    let res = c_set_data CF_UNICODETEXT hmem
+                    if res == 0ul then
+                        let _ = c_global_free hmem
+                    else
+                        ()
+                    let _ = c_close ()
+                else
+                    let _ = c_global_free hmem
+                    let _ = c_close ()
+        if temp != 0ul then
+            let _ = c_destroy_owner temp
+        else
+            ()
+
+/// UTF-16 文字列を Win32 システムクリップボード（CF_UNICODETEXT）へ書き込みます。
+def write :: ref string -> unit = \text ->
+    write_owned 0ul text
+
+/// 指定 HWND を所有者に設定した Win32 クリップボードを返します。
+def owned :: i64u -> Akari::Clipboard = \hwnd ->
+    Akari::Clipboard {
+        read: Owned.function (\() -> read ()),
+        write: Owned.function (\s -> write_owned hwnd (ref s)),
+        store: Maybe.None,
+    }
 
 /// Akari 共通の Clipboard インタフェースで Win32 クリップボードを返します。
 def system :: unit -> Akari::Clipboard = \() ->
-    Akari::Clipboard {
-        read: Owned.function (\() -> read ()),
-        write: Owned.function (\s -> write (ref s)),
-        store: Maybe.None,
-    }
+    owned 0ul
 
 test "Windows Clipboard UTF-16 roundtrip preserves Japanese emoji and newlines" =
     let saved = read ()
