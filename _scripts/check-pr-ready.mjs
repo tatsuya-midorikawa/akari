@@ -28,8 +28,8 @@ const SCRIPT_SUITES = [
     [/^(?:scripts|tests)\/slot\.mjs$/, node('tests/slot.mjs')],
     [/^(?:scripts\/build-pgo|tests\/build_pgo)\.mjs$/, node('tests/build_pgo.mjs')],
     [/^(?:scripts\/check-pr-ready|tests\/check_pr_ready)\.mjs$/, node('tests/check_pr_ready.mjs')],
-    [/^\.claude\/skills\/dev-velocity-audit\//, node('--test', '.claude/skills/dev-velocity-audit/scripts/audit-velocity.test.mjs')],
-    [/^\.claude\/skills\/vscode-publish\//, node('--test', '.claude/skills/vscode-publish/scripts/verify-release.test.mjs')],
+    [/^(?:\.claude|\.agents|\.github)\/skills\/code-slop-audit\//, node('--test', '.claude/skills/code-slop-audit/scripts/audit-slop.test.mjs')],
+    [/^(?:\.claude|\.agents|\.github)\/skills\/dev-velocity-audit\//, node('--test', '.claude/skills/dev-velocity-audit/scripts/audit-velocity.test.mjs')],
 ];
 
 /** The areas of the repository that `files` (paths relative to the root, `/`-separated) touch. */

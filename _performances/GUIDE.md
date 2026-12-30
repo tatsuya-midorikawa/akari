@@ -5,7 +5,7 @@
 ## 1. 文体と基本原則
 
 1. **記述ルールとコーディングスタイル**
-   - すべてのチケット・計測記録・コメントは [.claude/instructions/natural-japanese.instructions.md](../.claude/instructions/natural-japanese.instructions.md) と [_features/GUIDE.md](../_features/GUIDE.md) §1 に従って記述します。
+   - すべてのチケット・計測記録・コメントは [.github/instructions/natural-japanese.instructions.md](../.github/instructions/natural-japanese.instructions.md) と [_features/GUIDE.md](../_features/GUIDE.md) §1 に従って記述します。
    - 「退行」ではなく「リグレッション」または「デグレ」を使い、抽象語（「高速に」「軽量に」「適切に」など）ではなく実測値（ミリ秒、バイト数、アロケーション回数）で記述します。
    - コード変更は [AGENTS.md](../AGENTS.md) の API 命名・引数順序・コーディングスタイル規約に従い、`sh _scripts/check-api-style.sh` を通過させます。
 2. **意味論と安全性の保持**

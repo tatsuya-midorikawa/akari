@@ -14,7 +14,7 @@ paths: ["**/*.{tz,tc,tt}"]
    - `Module.fn` でモジュール名が持つ意味や対象型名を繰り返さない（例: `Style.default_style` → `Style.base`、`SessionDriver.make_driver` → `SessionDriver.create`、`MetalRenderer.render_offscreen_bgra` → `MetalRenderer.offscreen`、`WindowApp.run_window_ime_e2e` → `WindowApp.smoke`、`Sim.SimSession` → `Sim.Session`）。
    - コンストラクタに冗長な `make_` を付けず、`_of`・`_at`・`default_*` のような説明的接辞を避ける。
 2. **対象（subject）は最後の引数（D-59）**
-   - 読み取り・変換・更新の対象（`Color`, `Geom.Bounds`, `Style`, `Node`, `Flex.Layout`, `ImeState`, `Program`, `Sim.Session`, `MetalRenderer.Renderer`, `text: ref string`）は最後の引数に置き、`|>` と `>>` で合成できるようにする。
+   - 読み取り・変換・更新の対象（`Color`, `Geom.Bounds`, `Style`, `Node`, `Flex.Layout`, `ImeState`, `Program`, `Sim.Session`, `MetalRenderer.Renderer`, `D3D11Renderer.Renderer`, `text: ref string`）は最後の引数に置き、`|>` と `>>` で合成できるようにする。
    - 例外は FFI ハンドル（`extern class` / `extern protocol` / `extern view`）、数値演算、コンパイラプロトコル、テスト・スモークハーネスのみとする。
 3. **定数・コンストラクタ・可視性**
    - `const` 宣言はすべて `UPPER_SNAKE_CASE` にする（`const def` は `snake_case`）。

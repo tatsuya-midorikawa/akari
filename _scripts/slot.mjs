@@ -32,7 +32,9 @@ function stale(dir) {
     try {
         const pid = Number(readFileSync(join(dir, 'pid'), 'utf8').trim());
         if (Number.isInteger(pid) && pid > 0) return !alive(pid);
-    } catch {}
+    } catch {
+        // An unreadable pid file is handled like an empty one below.
+    }
     // Missing, empty or partially written pid: the owner is between mkdir and atomic pid publish.
     // Only an entry that stays uninitialized for a minute is a crash leftover.
     try {
@@ -65,7 +67,9 @@ function withGuard(name, fn) {
         if (error.code !== 'EEXIST') throw error;
         try {
             if (Date.now() - statSync(guard).mtimeMs > 10_000) rmSync(guard, { recursive: true, force: true });
-        } catch {}
+        } catch {
+            // Another process removed or replaced the guard first; the caller retries either way.
+        }
         return undefined;
     }
     try {

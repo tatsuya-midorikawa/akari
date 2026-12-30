@@ -58,7 +58,7 @@
    - `match` と各 `|` アームは同じ列に揃え、1 行に複数の文や束縛を書きません。
 2. **関数規模・コメント・型・数値リテラル**:
    - 1 関数は単一責務で 48 行前後・ローカル変数 5〜10 個以内を目安にします。
-   - 公開する型・定数・関数の先頭には `///` で WHAT / WHY を簡潔に記述します。日本語の文体は [.claude/instructions/natural-japanese.instructions.md](.claude/instructions/natural-japanese.instructions.md) に従います。関数本体内に HOW を説明するコメントを過剰に書きません。
+   - 公開する型・定数・関数の先頭には `///` で WHAT / WHY を簡潔に記述します。日本語の文体は [.github/instructions/natural-japanese.instructions.md](.github/instructions/natural-japanese.instructions.md) に従います。関数本体内に HOW を説明するコメントを過剰に書きません。
    - 構造を隠蔽するだけのラッパー `type` 別名や、計測根拠のない 3 行超への `@inline` 付与を避けます。
    - 数値リテラルは、型注釈・レコードフィールド型・関数シグネチャから期待型が確定している箇所ではサフィックスを省略し、型指定が必要な箇所だけ全小文字の短縮サフィックス（`1.0f`・`0ul`・`0us`・`0uy`・`0s`）を使います（Tsuzuri D-71）。
    - ソースファイル内にエディタ固有の modeline（`vim:`・`emacs` 等）を書きません。
@@ -66,7 +66,7 @@
 ## 5. ディレクトリ命名規約
 
 - **ライブラリ実装ディレクトリ**: `PascalCase`（`Core/`・`Layout/`・`Scene/`・`Runtime/`・`Sim/`・`MacOS/` 等）とし、公開モジュールを配置します。
-- **非ライブラリディレクトリ**: サンプル・スクリプト・チケット・ベンチマークなど、ライブラリ実装本体に含まれない管理用ディレクトリには先頭に `_` を付けます（`_examples/`・`_scripts/`・`_features/`・`_performances/`・`_bench/` 等）。隠し設定ディレクトリ（`.git/`・`.github/`・`.claude/`）とビルド出力（`target/`）は例外とします。
+- **非ライブラリディレクトリ**: サンプル・スクリプト・チケット・ベンチマークなど、ライブラリ実装本体に含まれない管理用ディレクトリには先頭に `_` を付けます（`_examples/`・`_scripts/`・`_features/`・`_performances/`・`_bench/` 等）。隠し設定ディレクトリ（`.git/`・`.github/`・`.agents/`・`.claude/`）とビルド出力（`target/`）は例外とします。
 
 ## 6. 検証コマンド
 
