@@ -4,7 +4,7 @@
 
 ## 1. 文体とチケット記述ルール
 
-すべてのチケット・ドキュメント・コード内コメントは [.claude/instructions/natural-japanese.instructions.md](../.claude/instructions/natural-japanese.instructions.md) に従って記述します。
+すべてのチケット・ドキュメント・コード内コメントは [.github/instructions/natural-japanese.instructions.md](../.github/instructions/natural-japanese.instructions.md) に従って記述します。
 
 1. **能動態と受動態の使い分け**
    - 利用者や開発者が意思を持って操作する内容は能動態で書きます（例: 「利用者がボタンを押す」「開発者がハンドラを登録する」）。
@@ -21,7 +21,7 @@
 
 ## 2. API 設計とコーディングスタイル規約
 
-新規の公開 API と実装コードはすべて [AGENTS.md](../AGENTS.md) および [.claude/instructions/api-and-coding-style.instructions.md](../.claude/instructions/api-and-coding-style.instructions.md) に従います。
+新規の公開 API と実装コードはすべて [AGENTS.md](../AGENTS.md) および [.github/instructions/api-and-coding-style.instructions.md](../.github/instructions/api-and-coding-style.instructions.md) に従います。
 
 1. **C 標準ライブラリ風の簡潔命名とモジュール名重複の禁止（Tsuzuri D-70）**: 公開関数・公開型には短く非説明的な名前を付け、`Module.fn` / `Module.Type` でモジュール名と同じ概念を繰り返しません。
 2. **対象（subject）は最後の引数（Tsuzuri D-59）**: 読み取り・変換・更新の対象となる値およびテキスト（`ref string`）は最後の引数に置き、`|>` と `>>` の合成を維持します。
