@@ -106,9 +106,9 @@ test "Scroll Clip geometry intersects nested and disjoint bounds" =
     let crossed = intersect outer inner
     assert (crossed == bounds 30.0 20.0 30.0 30.0)
     assert (intersect inner outer == crossed)
-    assert (inside (point 30.0 20.0) (ref crossed))
-    assert (not (inside (point 60.0 30.0) (ref crossed)))
+    assert (inside (point 30.0 20.0) crossed)
+    assert (not (inside (point 60.0 30.0) crossed))
     let disjoint = intersect outer (bounds 110.0 20.0 20.0 10.0)
-    assert (is_empty (ref disjoint))
+    assert (is_empty disjoint)
     assert (clip (Maybe.Some outer) inner == Maybe.Some crossed)
     assert (clip Maybe.None outer == Maybe.Some outer)

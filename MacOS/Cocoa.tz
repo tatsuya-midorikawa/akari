@@ -2,24 +2,28 @@ namespace Akari::MacOS
 
 using Akari
 
+/// AppKit の 2 次元点座標です。
 @c_layout
 record NSPoint {
     x: f64,
     y: f64,
 } deriving (Eq, Display)
 
+/// AppKit の 2 次元サイズです。
 @c_layout
 record NSSize {
     width: f64,
     height: f64,
 } deriving (Eq, Display)
 
+/// AppKit の矩形領域です。
 @c_layout
 record NSRect {
     origin: NSPoint,
     size: NSSize,
 } deriving (Eq, Display)
 
+/// Foundation の文字範囲構造体です。
 @c_layout
 record NSRange {
     location: i64u,
@@ -38,9 +42,11 @@ pure def size :: f64 -> f64 -> NSSize = \w h ->
 pure def rect :: f64 -> f64 -> f64 -> f64 -> NSRect = \x y w h ->
     NSRect { origin: point x y, size: size w h }
 
+/// 指定メモリアドレスへ NSRange を書き込みます。
 @trusted
 extern view def write_range :: ExternAddr -> ref NSRange -> unit
 
+/// Objective-C の基底クラス NSObject です。
 @trusted
 @link(framework = "Foundation")
 extern class NSObject : ObjC.Object {
@@ -49,6 +55,7 @@ extern class NSObject : ObjC.Object {
     init :: unit -> Maybe<Self>
 }
 
+/// Foundation の不変文字列 NSString です。
 @trusted
 @link(framework = "Foundation")
 extern class sync NSString : NSObject {
@@ -67,19 +74,20 @@ def of_str :: ref string -> NSString = \s ->
         ObjC.literal ""
     else
         let units = String.to_u16 $"{s}"
-        NSString.with_utf16 (ref units)
+        NSString.with_utf16 units
 
 /// NSString から Tsuzuri の UTF-16 string を構築します。
 def to_str :: ref NSString -> string = \ns ->
     let len_u = NSString.length ns
-    if len_u == 0ul then
+    if len_u == 0 then
         ""
     else
         let n = len_u as i64
         let mut buf = Array.init n (\_ -> 0us)
-        cf_string_get_characters ns (NSRange { location: 0, length: len_u }) (ref mut buf)
+        cf_string_get_characters ns (NSRange { location: 0, length: len_u }) buf
         String.of_u16 buf
 
+/// Foundation のエラー情報 NSError です。
 @trusted
 @link(framework = "Foundation")
 extern class NSError : NSObject {
@@ -87,12 +95,14 @@ extern class NSError : NSObject {
     localizedDescription :: unit -> NSString
 }
 
+/// Foundation の配列クラス NSArray です。
 @trusted
 @link(framework = "Foundation")
 extern class NSArray : NSObject {
     class array :: unit -> Self
 }
 
+/// Foundation の可変辞書クラス NSMutableDictionary です。
 @trusted
 @link(framework = "Foundation")
 extern class NSMutableDictionary : NSObject {
@@ -100,6 +110,7 @@ extern class NSMutableDictionary : NSObject {
     "setObject:forKey:" set_object :: ref ObjC.Object -> ref ObjC.Object -> unit
 }
 
+/// Foundation の属性付き文字列クラス NSAttributedString です。
 @trusted
 @link(framework = "Foundation")
 extern class NSAttributedString : NSObject {
@@ -122,16 +133,16 @@ def clipboard :: unit -> Clipboard = \() ->
     Clipboard {
         read: Owned.function (\() ->
             let board = NSPasteboard.generalPasteboard ()
-            let kind = ObjC.literal "public.utf8-plain-text"
-            match NSPasteboard.string_for_type (ref board) (ref kind) with
-            | Maybe.Some text -> to_str (ref text)
+            let kind: NSString = ObjC.literal "public.utf8-plain-text"
+            match NSPasteboard.string_for_type board kind with
+            | Maybe.Some text -> to_str text
             | Maybe.None -> ""),
         write: Owned.function (\text ->
             let board = NSPasteboard.generalPasteboard ()
-            let kind = ObjC.literal "public.utf8-plain-text"
-            let ns = of_str (ref text)
-            let _ = NSPasteboard.clear_contents (ref board)
-            if NSPasteboard.set_string (ref board) (ref ns) (ref kind) then () else unreachable ()),
+            let kind: NSString = ObjC.literal "public.utf8-plain-text"
+            let ns = of_str text
+            let _ = NSPasteboard.clear_contents board
+            if NSPasteboard.set_string board ns kind then () else unreachable ()),
         store: Maybe.None,
     }
 
@@ -139,24 +150,27 @@ def clipboard :: unit -> Clipboard = \() ->
 def obj_str :: ref ObjC.Object -> string = \obj ->
     let as_str: Maybe<NSString> = ObjC.downcast obj
     match as_str with
-    | Maybe.Some plain -> to_str (ref plain)
+    | Maybe.Some plain -> to_str plain
     | Maybe.None ->
         let as_attr: Maybe<NSAttributedString> = ObjC.downcast obj
         match as_attr with
         | Maybe.Some attr ->
-            let inner = NSAttributedString.string (ref attr)
-            to_str (ref inner)
+            let inner = NSAttributedString.string attr
+            to_str inner
         | Maybe.None -> ""
 
+/// 2 つの Objective-C セレクタが等しいかを返します。
 @trusted
 extern "sel_isEqual" def sel_eq :: ObjC.Sel -> ObjC.Sel -> bool
 
+/// QuartzCore のレイヤー基底クラス CALayer です。
 @trusted
 @link(framework = "QuartzCore")
 extern class CALayer : NSObject {
     "setContentsScale:" set_contents_scale :: f64 -> unit
 }
 
+/// AppKit のイベント応答基底クラス NSResponder です。
 @trusted
 @link(framework = "AppKit")
 extern class main NSResponder : NSObject {
@@ -168,6 +182,7 @@ extern class main NSResponder : NSObject {
     "scrollWheel:" scroll_wheel :: ref NSEvent -> unit
 }
 
+/// AppKit の入力イベントクラス NSEvent です。
 @trusted
 @link(framework = "AppKit")
 extern class main NSEvent : NSObject {
@@ -181,6 +196,7 @@ extern class main NSEvent : NSObject {
         i64u -> NSPoint -> i64u -> f64 -> i64 -> Maybe<ref NSObject> -> i16 -> i64 -> i64 -> Maybe<NSEvent>
 }
 
+/// AppKit のテキスト入力コンテキストクラス NSTextInputContext です。
 @trusted
 @link(framework = "AppKit")
 extern class main NSTextInputContext : NSObject {
@@ -189,6 +205,7 @@ extern class main NSTextInputContext : NSObject {
     invalidateCharacterCoordinates :: unit -> unit
 }
 
+/// AppKit のビュー基底クラス NSView です。
 @trusted
 @link(framework = "AppKit")
 extern class main NSView : NSResponder {
@@ -204,12 +221,14 @@ extern class main NSView : NSResponder {
     "convertRect:toView:" convert_rect_to_view :: NSRect -> Maybe<ref NSView> -> NSRect
 }
 
+/// Foundation の通知オブジェクトクラス NSNotification です。
 @trusted
 @link(framework = "Foundation")
 extern class NSNotification : NSObject {
     object :: unit -> Maybe<ObjC.Object>
 }
 
+/// AppKit のウィンドウクラス NSWindow です。
 @trusted
 @link(framework = "AppKit")
 extern class main NSWindow : NSResponder {
@@ -228,6 +247,7 @@ extern class main NSWindow : NSResponder {
     close :: unit -> unit
 }
 
+/// AppKit のアプリケーションシングルトンクラス NSApplication です。
 @trusted
 @link(framework = "AppKit")
 extern class main NSApplication : NSResponder {
@@ -251,10 +271,10 @@ private extern class sync NSWorkspace : NSObject {
 /// macOS の視差効果・アニメーション減衰設定を返します。
 def reduced_motion :: unit -> bool = \() ->
     let workspace = NSWorkspace.sharedWorkspace ()
-    NSWorkspace.accessibilityDisplayShouldReduceMotion (ref workspace)
+    NSWorkspace.accessibilityDisplayShouldReduceMotion workspace
 
 test "nsstring utf16 roundtrip with kanji and emoji" =
     let src = "灯り akari 😀"
-    let ns = of_str (ref src)
-    let round = to_str (ref ns)
+    let ns = of_str src
+    let round = to_str ns
     assert (round == src)

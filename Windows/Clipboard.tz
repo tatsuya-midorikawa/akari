@@ -6,7 +6,7 @@ private const CF_UNICODETEXT: i32u = 13
 private const GMEM_MOVEABLE: i32u = 0x0002
 private const OPEN_RETRIES: i64 = 5
 private const OPEN_RETRY_MS: i32u = 5
-private const HWND_MESSAGE: i64u = 0xfffffffffffffffdul
+private const HWND_MESSAGE: i64u = 0xfffffffffffffffd
 
 @trusted
 @link("user32")
@@ -84,113 +84,117 @@ private pure def to_crlf :: ref string -> [i16u] = \text ->
     let mut out: Vec<i16u> = Vec.with_cap (text.length + 1)
     for i in 0 ..< text.length do
         let ch = text[i]
-        if ch == 0x000aus && (i == 0 || text[i - 1] != 0x000dus) then
-            Vec.push 0x000dus (ref mut out)
-            Vec.push 0x000aus (ref mut out)
+        if ch == 0x000a && (i == 0 || text[i - 1] != 0x000d) then
+            Vec.push 0x000d out
+            Vec.push 0x000a out
         else
-            Vec.push ch (ref mut out)
-    Vec.push 0us (ref mut out)
+            Vec.push ch out
+    Vec.push 0 out
     Vec.to_array out
 
 private pure def from_crlf :: ref [i16u] -> i64 -> string = \units len ->
     let mut out: Vec<i16u> = Vec.with_cap len
     for i in 0 ..< len do
         let ch = units[i]
-        if ch == 0x000dus && i + 1 < len && units[i + 1] == 0x000aus then
+        if ch == 0x000d && i + 1 < len && units[i + 1] == 0x000a then
             ()
         else
-            Vec.push ch (ref mut out)
+            Vec.push ch out
     String.of_u16 (Vec.to_array out)
+
+private def read_hmem :: i64u -> string = \hmem ->
+    let bytes = c_global_size hmem
+    let ptr = c_global_lock hmem
+    if ptr == 0 || bytes < 2 then
+        if ptr != 0 then
+            let _ = c_global_unlock hmem
+        else
+            ()
+        ""
+    else
+        let count = (bytes / 2) as i64
+        let mut units = Array.init count (\_ -> 0us)
+        let _ = c_copy_from_mem units ptr ((units.length as i64u) * 2)
+        let _ = c_global_unlock hmem
+        let mut len = 0
+        while len < units.length && units[len] != 0 do
+            len += 1
+        from_crlf units len
 
 /// Win32 システムクリップボードから UTF-16 文字列（CF_UNICODETEXT）を読み取ります。
 def read :: unit -> string = \() ->
-    if not (open_retry 0ul) then
+    if not (open_retry 0) then
         ""
     else
         let hmem = c_get_data CF_UNICODETEXT
-        if hmem == 0ul then
-            let _ = c_close ()
-            ""
+        let text = if hmem == 0 then "" else read_hmem hmem
+        let _ = c_close ()
+        text
+
+private def alloc_utf16 :: ref string -> i64u = \text ->
+    let units = to_crlf text
+    let bytes = (units.length as i64u) * 2
+    let hmem = c_global_alloc GMEM_MOVEABLE bytes
+    if hmem == 0 then
+        0
+    else
+        let ptr = c_global_lock hmem
+        if ptr == 0 then
+            let _ = c_global_free hmem
+            0
         else
-            let bytes = c_global_size hmem
-            let ptr = c_global_lock hmem
-            if ptr == 0ul || bytes < 2ul then
-                if ptr != 0ul then
-                    let _ = c_global_unlock hmem
-                else
-                    ()
-                let _ = c_close ()
-                ""
-            else
-                let count = (bytes / 2ul) as i64
-                let mut units = Array.init count (\_ -> 0us)
-                let _ = c_copy_from_mem (ref mut units) ptr ((units.length as i64u) * 2ul)
-                let _ = c_global_unlock hmem
-                let _ = c_close ()
-                let mut len = 0
-                while len < units.length && units[len] != 0us do
-                    len += 1
-                from_crlf (ref units) len
+            let _ = c_copy_to_mem ptr units bytes
+            let _ = c_global_unlock hmem
+            hmem
+
+private def commit_hmem :: i64u -> i64u -> unit = \owner hmem ->
+    if not (open_retry owner) then
+        let _ = c_global_free hmem
+    elif c_empty () != 0 then
+        if c_set_data CF_UNICODETEXT hmem == 0 then
+            let _ = c_global_free hmem
+        else
+            ()
+        let _ = c_close ()
+    else
+        let _ = c_global_free hmem
+        let _ = c_close ()
 
 private def write_owned :: i64u -> ref string -> unit = \owner text ->
-    let temp = if owner != 0ul then 0ul else c_create_owner 0 (ZString.literal "STATIC") (ZString.literal "") 0 0 0 0 0 HWND_MESSAGE 0ul 0ul 0ul
-    let eff_owner = if owner != 0ul then owner else temp
-    if eff_owner == 0ul then
-        ()
+    let temp = if owner != 0 then 0 else c_create_owner 0 (ZString.literal "STATIC") (ZString.literal "") 0 0 0 0 0 HWND_MESSAGE 0 0 0
+    let eff_owner = if owner != 0 then owner else temp
+    if eff_owner != 0 then
+        let hmem = alloc_utf16 text
+        if hmem != 0 then commit_hmem eff_owner hmem else ()
     else
-        let units = to_crlf text
-        let bytes = (units.length as i64u) * 2ul
-        let hmem = c_global_alloc GMEM_MOVEABLE bytes
-        if hmem == 0ul then
-            ()
-        else
-            let ptr = c_global_lock hmem
-            if ptr == 0ul then
-                let _ = c_global_free hmem
-                ()
-            else
-                let _ = c_copy_to_mem ptr (ref units) bytes
-                let _ = c_global_unlock hmem
-                if not (open_retry eff_owner) then
-                    let _ = c_global_free hmem
-                    ()
-                elif c_empty () != 0 then
-                    let res = c_set_data CF_UNICODETEXT hmem
-                    if res == 0ul then
-                        let _ = c_global_free hmem
-                    else
-                        ()
-                    let _ = c_close ()
-                else
-                    let _ = c_global_free hmem
-                    let _ = c_close ()
-        if temp != 0ul then
-            let _ = c_destroy_owner temp
-        else
-            ()
+        ()
+    if temp != 0 then
+        let _ = c_destroy_owner temp
+    else
+        ()
 
 /// UTF-16 文字列を Win32 システムクリップボード（CF_UNICODETEXT）へ書き込みます。
 def write :: ref string -> unit = \text ->
-    write_owned 0ul text
+    write_owned 0 text
 
 /// 指定 HWND を所有者に設定した Win32 クリップボードを返します。
 def owned :: i64u -> Akari::Clipboard = \hwnd ->
     Akari::Clipboard {
         read: Owned.function (\() -> read ()),
-        write: Owned.function (\s -> write_owned hwnd (ref s)),
+        write: Owned.function (\s -> write_owned hwnd s),
         store: Maybe.None,
     }
 
 /// Akari 共通の Clipboard インタフェースで Win32 クリップボードを返します。
 def system :: unit -> Akari::Clipboard = \() ->
-    owned 0ul
+    owned 0
 
 test "Windows Clipboard UTF-16 roundtrip preserves Japanese emoji and newlines" =
-    assert (to_crlf (ref "a\r\nb\nc") == [0x61us, 0x0dus, 0x0aus, 0x62us, 0x0dus, 0x0aus, 0x63us, 0us])
+    assert (to_crlf "a\r\nb\nc" == [0x61, 0x0d, 0x0a, 0x62, 0x0d, 0x0a, 0x63, 0])
     let saved = read ()
     let board = system ()
     let sample = "灯り😀\n改行テスト"
-    Akari::Clipboard.write sample (ref board)
-    let got = Akari::Clipboard.read (ref board)
-    write (ref saved)
+    Akari::Clipboard.write sample board
+    let got = Akari::Clipboard.read board
+    write saved
     assert (got == "灯り😀\n改行テスト")

@@ -69,7 +69,7 @@ pure def advance :: i64 -> bool -> State -> State = \ms reduced state ->
     else
         let delta = if ms < 0 then 0 else ms
         let next = { state with elapsed = Int.saturating_add state.elapsed delta }
-        { next with running = not (finished (ref next)) }
+        { next with running = not (finished next) }
 
 /// 現在のイージング済み補間値を返します。反復時は各周期を 0 から再開します。
 pure def value :: ref State -> f64 = \state ->
@@ -88,14 +88,14 @@ test "Scene Animation easing boundaries repeat and reduced motion" =
     assert (sample EaseInOutCubic 0.0 == 0.0 && sample EaseInOutCubic 0.5 == 0.5 && sample EaseInOutCubic 1.0 == 1.0)
     let once = create 100 Linear Once
     let half = advance 50 false once
-    assert (value (ref half) == 0.5 && active (ref half))
+    assert (value half == 0.5 && active half)
     let done = advance 50 false half
-    assert (value (ref done) == 1.0 && not (active (ref done)))
+    assert (value done == 1.0 && not (active done))
     let repeat = create 100 Linear (Count 2)
     let cycle = advance 100 false repeat
-    assert (value (ref cycle) == 0.0 && active (ref cycle))
+    assert (value cycle == 0.0 && active cycle)
     let end = advance 100 false cycle
-    assert (value (ref end) == 1.0 && not (active (ref end)))
+    assert (value end == 1.0 && not (active end))
     let forever = create 100 Linear Forever
     let reduced = advance 1 true forever
-    assert (value (ref reduced) == 1.0 && not (active (ref reduced)))
+    assert (value reduced == 1.0 && not (active reduced))

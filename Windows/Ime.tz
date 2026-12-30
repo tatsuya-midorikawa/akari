@@ -2,47 +2,49 @@ namespace Akari::Windows
 
 using Akari
 
-/// IMM32 コンポジション文字列取得フラグです。
+/// IMM32 の未確定文字列を取得するフラグです。
 const GCS_COMPSTR: i32u = 0x0008
+/// IMM32 のコンポジション内キャレット位置を取得するフラグです。
 const GCS_CURSORPOS: i32u = 0x0080
+/// IMM32 の確定文字列を取得するフラグです。
 const GCS_RESULTSTR: i32u = 0x0800
-
-/// IMM32 候補ウィンドウ位置設定スタイルです。
-const CFS_CANDIDATEPOS: i32u = 0x0040
-const CFS_EXCLUDE: i32u = 0x0080
-
-/// IMM32 コンポジション通知アクションです。
-const NI_COMPOSITIONSTR: i32u = 0x0015
-const CPS_COMPLETE: i32u = 0x0001
-const CPS_CANCEL: i32u = 0x0004
 
 /// 前方削除キー（Delete）の共通キーコードです。
 const FORWARD_DELETE: i64 = 117
 
-/// Win32 仮想キーコード定数です。
+/// Backspace キーの Win32 仮想キーコードです。
 const VK_BACK: i32 = 0x08
+/// Tab キーの Win32 仮想キーコードです。
 const VK_TAB: i32 = 0x09
+/// Enter キーの Win32 仮想キーコードです。
 const VK_RETURN: i32 = 0x0d
+/// Shift キーの Win32 仮想キーコードです。
 const VK_SHIFT: i32 = 0x10
+/// Control キーの Win32 仮想キーコードです。
 const VK_CONTROL: i32 = 0x11
+/// Alt キーの Win32 仮想キーコードです。
 const VK_MENU: i32 = 0x12
-const VK_ESCAPE: i32 = 0x1b
-const VK_SPACE: i32 = 0x20
-const VK_LEFT: i32 = 0x25
-const VK_UP: i32 = 0x26
-const VK_RIGHT: i32 = 0x27
-const VK_DOWN: i32 = 0x28
-const VK_DELETE: i32 = 0x2e
+/// 左 Windows キーの Win32 仮想キーコードです。
 const VK_LWIN: i32 = 0x5b
+/// 右 Windows キーの Win32 仮想キーコードです。
 const VK_RWIN: i32 = 0x5c
 
+private const CFS_EXCLUDE: i32u = 0x0080
+private const NI_COMPOSITIONSTR: i32u = 0x0015
+private const CPS_CANCEL: i32u = 0x0004
+private const VK_ESCAPE: i32 = 0x1b
+private const VK_SPACE: i32 = 0x20
+private const VK_LEFT: i32 = 0x25
+private const VK_UP: i32 = 0x26
+private const VK_RIGHT: i32 = 0x27
+private const VK_DOWN: i32 = 0x28
+private const VK_DELETE: i32 = 0x2e
 private const LOGFONT_BYTES: i64 = 92
 private const FW_NORMAL: i32 = 400
 private const DEFAULT_CHARSET: ubyte = 1
 
-/// IMM32 CANDIDATEFORM 構造体です。
 @c_layout
-record CandidateForm {
+private record CandidateForm {
     dw_index: i32u,
     dw_style: i32u,
     pt_pos: Win32.Point,
@@ -103,45 +105,47 @@ private pure def vk_to_code :: i32 -> i64 = \vk ->
 pure def translate_key :: i32 -> bool -> bool -> bool -> bool -> Focus.Key = \vk ctrl alt shift win ->
     Focus.key (vk_to_code vk) |> Focus.mods (ctrl || win) false alt shift
 
+private pure def apply_result :: i64 -> Maybe<string> -> own ImeState -> (ImeState * Maybe<string>) = \flags result_opt state ->
+    if (flags & (GCS_RESULTSTR as i64)) == 0 then
+        (state, Maybe.None)
+    else
+        match result_opt with
+        | Maybe.Some res ->
+            let (next, committed) = ImeState.insert $"{res}" ImeState.NOT_FOUND 0 state
+            (next, Maybe.Some committed)
+        | Maybe.None -> (state, Maybe.None)
+
+private pure def apply_marked :: i64 -> Maybe<string> -> i64 -> own ImeState -> ImeState = \flags comp_opt cursor state ->
+    if (flags & (GCS_COMPSTR as i64)) != 0 then
+        match comp_opt with
+        | Maybe.Some comp ->
+            if comp.length == 0 then
+                ImeState.mark "" 0 0 ImeState.NOT_FOUND 0 state
+            else
+                let pos = if cursor < 0 then comp.length else Int.clamp cursor 0 comp.length
+                ImeState.mark $"{comp}" pos 0 ImeState.NOT_FOUND 0 state
+        | Maybe.None -> state
+    elif (flags & (GCS_CURSORPOS as i64)) != 0 && cursor >= 0 then
+        match state.marked with
+        | Maybe.Some (mloc, mlen) ->
+            let pos = Int.clamp cursor 0 mlen
+            let target = ImeState.boundary (mloc + pos) state.buffer
+            { state with selected_loc = target, selected_len = 0, anchor = -1, trailing = false }
+        | Maybe.None -> state
+    else
+        state
+
 /// IMM32 コンポジション通知（lParam と文字列）を ImeState へ適用します。
 pure def apply_comp :: i64 -> Maybe<string> -> Maybe<string> -> i64 -> own ImeState -> (ImeState * Maybe<string>) = \flags result_opt comp_opt cursor state ->
     if state.focused_id == "" then
         (state, Maybe.None)
     elif flags == 0 then
-        (ImeState.mark "" 0 0 ImeState.NOT_FOUND 0ul state, Maybe.None)
+        (ImeState.mark "" 0 0 ImeState.NOT_FOUND 0 state, Maybe.None)
     else
-        let (after_res, committed_opt) =
-            if (flags & (GCS_RESULTSTR as i64)) != 0 then
-                match result_opt with
-                | Maybe.Some res ->
-                    let (next, committed) = ImeState.insert $"{res}" ImeState.NOT_FOUND 0ul state
-                    (next, Maybe.Some committed)
-                | Maybe.None -> (state, Maybe.None)
-            else
-                (state, Maybe.None)
-        let final_state =
-            if (flags & (GCS_COMPSTR as i64)) != 0 then
-                match comp_opt with
-                | Maybe.Some comp ->
-                    if comp.length == 0 then
-                        ImeState.mark "" 0 0 ImeState.NOT_FOUND 0ul after_res
-                    else
-                        let pos = if cursor < 0 then comp.length else Int.clamp cursor 0 comp.length
-                        ImeState.mark $"{comp}" pos 0 ImeState.NOT_FOUND 0ul after_res
-                | Maybe.None -> after_res
-            elif (flags & (GCS_CURSORPOS as i64)) != 0 && cursor >= 0 then
-                match after_res.marked with
-                | Maybe.Some (mloc, mlen) ->
-                    let pos = Int.clamp cursor 0 mlen
-                    let target = ImeState.boundary (mloc + pos) (ref after_res.buffer)
-                    { after_res with selected_loc = target, selected_len = 0, anchor = -1, trailing = false }
-                | Maybe.None -> after_res
-            else
-                after_res
-        (final_state, committed_opt)
+        let (after_res, committed_opt) = apply_result flags result_opt state
+        (apply_marked flags comp_opt cursor after_res, committed_opt)
 
-/// 論理クライアント矩形から DPI スケール済みの IMM32 CANDIDATEFORM を算出します。
-pure def candidate_form :: f64 -> Geom.Bounds -> CandidateForm = \scale rect ->
+private pure def candidate_form :: f64 -> Geom.Bounds -> CandidateForm = \scale rect ->
     let left = (Math.floor (Win32.to_physical scale rect.origin.x)) as i32
     let top = (Math.floor (Win32.to_physical scale rect.origin.y)) as i32
     let right = (Math.ceil (Win32.to_physical scale (rect.origin.x + rect.size.width))) as i32
@@ -153,16 +157,15 @@ pure def candidate_form :: f64 -> Geom.Bounds -> CandidateForm = \scale rect ->
         rc_area: Win32.Rect { left: left, top: top, right: right, bottom: bottom },
     }
 
-/// HIMC から指定 GCS_* の UTF-16 文字列を読み取ります。
-def read_string :: i64u -> i32u -> Maybe<string> = \himc flag ->
-    let bytes = c_imm_get_len himc flag 0ul 0
+private def read_string :: i64u -> i32u -> Maybe<string> = \himc flag ->
+    let bytes = c_imm_get_len himc flag 0 0
     if bytes < 0 then
         Maybe.None
     elif bytes == 0 then
         Maybe.Some ""
     else
         let mut units = Array.init ((bytes / 2) as i64) (\_ -> 0us)
-        let got = c_imm_get_buf himc flag (ref mut units) (bytes as i32u)
+        let got = c_imm_get_buf himc flag units (bytes as i32u)
         if got < 0 then
             Maybe.None
         else
@@ -172,11 +175,11 @@ def read_string :: i64u -> i32u -> Maybe<string> = \himc flag ->
 
 /// WM_IME_COMPOSITION 受信時に確定文字列・未確定文字列・キャレット位置を取得します。
 def read_comp :: i64u -> i64 -> (Maybe<string> * Maybe<string> * i64) = \hwnd l_param ->
-    if hwnd == 0ul || l_param == 0 then
+    if hwnd == 0 || l_param == 0 then
         (Maybe.None, Maybe.None, -1)
     else
         let himc = c_imm_get_ctx hwnd
-        if himc == 0ul then
+        if himc == 0 then
             (Maybe.None, Maybe.None, -1)
         else
             let res_opt =
@@ -184,7 +187,7 @@ def read_comp :: i64u -> i64 -> (Maybe<string> * Maybe<string> * i64) = \hwnd l_
             let comp_opt =
                 if (l_param & (GCS_COMPSTR as i64)) != 0 then read_string himc GCS_COMPSTR else Maybe.None
             let cursor =
-                if (l_param & (GCS_CURSORPOS as i64)) != 0 then c_imm_get_len himc GCS_CURSORPOS 0ul 0 as i64 else -1
+                if (l_param & (GCS_CURSORPOS as i64)) != 0 then c_imm_get_len himc GCS_CURSORPOS 0 0 as i64 else -1
             let _ = c_imm_release_ctx hwnd himc
             (res_opt, comp_opt, cursor)
 
@@ -207,34 +210,34 @@ private pure def logfont_bytes :: f64 -> [ubyte] = \px_height ->
         let off = base + i * 2
         if off + 1 < LOGFONT_BYTES - 2 then
             let u = face[i]
-            buf[off] = (u & 0xffus) as ubyte
-            buf[off + 1] = ((u >>> 8) & 0xffus) as ubyte
+            buf[off] = (u & 0xff) as ubyte
+            buf[off + 1] = ((u >>> 8) & 0xff) as ubyte
         else
             ()
     buf
 
 /// IMM32 候補ウィンドウの除外矩形およびコンポジションフォントを更新します。
 def update_candidate :: i64u -> f64 -> f64 -> Geom.Bounds -> unit = \hwnd scale font_size rect ->
-    if hwnd == 0ul then
+    if hwnd == 0 then
         ()
     else
         let himc = c_imm_get_ctx hwnd
-        if himc == 0ul then
+        if himc == 0 then
             ()
         else
             let form = candidate_form scale rect
-            let _ = c_imm_set_cand himc (ref form)
+            let _ = c_imm_set_cand himc form
             let lf = logfont_bytes (Win32.to_physical scale font_size)
-            let _ = c_imm_set_font himc (ref lf)
+            let _ = c_imm_set_font himc lf
             let _ = c_imm_release_ctx hwnd himc
 
 /// 進行中の IMM32 コンポジションをキャンセルします。
 def cancel :: i64u -> unit = \hwnd ->
-    if hwnd == 0ul then
+    if hwnd == 0 then
         ()
     else
         let himc = c_imm_get_ctx hwnd
-        if himc == 0ul then
+        if himc == 0 then
             ()
         else
             let _ = c_imm_notify himc NI_COMPOSITIONSTR CPS_CANCEL 0
@@ -260,16 +263,16 @@ test "WindowsIme translates virtual keys and maps Ctrl to primary cmd modifier" 
 test "WindowsIme applies composition updates commits and clears on empty or zero lParam" =
     let s0 = ImeState.empty() |> ImeState.focus "note" "灯り"
     let (s1, c1) = apply_comp (GCS_COMPSTR as i64 | GCS_CURSORPOS as i64) Maybe.None (Maybe.Some "あかり") 3 s0
-    assert (c1 == Maybe.None && ImeState.is_marked (ref s1) && s1.buffer == "灯りあかり" && ImeState.caret (ref s1) == 5)
+    assert (c1 == Maybe.None && ImeState.is_marked s1 && s1.buffer == "灯りあかり" && ImeState.caret s1 == 5)
     let (s1_cur, c1_cur) = apply_comp (GCS_CURSORPOS as i64) Maybe.None Maybe.None 1 s1
-    assert (c1_cur == Maybe.None && ImeState.is_marked (ref s1_cur) && s1_cur.buffer == "灯りあかり" && s1_cur.marked == Maybe.Some (2, 3) && ImeState.caret (ref s1_cur) == 3)
+    assert (c1_cur == Maybe.None && ImeState.is_marked s1_cur && s1_cur.buffer == "灯りあかり" && s1_cur.marked == Maybe.Some (2, 3) && ImeState.caret s1_cur == 3)
     let (s2, c2) = apply_comp (GCS_COMPSTR as i64) Maybe.None (Maybe.Some "") 0 s1_cur
-    assert (c2 == Maybe.None && not (ImeState.is_marked (ref s2)) && s2.buffer == "灯り")
+    assert (c2 == Maybe.None && not (ImeState.is_marked s2) && s2.buffer == "灯り")
     let (s3, _) = apply_comp (GCS_COMPSTR as i64) Maybe.None (Maybe.Some "にほん") 3 s2
     let (s4, c4) = apply_comp 0 Maybe.None Maybe.None (- 1) s3
-    assert (c4 == Maybe.None && not (ImeState.is_marked (ref s4)) && s4.buffer == "灯り")
+    assert (c4 == Maybe.None && not (ImeState.is_marked s4) && s4.buffer == "灯り")
     let (s5, c5) = apply_comp (GCS_RESULTSTR as i64 | GCS_COMPSTR as i64) (Maybe.Some "日本語😀") (Maybe.Some "か") 1 s4
-    assert (c5 == Maybe.Some "灯り日本語😀" && ImeState.is_marked (ref s5) && s5.buffer == "灯り日本語😀か")
+    assert (c5 == Maybe.Some "灯り日本語😀" && ImeState.is_marked s5 && s5.buffer == "灯り日本語😀か")
 
 test "WindowsIme computes DPI-scaled client candidate rect" =
     let f1 = candidate_form 1.0 (Geom.bounds 10.5 20.2 30.1 18.4)

@@ -297,9 +297,9 @@ pure def path :: f64 -> Color -> Geom.Point -> Geom.Point -> PathInstance = \wid
 pure def poly :: f64 -> Color -> bool -> [Geom.Point] -> [PathInstance] = \width color closed points ->
     let mut out: Vec<PathInstance> = Vec.empty()
     for i in 1 ..< points.length do
-        Vec.push (path width color points[i - 1] points[i]) (ref mut out)
+        Vec.push (path width color points[i - 1] points[i]) out
     if closed && points.length > 2 then
-        Vec.push (path width color points[points.length - 1] points[0]) (ref mut out)
+        Vec.push (path width color points[points.length - 1] points[0]) out
     else
         ()
     Vec.to_array out
@@ -346,7 +346,7 @@ private def push_marked :: own (f64 -> i64 -> ref string -> f64) -> ref Flex.Pla
     match t.marked with
     | Maybe.Some (mloc, mlen) ->
         if mlen > 0 then
-            let rects = Flex.rects adv t.font_size mloc mlen (ref t.lines) (ref t.text)
+            let rects = Flex.rects adv t.font_size mloc mlen t.lines t.text
             for rect in rects do
                 let x = t.bounds.origin.x + rect.origin.x
                 let y = t.bounds.origin.y + rect.origin.y + t.font_size * 1.2
@@ -360,17 +360,17 @@ private def push_marked :: own (f64 -> i64 -> ref string -> f64) -> ref Flex.Pla
 private def push_selection :: own (f64 -> i64 -> ref string -> f64) -> ref Flex.PlacedText -> ref mut Vec<QuadInstance> -> unit = \adv t quads ->
     match t.selection with
     | Maybe.Some (loc, len) ->
-        let rects = Flex.rects adv t.font_size loc len (ref t.lines) (ref t.text)
+        let rects = Flex.rects adv t.font_size loc len t.lines t.text
         for rect in rects do
             let b = Geom.bounds (t.bounds.origin.x + rect.origin.x) (t.bounds.origin.y + rect.origin.y) rect.size.width rect.size.height
-            let q = quad b (Color.rgba 0.2f 0.5f 0.9f 0.45f) (Color.clear()) 0.0 0.0 |> clip t.clip
+            let q = quad b (Color.rgba 0.2 0.5 0.9 0.45) (Color.clear()) 0.0 0.0 |> clip t.clip
             Vec.push q quads
     | Maybe.None -> ()
 
 private def push_caret :: own (f64 -> i64 -> ref string -> f64) -> ref Flex.PlacedText -> ref mut Vec<QuadInstance> -> unit = \adv t quads ->
     match t.caret_index with
     | Maybe.Some cidx ->
-        let pt = Flex.point_bias adv t.font_size cidx t.trailing (ref t.lines) (ref t.text)
+        let pt = Flex.point_bias adv t.font_size cidx t.trailing t.lines t.text
         let cx = t.bounds.origin.x + pt.x
         let cy = t.bounds.origin.y + pt.y
         let crect = Geom.bounds cx cy 2.0 (t.font_size * 1.25)
@@ -378,27 +378,30 @@ private def push_caret :: own (f64 -> i64 -> ref string -> f64) -> ref Flex.Plac
         Vec.push q quads
     | Maybe.None -> ()
 
+private def push_text_lines :: ref Flex.PlacedText -> ref mut Vec<TextDrawCmd> -> unit = \t texts ->
+    for line in t.lines do
+        if line.end > line.start then
+            let part = ImeState.slice line.start line.end t.text
+            let cmd = TextDrawCmd {
+                text: part,
+                origin: Geom.point (t.bounds.origin.x + line.bounds.origin.x) (t.bounds.origin.y + line.bounds.origin.y),
+                font_size: t.font_size,
+                color: t.color,
+                clip: mask t.clip,
+            }
+            Vec.push cmd texts
+        else
+            ()
+
 private def push_layer :: i64 -> own (f64 -> i64 -> ref string -> f64) -> ref Flex.Layout<'msg> -> ref mut Vec<QuadInstance> -> ref mut Vec<TextDrawCmd> -> unit = \layer adv layout quads texts ->
     for bi in 0 ..< layout.boxes.length do
         let b = ref layout.boxes[bi]
-        if b.layer == layer then push_box_quad (ref layout.focus) b quads else ()
+        if b.layer == layer then push_box_quad layout.focus b quads else ()
     for ti in 0 ..< layout.texts.length do
         let t = ref layout.texts[ti]
         if t.layer == layer then
             push_selection adv t quads
-            for line in t.lines do
-                if line.end > line.start then
-                    let part = ImeState.slice line.start line.end (ref t.text)
-                    let cmd = TextDrawCmd {
-                        text: part,
-                        origin: Geom.point (t.bounds.origin.x + line.bounds.origin.x) (t.bounds.origin.y + line.bounds.origin.y),
-                        font_size: t.font_size,
-                        color: t.color,
-                        clip: mask t.clip,
-                    }
-                    Vec.push cmd texts
-                else
-                    ()
+            push_text_lines t texts
             push_marked adv t quads
             push_caret adv t quads
         else
@@ -417,15 +420,15 @@ def compile :: Color -> own (f64 -> i64 -> ref string -> f64) -> ref Flex.Layout
     for t in layout.texts do
         if t.animation then active = true else ()
         if t.layer > last then last = t.layer else ()
-    push_layer 0 adv layout (ref mut quads) (ref mut texts)
-    let quad_front = Vec.len (ref quads)
-    let text_front = Vec.len (ref texts)
-    Vec.push (quad_front, text_front) (ref mut layers)
+    push_layer 0 adv layout quads texts
+    let quad_front = Vec.len quads
+    let text_front = Vec.len texts
+    Vec.push (quad_front, text_front) layers
     for layer in 1 ..< last + 1 do
-        let q0 = Vec.len (ref quads)
-        let t0 = Vec.len (ref texts)
-        push_layer layer adv layout (ref mut quads) (ref mut texts)
-        Vec.push (Vec.len (ref quads) - q0, Vec.len (ref texts) - t0) (ref mut layers)
+        let q0 = Vec.len quads
+        let t0 = Vec.len texts
+        push_layer layer adv layout quads texts
+        Vec.push (Vec.len quads - q0, Vec.len texts - t0) layers
     SceneBatch {
         viewport: layout.viewport,
         clear_color: clear_col,
@@ -445,11 +448,11 @@ private def text_range :: own (f64 -> i64 -> ref string -> f64) -> i64 -> i64 ->
     if len == 0 then
         match t.caret_index with
         | Maybe.Some idx ->
-            let pt = Flex.point_bias adv t.font_size idx t.trailing (ref t.lines) (ref t.text)
+            let pt = Flex.point_bias adv t.font_size idx t.trailing t.lines t.text
             Flex.Range { bounds: Geom.bounds pt.x pt.y 0.0 (t.font_size * 1.3), loc: idx, len: 0 }
-        | Maybe.None -> Flex.range adv t.font_size loc len (ref t.lines) (ref t.text)
+        | Maybe.None -> Flex.range adv t.font_size loc len t.lines t.text
     else
-        Flex.range adv t.font_size loc len (ref t.lines) (ref t.text)
+        Flex.range adv t.font_size loc len t.lines t.text
 
 private def text_range_bounds :: own (f64 -> i64 -> ref string -> f64) -> i64 -> i64 -> ref Flex.PlacedText -> Geom.Bounds = \adv loc len t ->
     let r = text_range adv loc len t
@@ -481,13 +484,14 @@ def range_bounds :: own (f64 -> i64 -> ref string -> f64) -> ref string -> i64 -
         else
             ()
     found
+
 test "TextInput collapsed IME ranges use caret affinity" =
     let text = "abcdefgh"
     let node: Node<i64> = Node.input "in" "" $"{text}" |> Node.multiline |> Node.font_size 10.0 |> Node.width 23.0 |> Node.pad 0.0
     let ime = ImeState.empty() |> ImeState.focus "in" text |> ImeState.move 4 false |> ImeState.bias true
-    let layout = node |> Flex.compute Flex.measure (ref ime) (Geom.size 23.0 100.0)
-    let r = range Flex.advance (ref "in") 4 0 (ref layout)
-    let b = range_bounds Flex.advance (ref "in") 4 0 (ref layout)
+    let layout = node |> Flex.compute Flex.measure ime (Geom.size 23.0 100.0)
+    let r = range Flex.advance "in" 4 0 layout
+    let b = range_bounds Flex.advance "in" 4 0 layout
     assert (r.loc == 4 && r.len == 0 && r.bounds.origin.y == 0.0 && r.bounds.origin.x > 20.0)
     assert (b == r.bounds)
 
@@ -499,6 +503,6 @@ test "Scene primitive instances preserve order and animation flag" =
     assert (paths[2].x0 == 10.0 && paths[2].x1 == 0.0)
     let node: Node<i64> = Node.col [] |> Node.animate true
     let ime = ImeState.empty()
-    let layout = node |> Flex.compute Flex.measure (ref ime) (Geom.size 10.0 10.0)
-    let batch = compile (Color.clear()) Flex.advance (ref layout)
+    let layout = node |> Flex.compute Flex.measure ime (Geom.size 10.0 10.0)
+    let batch = compile (Color.clear()) Flex.advance layout
     assert batch.animation

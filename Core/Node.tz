@@ -123,7 +123,7 @@ def rec style :: own (pure (Style -> Style)) -> own Node<'msg> -> Node<'msg> = \
     | UniformList d -> UniformList ({ d with style = f d.style })
     | Anchored d ->
         let mut kids = d.children
-        match Vec.pop_mut (ref mut kids) with
+        match Vec.pop_mut kids with
         | Maybe.Some child -> Anchored (AnchorData { anchor: d.anchor, size: d.size, children: Vec.of_array [style f child] })
         | Maybe.None -> Anchored (AnchorData { anchor: d.anchor, size: d.size, children: Vec.empty() })
 
@@ -307,26 +307,26 @@ def input :: own string -> own string -> own string -> Node<'msg> = \in_id ph va
 private def reverse :: own Vec<'a> -> Vec<'a> = \src ->
     let mut input = src
     let mut out: Vec<'a> = Vec.empty()
-    while not (Vec.is_empty (ref input)) do
-        match Vec.pop_mut (ref mut input) with
-        | Maybe.Some v -> Vec.push v (ref mut out)
+    while not (Vec.is_empty input) do
+        match Vec.pop_mut input with
+        | Maybe.Some v -> Vec.push v out
         | Maybe.None -> ()
     out
 
 private def map_events :: own (pure ('a -> 'b)) -> own Vec<Event<'a>> -> Vec<Event<'b>> = \f evs ->
-    let mut dst: Vec<Event<'b>> = Vec.with_cap (Vec.len (ref evs))
+    let mut dst: Vec<Event<'b>> = Vec.with_cap (Vec.len evs)
     let mut src = reverse evs
-    while not (Vec.is_empty (ref src)) do
-        match Vec.pop_mut (ref mut src) with
-        | Maybe.Some (Click m) -> Vec.push (Click (f m)) (ref mut dst)
-        | Maybe.Some (Input g) -> Vec.push (Input (\s -> f (g s))) (ref mut dst)
+    while not (Vec.is_empty src) do
+        match Vec.pop_mut src with
+        | Maybe.Some (Click m) -> Vec.push (Click (f m)) dst
+        | Maybe.Some (Input g) -> Vec.push (Input (\s -> f (g s))) dst
         | Maybe.Some (Key (phase, g)) ->
             Vec.push (Key (phase, (\e ->
                 let (action, msg) = g e
                 match msg with
                 | Maybe.Some m -> (action, Maybe.Some (f m))
-                | Maybe.None -> (action, Maybe.None)))) (ref mut dst)
-        | Maybe.Some (Bind (phase, binding, m)) -> Vec.push (Bind (phase, binding, f m)) (ref mut dst)
+                | Maybe.None -> (action, Maybe.None)))) dst
+        | Maybe.Some (Bind (phase, binding, m)) -> Vec.push (Bind (phase, binding, f m)) dst
         | Maybe.None -> ()
     dst
 
@@ -337,11 +337,11 @@ def rec map :: own (pure ('a -> 'b)) -> own Node<'a> -> Node<'b> = \f node ->
     | Text d -> Text d
     | Box d ->
         let dst_evs = map_events f d.events
-        let mut dst_kids: Vec<Node<'b>> = Vec.with_cap (Vec.len (ref d.children))
+        let mut dst_kids: Vec<Node<'b>> = Vec.with_cap (Vec.len d.children)
         let mut src = reverse d.children
-        while not (Vec.is_empty (ref src)) do
-            match Vec.pop_mut (ref mut src) with
-            | Maybe.Some c -> Vec.push (map f c) (ref mut dst_kids)
+        while not (Vec.is_empty src) do
+            match Vec.pop_mut src with
+            | Maybe.Some c -> Vec.push (map f c) dst_kids
             | Maybe.None -> ()
         Box (BoxData { id: d.id, focus: d.focus, context: d.context, style: d.style, events: dst_evs, children: dst_kids, scroll: d.scroll, behavior: d.behavior })
     | TextInput d ->
@@ -371,7 +371,7 @@ def rec map :: own (pure ('a -> 'b)) -> own Node<'a> -> Node<'b> = \f node ->
         })
     | Anchored d ->
         let mut kids = d.children
-        match Vec.pop_mut (ref mut kids) with
+        match Vec.pop_mut kids with
         | Maybe.Some child -> Anchored (AnchorData { anchor: d.anchor, size: d.size, children: Vec.of_array [map f child] })
         | Maybe.None -> Anchored (AnchorData { anchor: d.anchor, size: d.size, children: Vec.empty() })
 
@@ -390,10 +390,10 @@ test "node map transforms child messages inside pure def view" =
     match tree with
     | Box root ->
         let mut kids = root.children
-        match Vec.pop_mut (ref mut kids) with
+        match Vec.pop_mut kids with
         | Maybe.Some (TextInput inp) ->
             let mut evs = inp.events
-            match Vec.pop_mut (ref mut evs) with
+            match Vec.pop_mut evs with
             | Maybe.Some (Input handler) ->
                 match handler "灯り" with
                 | Wrapped (ChildEdited out) -> assert (out == "灯り!")

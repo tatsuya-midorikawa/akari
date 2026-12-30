@@ -119,20 +119,20 @@ private def native :: ref Primitive.SceneBatch -> bool = \_ime_scene ->
 private def metric :: f64 -> ref string -> Geom.Size = \sz s ->
     let mut width = 0.0
     for i in 0 ..< s.length do
-        width += if s[i] == 0x0057us then 20.0 else 5.0
+        width += if s[i] == 0x0057 then 20.0 else 5.0
     Geom.size width (sz * 1.35)
 
 private def metric_advance :: f64 -> i64 -> ref string -> f64 = \_ idx s ->
     let mut width = 0.0
     for i in 0 ..< idx do
-        width += if s[i] == 0x0057us then 20.0 else 5.0
+        width += if s[i] == 0x0057 then 20.0 else 5.0
     width
 
 private def metric_index :: f64 -> f64 -> ref string -> i64 = \_ x s ->
     let mut i = 0
     let mut width = 0.0
     while i < s.length && width < x do
-        width += if s[i] == 0x0057us then 20.0 else 5.0
+        width += if s[i] == 0x0057 then 20.0 else 5.0
         i += 1
     i
 
@@ -144,32 +144,32 @@ private def driver_smoke :: unit -> bool = \() ->
             let copy = $"{st}"
             (st, Node.input "in" "" copy |> Node.multiline |> Node.font_size 10.0 |> Node.width 50.0 |> Node.on_input (\s -> $"{s}"))),
     }
-    let mfn = Owned.function (\((sz: f64), (s: string)) -> metric sz (ref s))
-    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> metric_advance sz idx (ref s))
-    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> metric_index sz x (ref s))
+    let mfn = Owned.function (\((sz: f64), (s: string)) -> metric sz s)
+    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> metric_advance sz idx s)
+    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> metric_index sz x s)
     let fx = Owned.function (\(_: unit) -> ())
     let (state, driver) = SessionDriver.create fx mfn afn ifn prog
     let ime = ImeState.empty() |> ImeState.focus "in" "iiiiWWWW" |> ImeState.move 4 false
     let board = Clipboard.memory ()
     let pointer =
-        match Owned.call (ref driver) (SessionDriver.Command.PointerDown (Geom.point 12.0 10.0, Geom.size 50.0 100.0, ImeState.empty())) with
-        | SessionDriver.Response.PointerResult (next, _) -> next.focused_id == "in" && ImeState.caret (ref next) == 0
+        match Owned.call driver (SessionDriver.Command.PointerDown (Geom.point 12.0 10.0, Geom.size 50.0 100.0, ImeState.empty())) with
+        | SessionDriver.Response.PointerResult (next, _) -> next.focused_id == "in" && ImeState.caret next == 0
         | _ -> false
     let result =
-        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.DOWN, Geom.size 50.0 100.0, "in", ImeState.clone (ref ime), Scroll.empty(), Clipboard.memory ())) with
-        | SessionDriver.Response.KeyResult (_, next, handled) -> handled && ImeState.caret (ref next) == 5
+        match Owned.call driver (SessionDriver.Command.ClipKey (Focus.key Focus.DOWN, Geom.size 50.0 100.0, "in", ImeState.clone ime, Scroll.empty(), Clipboard.memory ())) with
+        | SessionDriver.Response.KeyResult (_, next, handled) -> handled && ImeState.caret next == 5
         | _ -> false
-    let modified = ImeState.clone (ref ime) |> ImeState.move 1 false |> ImeState.move 3 true
+    let modified = ImeState.clone ime |> ImeState.move 1 false |> ImeState.move 3 true
     let guarded =
-        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.UP |> Focus.cmd, Geom.size 50.0 100.0, "in", ImeState.clone (ref modified), Scroll.empty(), board)) with
+        match Owned.call driver (SessionDriver.Command.ClipKey (Focus.key Focus.UP |> Focus.cmd, Geom.size 50.0 100.0, "in", ImeState.clone modified, Scroll.empty(), board)) with
         | SessionDriver.Response.KeyResult (_, next, handled) -> not handled && next == modified
         | _ -> false
-    let marked = ImeState.mark "仮" 0 0 ImeState.NOT_FOUND 0ul (ImeState.clone (ref ime))
+    let marked = ImeState.mark "仮" 0 0 ImeState.NOT_FOUND 0 (ImeState.clone ime)
     let marked_ok =
-        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.UP, Geom.size 50.0 100.0, "in", ImeState.clone (ref marked), Scroll.empty(), Clipboard.memory ())) with
+        match Owned.call driver (SessionDriver.Command.ClipKey (Focus.key Focus.UP, Geom.size 50.0 100.0, "in", ImeState.clone marked, Scroll.empty(), Clipboard.memory ())) with
         | SessionDriver.Response.KeyResult (_, next, handled) -> not handled && next == marked
         | _ -> false
-    let _ = Anchor.token (ref state)
+    let _ = Anchor.token state
     pointer && result && guarded && marked_ok
 
 private def affinity_smoke :: unit -> bool = \() ->
@@ -180,26 +180,26 @@ private def affinity_smoke :: unit -> bool = \() ->
             let text = $"{st}"
             (st, Node.col [Node.input "in" "" text |> Node.multiline |> Node.font_size 10.0 |> Node.width 23.0 |> Node.pad 0.0])),
     }
-    let mfn = Owned.function (\((sz: f64), (s: string)) -> Flex.measure sz (ref s))
-    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> Flex.advance sz idx (ref s))
-    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> Flex.index_at sz x (ref s))
+    let mfn = Owned.function (\((sz: f64), (s: string)) -> Flex.measure sz s)
+    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> Flex.advance sz idx s)
+    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> Flex.index_at sz x s)
     let fx = Owned.function (\(_: unit) -> ())
     let (state, driver) = SessionDriver.create fx mfn afn ifn prog
     let vp = Geom.size 100.0 100.0
     let ime = ImeState.empty() |> ImeState.focus "in" "abcdefgh"
     let (moved, next) =
-        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.UP, vp, "in", ime, Scroll.empty(), Clipboard.memory ())) with
-        | SessionDriver.Response.KeyResult (_, edited, handled) -> (handled && ImeState.caret (ref edited) == 4 && edited.trailing, edited)
+        match Owned.call driver (SessionDriver.Command.ClipKey (Focus.key Focus.UP, vp, "in", ime, Scroll.empty(), Clipboard.memory ())) with
+        | SessionDriver.Response.KeyResult (_, edited, handled) -> (handled && ImeState.caret edited == 4 && edited.trailing, edited)
         | _ -> (false, ImeState.empty())
     let trailing =
-        match Owned.call (ref driver) (SessionDriver.Command.ScrollBias (Geom.point 23.0 0.0, vp, ImeState.clone (ref next), Scroll.empty())) with
+        match Owned.call driver (SessionDriver.Command.ScrollBias (Geom.point 23.0 0.0, vp, ImeState.clone next, Scroll.empty())) with
         | SessionDriver.Response.CharBias (idx, bias) -> idx == 4 && bias
         | _ -> false
     let leading =
-        match Owned.call (ref driver) (SessionDriver.Command.ScrollBias (Geom.point 0.0 13.5, vp, next, Scroll.empty())) with
+        match Owned.call driver (SessionDriver.Command.ScrollBias (Geom.point 0.0 13.5, vp, next, Scroll.empty())) with
         | SessionDriver.Response.CharBias (idx, bias) -> idx == 4 && not bias
         | _ -> false
-    let _ = Anchor.token (ref state)
+    let _ = Anchor.token state
     moved && trailing && leading
 
 private pure def list_view :: ref i64 -> Node<i64> = \_ ->
@@ -218,7 +218,7 @@ private pure def list_update :: i64 -> i64 -> (i64 * [unit]) = \msg state ->
 private def list_smoke :: unit -> bool = \() ->
     let sim0: Sim.Session<i64, unit> = Sim.boot (Geom.size 100.0 60.0) (0, [])
     let sim1 = sim0 |> Sim.scroll list_view (Geom.point 10.0 10.0) (Geom.point 0.0 1000.0)
-    let batch = Sim.scene list_view (ref sim1)
+    let batch = Sim.scene list_view sim1
     let overlay0: Sim.Session<i64, unit> = Sim.boot (Geom.size 100.0 100.0) (0, [])
     let overlay1 = overlay0 |> Sim.click overlay_view list_update (Geom.point 15.0 25.0)
     batch.texts.length == 7 && batch.texts[0].text == "48"
@@ -245,11 +245,11 @@ private def list_driver_smoke :: unit -> bool = \() ->
     let prog = Akari.Program {
         initial: (0, []),
         update: Owned.function (\(msg, _) -> (msg, [])),
-        view: Owned.function (\st -> (st, list_input_view (ref st))),
+        view: Owned.function (\st -> (st, list_input_view st)),
     }
-    let mfn = Owned.function (\((sz: f64), (s: string)) -> Flex.measure sz (ref s))
-    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> Flex.advance sz idx (ref s))
-    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> Flex.index_at sz x (ref s))
+    let mfn = Owned.function (\((sz: f64), (s: string)) -> Flex.measure sz s)
+    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> Flex.advance sz idx s)
+    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> Flex.index_at sz x s)
     let fx = Owned.function (\(_: unit) -> ())
     let (state, driver) = SessionDriver.create fx mfn afn ifn prog
     let vp = Geom.size 100.0 60.0
@@ -257,44 +257,44 @@ private def list_driver_smoke :: unit -> bool = \() ->
     let ime = ImeState.empty() |> ImeState.focus "row-50" "old"
     let board = Clipboard.memory ()
     let keyed =
-        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.K, vp, "row-50", ImeState.clone (ref ime), Scroll.clone (ref scroll), Clipboard.memory ())) with
+        match Owned.call driver (SessionDriver.Command.ClipKey (Focus.key Focus.K, vp, "row-50", ImeState.clone ime, Scroll.clone scroll, Clipboard.memory ())) with
         | SessionDriver.Response.KeyResult (fid, _, handled) -> fid == "row-50" && handled
         | _ -> false
     let selected =
-        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.A |> Focus.cmd, vp, "row-50", ime, Scroll.clone (ref scroll), Clipboard.memory ())) with
+        match Owned.call driver (SessionDriver.Command.ClipKey (Focus.key Focus.A |> Focus.cmd, vp, "row-50", ime, Scroll.clone scroll, Clipboard.memory ())) with
         | SessionDriver.Response.KeyResult (_, next, _) -> next
         | _ -> ImeState.empty()
-    Clipboard.write "new" (ref board)
+    Clipboard.write "new" board
     let pasted =
-        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.V |> Focus.cmd, vp, "row-50", selected, Scroll.clone (ref scroll), board)) with
+        match Owned.call driver (SessionDriver.Command.ClipKey (Focus.key Focus.V |> Focus.cmd, vp, "row-50", selected, Scroll.clone scroll, board)) with
         | SessionDriver.Response.KeyResult (fid, next, handled) -> (fid == "row-50" && handled, next)
         | _ -> (false, ImeState.empty())
     let (paste_ok, next) = pasted
     let committed =
-        match Owned.call (ref driver) (SessionDriver.Command.ScrollCommit ("ime", vp, ImeState.clone (ref next), Scroll.clone (ref scroll))) with
+        match Owned.call driver (SessionDriver.Command.ScrollCommit ("ime", vp, ImeState.clone next, Scroll.clone scroll)) with
         | SessionDriver.Response.CommitResult yes -> yes
         | _ -> false
     let synced =
-        match Owned.call (ref driver) (SessionDriver.Command.SyncScroll (vp, "row-50", ImeState.clone (ref next), Scroll.clone (ref scroll))) with
+        match Owned.call driver (SessionDriver.Command.SyncScroll (vp, "row-50", ImeState.clone next, Scroll.clone scroll)) with
         | SessionDriver.Response.FocusState (fid, _) -> fid == "row-50"
         | _ -> false
     let newline =
-        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.ENTER, vp, "row-50", next, scroll, Clipboard.memory ())) with
+        match Owned.call driver (SessionDriver.Command.ClipKey (Focus.key Focus.ENTER, vp, "row-50", next, scroll, Clipboard.memory ())) with
         | SessionDriver.Response.KeyResult (_, edited, handled) -> handled && edited.buffer == "ime\n"
         | _ -> false
     let value =
-        match Anchor.token (ref state) |> Anchor.read (\(st: ref i64) -> deref st) with
+        match Anchor.token state |> Anchor.read (\(st: ref i64) -> deref st) with
         | Result.Ok n -> n
         | Result.Error _ -> -1
     keyed && paste_ok && committed && synced && newline && value == 4
 
 private def grown_driver_smoke :: unit -> bool = \() ->
     let calls = Arc.new (Atomic.create 0)
-    let counter = Arc.share (ref calls)
+    let counter = Arc.share calls
     let prog = Akari.Program {
         initial: (0, []),
         update: Owned.function (\(msg, _) ->
-            Atomic.store (Arc.get (ref counter)) msg
+            Atomic.store (Arc.get counter) msg
             (msg, [])),
         view: Owned.function (\st ->
             (st, Node.col [
@@ -304,28 +304,28 @@ private def grown_driver_smoke :: unit -> bool = \() ->
                 |> Node.grow 1.0,
             ])),
     }
-    let mfn = Owned.function (\((sz: f64), (s: string)) -> Flex.measure sz (ref s))
-    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> Flex.advance sz idx (ref s))
-    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> Flex.index_at sz x (ref s))
+    let mfn = Owned.function (\((sz: f64), (s: string)) -> Flex.measure sz s)
+    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> Flex.advance sz idx s)
+    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> Flex.index_at sz x s)
     let fx = Owned.function (\(_: unit) -> ())
     let (state, driver) = SessionDriver.create fx mfn afn ifn prog
     let ime = ImeState.empty() |> ImeState.focus "row-9" "old"
     let entered =
-        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.ENTER, Geom.size 100.0 200.0, "row-9", ime, Scroll.empty(), Clipboard.memory ())) with
+        match Owned.call driver (SessionDriver.Command.ClipKey (Focus.key Focus.ENTER, Geom.size 100.0 200.0, "row-9", ime, Scroll.empty(), Clipboard.memory ())) with
         | SessionDriver.Response.KeyResult (_, edited, handled) -> handled && edited.buffer == "old\n"
         | _ -> false
     let _ = state
     assert entered
-    assert (Atomic.load (Arc.get (ref calls)) == 1)
+    assert (Atomic.load (Arc.get calls) == 1)
     true
 
 private def single_driver_smoke :: unit -> bool = \() ->
     let calls = Arc.new (Atomic.create 0)
-    let counter = Arc.share (ref calls)
+    let counter = Arc.share calls
     let prog = Akari.Program {
         initial: (0, []),
         update: Owned.function (\(msg, _) ->
-            Atomic.store (Arc.get (ref counter)) msg
+            Atomic.store (Arc.get counter) msg
             (msg, [])),
         view: Owned.function (\st ->
             (st, Node.col [
@@ -334,38 +334,38 @@ private def single_driver_smoke :: unit -> bool = \() ->
                     Node.input $"row-{i}" "" "old" |> Node.on_input (\s -> if i == 1 && s == "new" then 1 else 0)),
             ])),
     }
-    let mfn = Owned.function (\((sz: f64), (s: string)) -> Flex.measure sz (ref s))
-    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> Flex.advance sz idx (ref s))
-    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> Flex.index_at sz x (ref s))
+    let mfn = Owned.function (\((sz: f64), (s: string)) -> Flex.measure sz s)
+    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> Flex.advance sz idx s)
+    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> Flex.index_at sz x s)
     let fx = Owned.function (\(_: unit) -> ())
     let (state, driver) = SessionDriver.create fx mfn afn ifn prog
     let board = Clipboard.memory ()
-    Clipboard.write "new" (ref board)
+    Clipboard.write "new" board
     let ime = ImeState.empty() |> ImeState.focus "row-1" "old" |> ImeState.all
     let pasted =
-        match Owned.call (ref driver) (SessionDriver.Command.ClipKey (Focus.key Focus.V |> Focus.cmd, Geom.size 100.0 100.0, "row-1", ime, Scroll.empty(), board)) with
+        match Owned.call driver (SessionDriver.Command.ClipKey (Focus.key Focus.V |> Focus.cmd, Geom.size 100.0 100.0, "row-1", ime, Scroll.empty(), board)) with
         | SessionDriver.Response.KeyResult (_, edited, handled) -> handled && edited.buffer == "new"
         | _ -> false
     let _ = state
-    pasted && Atomic.load (Arc.get (ref calls)) == 1
+    pasted && Atomic.load (Arc.get calls) == 1
 
 private def animation_smoke :: unit -> bool = \() ->
     let anim = Animation.create 100 Animation.Easing.Linear Animation.Repeat.Once |> Animation.advance 50 false
-    let node: Node<i64> = Node.col [] |> Node.animate (Animation.active (ref anim))
+    let node: Node<i64> = Node.col [] |> Node.animate (Animation.active anim)
     let ime = ImeState.empty()
-    let layout = node |> Flex.compute Flex.measure (ref ime) (Geom.size 10.0 10.0)
-    let scene = Primitive.compile (Color.clear()) Flex.advance (ref layout)
-    Animation.value (ref anim) == 0.5 && scene.animation
+    let layout = node |> Flex.compute Flex.measure ime (Geom.size 10.0 10.0)
+    let scene = Primitive.compile (Color.clear()) Flex.advance layout
+    Animation.value anim == 0.5 && scene.animation
 
 private def smoke :: unit -> bool = \() ->
     let mut sim = Sim.boot (Geom.size 640.0 400.0) (init())
-    let inc_pt = Maybe.or (Geom.point 0.0 0.0) (Sim.center view "btn-inc" (ref sim))
+    let inc_pt = Maybe.or (Geom.point 0.0 0.0) (Sim.center view "btn-inc" sim)
     sim = sim |> Sim.click view update inc_pt |> Sim.click view update inc_pt
-    let input_pt = Maybe.or (Geom.point 0.0 0.0) (Sim.center view "note-input" (ref sim))
+    let input_pt = Maybe.or (Geom.point 0.0 0.0) (Sim.center view "note-input" sim)
     sim = sim |> Sim.click view update input_pt
     sim = sim |> Sim.select view (Geom.point 640.0 input_pt.y) false |> Sim.mark "にほんご"
-    let cand_rect = Sim.range_bounds view 2 4 (ref sim)
-    let ime_scene = Sim.scene view (ref sim)
+    let cand_rect = Sim.range_bounds view 2 4 sim
+    let ime_scene = Sim.scene view sim
     sim = sim |> Sim.commit view update "日本語😀" |> Sim.backspace view update
     sim = sim |> Sim.key view update (Focus.key Focus.K |> Focus.cmd)
     sim = sim |> Sim.tab view update false
@@ -374,7 +374,7 @@ private def smoke :: unit -> bool = \() ->
     let second_ok = sim.state.second == "別" && sim.ime.buffer == "別"
     sim = sim |> Sim.tab view update true
     let back = sim.focus == "note-input"
-    let native_ok = native (ref ime_scene)
+    let native_ok = native ime_scene
     sim.state.count == 2
     && sim.state.note == "灯り日本語"
     && sim.state.shortcuts == 1

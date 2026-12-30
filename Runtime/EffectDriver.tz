@@ -30,7 +30,7 @@ private def call_update :: i64 -> own 'msg -> own 'state -> ('state * ['fx]) = \
     | Result.Ok (Maybe.Some out) -> out
     | _ ->
         assert false
-        match Vec.pop_mut (ref mut args) with
+        match Vec.pop_mut args with
         | Maybe.Some (_, st) -> (st, [])
         | Maybe.None -> unreachable ()
 
@@ -46,34 +46,34 @@ private def apply_msg :: i64 -> ref Owned.Function<('msg * 'state), ('state * ['
             deref fxs_ref = Vec.of_array effects
             next
         | Maybe.None -> st)
-    while not (Vec.is_empty (ref fxs)) do
-        match Vec.pop_mut (ref mut fxs) with
+    while not (Vec.is_empty fxs) do
+        match Vec.pop_mut fxs with
         | Maybe.Some fx -> Owned.call fx_ref fx
         | Maybe.None -> ()
 
 private def apply_msgs :: i64 -> ref Owned.Function<('msg * 'state), ('state * ['fx])> -> ref Owned.Function<'fx, unit> -> own Vec<'msg> -> unit = \state_tok upd_ref fx_ref messages ->
     let mut src = messages
     let mut rev: Vec<'msg> = Vec.empty()
-    while not (Vec.is_empty (ref src)) do
-        match Vec.pop_mut (ref mut src) with
-        | Maybe.Some msg -> Vec.push msg (ref mut rev)
+    while not (Vec.is_empty src) do
+        match Vec.pop_mut src with
+        | Maybe.Some msg -> Vec.push msg rev
         | Maybe.None -> ()
-    while not (Vec.is_empty (ref rev)) do
-        match Vec.pop_mut (ref mut rev) with
+    while not (Vec.is_empty rev) do
+        match Vec.pop_mut rev with
         | Maybe.Some msg -> apply_msg state_tok upd_ref fx_ref msg
         | Maybe.None -> ()
 
 /// 副作用ハンドラへ共有配送先を注入し、配送済みメッセージを処理するドライバを生成します。
 def create :: own Effect.RuntimeSink<'msg> -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Owned.Function<(f64 * string), Geom.Size> -> own Owned.Function<(f64 * i64 * string), f64> -> own Owned.Function<(f64 * f64 * string), i64> -> own Program<'state, 'msg, 'fx> -> (Anchor<'state> * Owned.Function<SessionDriver.Command, SessionDriver.Response> * Owned.Function<unit, i64>) = \sink fx_fn measure_fn advance_fn index_fn prog ->
-    let handler_sink = Effect.share (ref sink)
-    let pump_sink = Effect.share (ref sink)
-    let drain_sink = Effect.share (ref sink)
+    let handler_sink = Effect.share sink
+    let pump_sink = Effect.share sink
+    let drain_sink = Effect.share sink
     let fx_store = Anchor.create_shared (Mutex.create (Vec.of_array [fx_fn]))
-    let fx_tok = Anchor.shared_token (ref fx_store)
+    let fx_tok = Anchor.shared_token fx_store
     let upd_store = Anchor.create_shared (Mutex.create (Vec.of_array [prog.update]))
-    let upd_tok = Anchor.shared_token (ref upd_store)
-    let handler = Owned.function (\fx -> call_fx fx_tok fx (ref handler_sink))
-    let effects: Owned.Function<'fx, unit> = Owned.function (\fx -> call_fx fx_tok fx (ref pump_sink))
+    let upd_tok = Anchor.shared_token upd_store
+    let handler = Owned.function (\fx -> call_fx fx_tok fx handler_sink)
+    let effects: Owned.Function<'fx, unit> = Owned.function (\fx -> call_fx fx_tok fx pump_sink)
     let pump_update: Owned.Function<('msg * 'state), ('state * ['fx])> = Owned.function (\(msg, st) -> call_update upd_tok msg st)
     let base_prog = Program {
         initial: prog.initial,
@@ -81,12 +81,12 @@ def create :: own Effect.RuntimeSink<'msg> -> own Owned.Function<('fx * ref Effe
         view: prog.view,
     }
     let (state_anchor, base) = SessionDriver.create handler measure_fn advance_fn index_fn base_prog
-    let state_tok = Anchor.token (ref state_anchor)
+    let state_tok = Anchor.token state_anchor
     let pump = Owned.function (\() ->
-        let _ = Anchor.shared_token (ref fx_store)
-        let _ = Anchor.shared_token (ref upd_store)
-        let messages = Vec.of_array (Effect.drain (ref drain_sink))
-        let count = Vec.len (ref messages)
-        apply_msgs state_tok (ref pump_update) (ref effects) messages
+        let _ = Anchor.shared_token fx_store
+        let _ = Anchor.shared_token upd_store
+        let messages = Vec.of_array (Effect.drain drain_sink)
+        let count = Vec.len messages
+        apply_msgs state_tok pump_update effects messages
         count)
     (state_anchor, base, pump)

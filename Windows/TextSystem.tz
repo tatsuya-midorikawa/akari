@@ -16,7 +16,7 @@ private const D2D1_AA_GRAYSCALE: i32u = 2
 private const D2D1_DRAW_COLOR_FONT: i32u = 4
 private const BI_RGB: i32u = 0
 private const DIB_RGB_COLORS: i32u = 0
-private const MAX_DIM: f32 = 100000.0f
+private const MAX_DIM: f32 = 100000.0
 
 /// DirectWrite DWRITE_TEXT_METRICS 構造体です。
 @c_layout
@@ -121,6 +121,7 @@ record Bitmap {
     bgra: [ubyte],
 }
 
+/// DirectWrite テキスト書式 COM インタフェースです。
 @trusted
 extern interface IDWriteTextFormat : Com.IUnknown "9c906818-31d7-4fd3-a151-7c5e225db55a" {
     set_align :: i32u -> i32
@@ -150,6 +151,7 @@ extern interface IDWriteTextFormat : Com.IUnknown "9c906818-31d7-4fd3-a151-7c5e2
     s27 :: i64u -> i32u -> i32
 }
 
+/// DirectWrite テキストレイアウト COM インタフェースです。
 @trusted
 extern interface IDWriteTextLayout : IDWriteTextFormat "53737037-6d14-410b-9bfe-0b182bb70961" {
     set_max_width :: f32 -> i32
@@ -193,6 +195,7 @@ extern interface IDWriteTextLayout : IDWriteTextFormat "53737037-6d14-410b-9bfe-
     hit_test_pos :: i32u -> i32 -> ref mut f32 -> ref mut f32 -> ref mut HitTestMetrics -> i32
 }
 
+/// DirectWrite ファクトリ COM インタフェースです。
 @trusted
 extern interface IDWriteFactory : Com.IUnknown "b859ee5a-d838-4b5b-a2e8-1adc7d93db48" {
     s03 :: i64u -> i32 -> i32
@@ -214,11 +217,13 @@ extern interface IDWriteFactory : Com.IUnknown "b859ee5a-d838-4b5b-a2e8-1adc7d93
     create_layout :: ref string -> ref IDWriteTextFormat -> f32 -> f32 -> Result<IDWriteTextLayout, i32>
 }
 
+/// Direct2D リソース基底 COM インタフェースです。
 @trusted
 extern interface ID2D1Resource : Com.IUnknown "2cd90691-12e2-11dc-9fed-001143a055f9" {
     get_factory :: i64u -> unit
 }
 
+/// Direct2D ブラシ基底 COM インタフェースです。
 @trusted
 extern interface ID2D1Brush : ID2D1Resource "2cd906a8-12e2-11dc-9fed-001143a055f9" {
     set_opacity :: f32 -> unit
@@ -227,11 +232,13 @@ extern interface ID2D1Brush : ID2D1Resource "2cd906a8-12e2-11dc-9fed-001143a055f
     get_transform :: i64u -> unit
 }
 
+/// Direct2D 単色ブラシ COM インタフェースです。
 @trusted
 extern interface ID2D1SolidColorBrush : ID2D1Brush "2cd906a9-12e2-11dc-9fed-001143a055f9" {
     set_color :: ref D2DColorF -> unit
 }
 
+/// Direct2D レンダーターゲット COM インタフェースです。
 @trusted
 extern interface ID2D1RenderTarget : ID2D1Resource "2cd90694-12e2-11dc-9fed-001143a055f9" {
     m00 :: i64u -> i64u -> i32u -> i64u -> i64u -> i32
@@ -289,11 +296,13 @@ extern interface ID2D1RenderTarget : ID2D1Resource "2cd90694-12e2-11dc-9fed-0011
     m52 :: i64u -> i32
 }
 
+/// Direct2D DC レンダーターゲット COM インタフェースです。
 @trusted
 extern interface ID2D1DCRenderTarget : ID2D1RenderTarget "1c51bc64-de61-46fd-9899-63a5d8f03950" {
     bind_dc :: i64u -> ref Win32.Rect -> i32
 }
 
+/// Direct2D ファクトリ COM インタフェースです。
 @trusted
 extern interface ID2D1Factory : Com.IUnknown "06152247-6f50-465a-9245-118bfd3b6007" {
     f00 :: unit -> i32
@@ -346,13 +355,13 @@ private extern "memcpy" def c_copy_u8 :: ref mut [ubyte] -> i64u -> i64u -> i64u
 
 private pure def empty_metrics :: TextMetrics =
     TextMetrics {
-        left: 0.0f,
-        top: 0.0f,
-        width: 0.0f,
-        width_with_trailing: 0.0f,
-        height: 0.0f,
-        layout_width: 0.0f,
-        layout_height: 0.0f,
+        left: 0.0,
+        top: 0.0,
+        width: 0.0,
+        width_with_trailing: 0.0,
+        height: 0.0,
+        layout_width: 0.0,
+        layout_height: 0.0,
         max_bidi_depth: 0,
         line_count: 0,
     }
@@ -361,10 +370,10 @@ private pure def empty_hit :: HitTestMetrics =
     HitTestMetrics {
         position: 0,
         length: 0,
-        left: 0.0f,
-        top: 0.0f,
-        width: 0.0f,
-        height: 0.0f,
+        left: 0.0,
+        top: 0.0,
+        width: 0.0,
+        height: 0.0,
         bidi_level: 0,
         is_text: 0,
         is_trimmed: 0,
@@ -374,7 +383,7 @@ private pure def single_line :: ref string -> string = \text ->
     let mut has_break = false
     for i in 0 ..< text.length do
         let c = text[i]
-        if c == 0x000aus || c == 0x000dus then
+        if c == 0x000a || c == 0x000d then
             has_break = true
         else
             ()
@@ -383,7 +392,7 @@ private pure def single_line :: ref string -> string = \text ->
     else
         String.of_u16 (Array.init text.length (\i ->
             let c = text[i]
-            if c == 0x000aus || c == 0x000dus then 0x0020us else c))
+            if c == 0x000a || c == 0x000d then 0x0020 else c))
 
 private def make_layout :: f64 -> f64 -> bool -> ref string -> Maybe<IDWriteTextLayout> = \font_size max_w wrap text ->
     match c_dwrite_factory DWRITE_FACTORY_SHARED Com.iid with
@@ -392,20 +401,20 @@ private def make_layout :: f64 -> f64 -> bool -> ref string -> Maybe<IDWriteText
         let sz = (if font_size < 1.0 then 1.0 else font_size) as f32
         let font = ZString.literal "Yu Gothic UI"
         let locale = ZString.literal "ja-jp"
-        match IDWriteFactory.create_format (ref factory) font 0ul DWRITE_WEIGHT_NORMAL DWRITE_STYLE_NORMAL DWRITE_STRETCH_NORMAL sz locale with
+        match IDWriteFactory.create_format factory font 0 DWRITE_WEIGHT_NORMAL DWRITE_STYLE_NORMAL DWRITE_STRETCH_NORMAL sz locale with
         | Result.Error _ -> Maybe.None
         | Result.Ok fmt ->
-            let _ = IDWriteTextFormat.set_word_wrap (ref fmt) (if wrap then DWRITE_WRAP_ENABLED else DWRITE_WRAP_NONE)
+            let _ = IDWriteTextFormat.set_word_wrap fmt (if wrap then DWRITE_WRAP_ENABLED else DWRITE_WRAP_NONE)
             let mw = if max_w > 0.0 then max_w as f32 else MAX_DIM
             let norm = if wrap then $"{text}" else single_line text
-            match IDWriteFactory.create_layout (ref factory) (ref norm) (ref fmt) mw MAX_DIM with
+            match IDWriteFactory.create_layout factory norm fmt mw MAX_DIM with
             | Result.Ok layout -> Maybe.Some layout
             | Result.Error _ -> Maybe.None
 
 private def line_metrics :: ref IDWriteTextLayout -> (f64 * f64) = \layout ->
-    let mut lm = [LineMetrics { length: 0, trailing_ws: 0, newline_len: 0, height: 0.0f, baseline: 0.0f, is_trimmed: 0 }]
+    let mut lm = [LineMetrics { length: 0, trailing_ws: 0, newline_len: 0, height: 0.0, baseline: 0.0, is_trimmed: 0 }]
     let mut actual = 0
-    let _ = IDWriteTextLayout.get_line_metrics layout (ref mut lm) (ref mut actual)
+    let _ = IDWriteTextLayout.get_line_metrics layout lm actual
     let h = lm[0].height as f64
     let b = lm[0].baseline as f64
     (b, if h > b then h - b else 0.0)
@@ -416,18 +425,18 @@ def measure :: f64 -> ref string -> Geom.Size = \font_size text ->
         let sz = if font_size < 1.0 then 1.0 else font_size
         if text.length == 0 then
             let space = " "
-            match make_layout sz 0.0 false (ref space) with
+            match make_layout sz 0.0 false space with
             | Maybe.None -> Geom.size 0.0 (sz * 1.3)
             | Maybe.Some layout ->
                 let mut m = empty_metrics()
-                let _ = IDWriteTextLayout.get_metrics (ref layout) (ref mut m)
-                Geom.size 0.0 (if m.height > 0.0f then m.height as f64 else sz * 1.3)
+                let _ = IDWriteTextLayout.get_metrics layout m
+                Geom.size 0.0 (if m.height > 0.0 then m.height as f64 else sz * 1.3)
         else
             match make_layout sz 0.0 false text with
             | Maybe.None -> Flex.measure sz text
             | Maybe.Some layout ->
                 let mut m = empty_metrics()
-                if IDWriteTextLayout.get_metrics (ref layout) (ref mut m) < 0 then
+                if IDWriteTextLayout.get_metrics layout m < 0 then
                     Flex.measure sz text
                 else
                     let w = m.width_with_trailing as f64
@@ -442,14 +451,13 @@ def measure_wrapped :: f64 -> f64 -> ref string -> (Geom.Size * i64) = \font_siz
     | Maybe.None -> (Flex.measure sz text, 1)
     | Maybe.Some layout ->
         let mut m = empty_metrics()
-        if IDWriteTextLayout.get_metrics (ref layout) (ref mut m) < 0 then
+        if IDWriteTextLayout.get_metrics layout m < 0 then
             (Flex.measure sz text, 1)
         else
             let lines = if m.line_count == 0 then 1 else m.line_count as i64
             (Geom.size (m.width_with_trailing as f64) (m.height as f64), lines)
 
-/// 指定 UTF-16 インデックスのキャレット矩形を DirectWrite で算出します。
-def caret_rect :: f64 -> f64 -> i64 -> ref string -> Geom.Bounds = \font_size max_w idx text ->
+private def caret_rect :: f64 -> f64 -> i64 -> ref string -> Geom.Bounds = \font_size max_w idx text ->
     Routine.with_locked_thread (\() ->
         let sz = if font_size < 1.0 then 1.0 else font_size
         let clamped = Int.clamp idx 0 text.length
@@ -460,9 +468,9 @@ def caret_rect :: f64 -> f64 -> i64 -> ref string -> Geom.Bounds = \font_size ma
             let mut px = 0.0f
             let mut py = 0.0f
             let mut hm = empty_hit()
-            let _ = IDWriteTextLayout.hit_test_pos (ref layout) (clamped as i32u) 0 (ref mut px) (ref mut py) (ref mut hm)
-            let h = if hm.height > 0.0f then hm.height as f64 else sz * 1.3
-            Geom.bounds (if px < 0.0f then 0.0 else px as f64) (if hm.top < 0.0f then 0.0 else hm.top as f64) (hm.width as f64) h)
+            let _ = IDWriteTextLayout.hit_test_pos layout (clamped as i32u) 0 px py hm
+            let h = if hm.height > 0.0 then hm.height as f64 else sz * 1.3
+            Geom.bounds (if px < 0.0 then 0.0 else px as f64) (if hm.top < 0.0 then 0.0 else hm.top as f64) (hm.width as f64) h)
 
 /// 指定 UTF-16 インデックス位置までの水平オフセットを DirectWrite で計算します。
 def advance :: f64 -> i64 -> ref string -> f64 = \font_size idx text ->
@@ -484,87 +492,112 @@ def index_at :: f64 -> f64 -> ref string -> i64 = \font_size rel_x text ->
                 let mut trailing = 0
                 let mut inside = 0
                 let mut hm = empty_hit()
-                if IDWriteTextLayout.hit_test_point (ref layout) (rel_x as f32) 1.0f (ref mut trailing) (ref mut inside) (ref mut hm) < 0 then
+                if IDWriteTextLayout.hit_test_point layout (rel_x as f32) 1.0 trailing inside hm < 0 then
                     0
                 else
                     let pos = hm.position as i64
                     let step = if trailing != 0 then hm.length as i64 else 0
                     Int.clamp (pos + step) 0 text.length)
 
-private def draw_to_dc :: ref IDWriteTextLayout -> i64 -> i64 -> f64 -> f64 -> Maybe<Bitmap> = \layout pw ph asc desc ->
+private def create_white_brush :: ref ID2D1DCRenderTarget -> Maybe<ID2D1Brush> = \rt ->
+    let white = D2DColorF { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+    match ID2D1DCRenderTarget.create_solid_brush rt white 0 with
+    | Result.Error _ -> Maybe.None
+    | Result.Ok solid ->
+        match Com.cast solid with
+        | Result.Ok brush -> Maybe.Some brush
+        | Result.Error _ -> Maybe.None
+
+private def make_dc_rt :: unit -> Maybe<(ID2D1DCRenderTarget * ID2D1Brush)> = \() ->
     let props = D2DRtProps {
         rt_type: D2D1_RT_SOFTWARE,
         pixel_format: D2DPixelFormat { format: DXGI_FORMAT_B8G8R8A8_UNORM, alpha_mode: D2D1_ALPHA_PREMULTIPLIED },
-        dpi_x: 96.0f,
-        dpi_y: 96.0f,
+        dpi_x: 96.0,
+        dpi_y: 96.0,
         usage: 0,
         min_level: 0,
     }
-    match c_d2d_factory D2D1_FACTORY_SINGLE_THREADED Com.iid 0ul with
+    match c_d2d_factory D2D1_FACTORY_SINGLE_THREADED Com.iid 0 with
     | Result.Error _ -> Maybe.None
     | Result.Ok d2d ->
-        match ID2D1Factory.create_dc_rt (ref d2d) (ref props) with
+        match ID2D1Factory.create_dc_rt d2d props with
         | Result.Error _ -> Maybe.None
         | Result.Ok rt ->
-            let white = D2DColorF { r: 1.0f, g: 1.0f, b: 1.0f, a: 1.0f }
-            let clear_col = D2DColorF { r: 0.0f, g: 0.0f, b: 0.0f, a: 0.0f }
-            match ID2D1DCRenderTarget.create_solid_brush (ref rt) (ref white) 0ul with
-            | Result.Error _ -> Maybe.None
-            | Result.Ok solid ->
-                match Com.cast (ref solid) with
-                | Result.Error _ -> Maybe.None
-                | Result.Ok brush ->
-                    let hdc = c_create_dc 0ul
-                    let bi = BitmapInfo {
-                        header: BitmapInfoHeader {
-                            bi_size: 40,
-                            bi_width: pw as i32,
-                            bi_height: -(ph as i32),
-                            bi_planes: 1,
-                            bi_bit_count: 32,
-                            bi_compression: BI_RGB,
-                            bi_size_image: (pw * ph * 4) as i32u,
-                            bi_x_ppm: 0,
-                            bi_y_ppm: 0,
-                            bi_clr_used: 0,
-                            bi_clr_important: 0,
-                        },
-                        color0: 0,
-                    }
-                    let mut bits = 0ul
-                    let dib = c_create_dib hdc (ref bi) DIB_RGB_COLORS (ref mut bits) 0ul 0
-                    if hdc == 0ul || dib == 0ul || bits == 0ul then
-                        if dib != 0ul then
-                            let _ = c_delete_obj dib
-                        else
-                            ()
-                        if hdc != 0ul then
-                            let _ = c_delete_dc hdc
-                        else
-                            ()
-                        Maybe.None
-                    else
-                        let old = c_select_obj hdc dib
-                        let rc = Win32.Rect { left: 0, top: 0, right: pw as i32, bottom: ph as i32 }
-                        let out =
-                            if ID2D1DCRenderTarget.bind_dc (ref rt) hdc (ref rc) < 0 then
-                                Maybe.None
-                            else
-                                ID2D1DCRenderTarget.begin_draw (ref rt)
-                                ID2D1DCRenderTarget.clear (ref rt) (ref clear_col)
-                                ID2D1DCRenderTarget.set_text_aa (ref rt) D2D1_AA_GRAYSCALE
-                                ID2D1DCRenderTarget.draw_layout (ref rt) (D2DPoint2F { x: 1.0f, y: 1.0f }) layout (ref brush) D2D1_DRAW_COLOR_FONT
-                                if ID2D1DCRenderTarget.end_draw (ref rt) 0ul 0ul < 0 then
-                                    Maybe.None
-                                else
-                                    let total = pw * ph * 4
-                                    let mut buf = Array.init total (\_ -> 0uy)
-                                    let _ = c_copy_u8 (ref mut buf) bits (total as i64u)
-                                    Maybe.Some (Bitmap { width: pw, height: ph, ascent: asc, descent: desc, bgra: buf })
-                        let _ = c_select_obj hdc old
-                        let _ = c_delete_obj dib
-                        let _ = c_delete_dc hdc
-                        out
+            match create_white_brush rt with
+            | Maybe.Some brush -> Maybe.Some (rt, brush)
+            | Maybe.None -> Maybe.None
+
+private def render_on_dc :: ref ID2D1DCRenderTarget -> ref ID2D1Brush -> ref IDWriteTextLayout -> i64u -> i64u -> i64 -> i64 -> f64 -> f64 -> Maybe<Bitmap> = \rt brush layout hdc bits pw ph asc desc ->
+    let rc = Win32.Rect { left: 0, top: 0, right: pw as i32, bottom: ph as i32 }
+    if ID2D1DCRenderTarget.bind_dc rt hdc rc < 0 then
+        Maybe.None
+    else
+        let clear_col = D2DColorF { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+        ID2D1DCRenderTarget.begin_draw rt
+        ID2D1DCRenderTarget.clear rt clear_col
+        ID2D1DCRenderTarget.set_text_aa rt D2D1_AA_GRAYSCALE
+        ID2D1DCRenderTarget.draw_layout rt (D2DPoint2F { x: 1.0, y: 1.0 }) layout brush D2D1_DRAW_COLOR_FONT
+        if ID2D1DCRenderTarget.end_draw rt 0 0 < 0 then
+            Maybe.None
+        else
+            let total = pw * ph * 4
+            let mut buf = Array.init total (\_ -> 0uy)
+            let _ = c_copy_u8 buf bits (total as i64u)
+            Maybe.Some (Bitmap { width: pw, height: ph, ascent: asc, descent: desc, bgra: buf })
+
+private def draw_to_dc :: ref IDWriteTextLayout -> i64 -> i64 -> f64 -> f64 -> Maybe<Bitmap> = \layout pw ph asc desc ->
+    match make_dc_rt () with
+    | Maybe.None -> Maybe.None
+    | Maybe.Some (rt, brush) ->
+        let hdc = c_create_dc 0
+        let bi = BitmapInfo {
+            header: BitmapInfoHeader {
+                bi_size: 40,
+                bi_width: pw as i32,
+                bi_height: -(ph as i32),
+                bi_planes: 1,
+                bi_bit_count: 32,
+                bi_compression: BI_RGB,
+                bi_size_image: (pw * ph * 4) as i32u,
+                bi_x_ppm: 0,
+                bi_y_ppm: 0,
+                bi_clr_used: 0,
+                bi_clr_important: 0,
+            },
+            color0: 0,
+        }
+        let mut bits = 0ul
+        let dib = c_create_dib hdc bi DIB_RGB_COLORS bits 0 0
+        if hdc == 0 || dib == 0 || bits == 0 then
+            if dib != 0 then
+                let _ = c_delete_obj dib
+            else
+                ()
+            if hdc != 0 then
+                let _ = c_delete_dc hdc
+            else
+                ()
+            Maybe.None
+        else
+            let old = c_select_obj hdc dib
+            let out = render_on_dc rt brush layout hdc bits pw ph asc desc
+            let _ = c_select_obj hdc old
+            let _ = c_delete_obj dib
+            let _ = c_delete_dc hdc
+            out
+
+private def raster_layout :: f64 -> ref IDWriteTextLayout -> Maybe<Bitmap> = \eff layout ->
+    let mut m = empty_metrics()
+    if IDWriteTextLayout.get_metrics layout m < 0 then
+        Maybe.None
+    else
+        let (asc, desc) = line_metrics layout
+        let pw = ((Math.ceil (m.width_with_trailing as f64)) as i64) + 4
+        let ph = ((Math.ceil (m.height as f64)) as i64) + 4
+        if pw <= 0 || ph <= 0 then
+            Maybe.None
+        else
+            draw_to_dc layout pw ph (asc / eff) (desc / eff)
 
 /// 文字列を DirectWrite + Direct2D でプリマルチプライド BGRA8 ビットマップへラスタライズします。
 def raster :: f64 -> f64 -> ref string -> Maybe<Bitmap> = \font_size scale text ->
@@ -575,50 +608,39 @@ def raster :: f64 -> f64 -> ref string -> Maybe<Bitmap> = \font_size scale text 
         let scaled = (if font_size < 1.0 then 1.0 else font_size) * eff
         match make_layout scaled 0.0 false text with
         | Maybe.None -> Maybe.None
-        | Maybe.Some layout ->
-            let mut m = empty_metrics()
-            if IDWriteTextLayout.get_metrics (ref layout) (ref mut m) < 0 then
-                Maybe.None
-            else
-                let (asc, desc) = line_metrics (ref layout)
-                let pw = ((Math.ceil (m.width_with_trailing as f64)) as i64) + 4
-                let ph = ((Math.ceil (m.height as f64)) as i64) + 4
-                if pw <= 0 || ph <= 0 then
-                    Maybe.None
-                else
-                    draw_to_dc (ref layout) pw ph (asc / eff) (desc / eff)
+        | Maybe.Some layout -> raster_layout eff layout
 
 test "DirectWrite measures wraps hit-tests and rasterizes Japanese and emoji" =
     let ascii = "Count: 0"
     let jp = "灯り あかり 😀"
-    let sa = measure 18.0 (ref ascii)
-    let sj = measure 18.0 (ref jp)
+    let sa = measure 18.0 ascii
+    let sj = measure 18.0 jp
     assert (sa.width > 30.0 && sa.height >= 16.0)
     assert (sj.width > 40.0 && sj.height >= 16.0)
 
-    let (wrapped, lines) = measure_wrapped 18.0 40.0 (ref jp)
+    let (wrapped, lines) = measure_wrapped 18.0 40.0 jp
     assert (lines >= 2 && wrapped.height > sj.height)
 
-    let r0 = caret_rect 18.0 0.0 0 (ref jp)
-    let r2 = caret_rect 18.0 0.0 2 (ref jp)
-    let r_end = caret_rect 18.0 0.0 jp.length (ref jp)
+    let r0 = caret_rect 18.0 0.0 0 jp
+    let r2 = caret_rect 18.0 0.0 2 jp
+    let r_end = caret_rect 18.0 0.0 jp.length jp
     assert (r0.origin.x == 0.0 && r2.origin.x > 10.0 && r_end.origin.x > r2.origin.x)
-    assert (index_at 18.0 r0.origin.x (ref jp) == 0)
-    assert (index_at 18.0 (r2.origin.x + 1.0) (ref jp) == 2)
-    assert (index_at 18.0 (r_end.origin.x + 10.0) (ref jp) == jp.length)
+    assert (index_at 18.0 r0.origin.x jp == 0)
+    assert (index_at 18.0 (r2.origin.x + 1.0) jp == 2)
+    assert (index_at 18.0 (r_end.origin.x + 10.0) jp == jp.length)
 
     let br_s = "a\nb"
     let sp_s = "a b"
-    let mb = measure 18.0 (ref br_s)
-    let ms = measure 18.0 (ref sp_s)
-    let rb = caret_rect 18.0 0.0 2 (ref br_s)
+    let mb = measure 18.0 br_s
+    let ms = measure 18.0 sp_s
+    let rb = caret_rect 18.0 0.0 2 br_s
     assert (mb.height == ms.height && rb.origin.y == 0.0 && rb.origin.x > 0.0)
 
-    match raster 18.0 1.0 (ref jp) with
+    match raster 18.0 1.0 jp with
     | Maybe.None -> assert false
     | Maybe.Some bmp ->
         assert (bmp.width > 40 && bmp.height > 16)
         let mut lit = 0
         for i in 0 ..< (bmp.width * bmp.height) do
-            if bmp.bgra[i * 4 + 3] > 0uy then lit += 1 else ()
-        assert (lit > 40 && bmp.bgra[3] == 0uy)
+            if bmp.bgra[i * 4 + 3] > 0 then lit += 1 else ()
+        assert (lit > 40 && bmp.bgra[3] == 0)

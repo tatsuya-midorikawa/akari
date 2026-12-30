@@ -119,12 +119,12 @@ private def make_ct_line :: CTFontRef -> CGColorRef -> ref string -> Maybe<CTLin
     let dict = Cocoa.NSMutableDictionary.dictionary ()
     let font_key = ct_font_attr_name ()
     let color_key = ct_fg_color_attr_name ()
-    cf_dict_add_font (ref dict) (ref font_key) font
-    cf_dict_add_color (ref dict) (ref color_key) col
+    cf_dict_add_font dict font_key font
+    cf_dict_add_color dict color_key col
     let ns = Cocoa.of_str text
-    match Cocoa.NSAttributedString.init_with_attributes (Cocoa.NSAttributedString.alloc ()) (ref ns) (ref dict) with
+    match Cocoa.NSAttributedString.init_with_attributes (Cocoa.NSAttributedString.alloc ()) ns dict with
     | Maybe.None -> Maybe.None
-    | Maybe.Some attr -> ct_line_create (ref attr)
+    | Maybe.Some attr -> ct_line_create attr
 
 private def with_line_color :: CTFontRef -> ref string -> (CTFontRef -> CTLineRef -> 'a) -> Maybe<'a> = \font text body ->
     match cg_color_create_rgb 1.0 1.0 1.0 1.0 with
@@ -143,7 +143,7 @@ private def with_line_color :: CTFontRef -> ref string -> (CTFontRef -> CTLineRe
 private def with_ct_line :: f64 -> ref string -> (CTFontRef -> CTLineRef -> 'a) -> Maybe<'a> = \font_size text body ->
     ObjC.pool (\() ->
         let sz = if font_size < 1.0 then 1.0 else font_size
-        match ct_font_create_ui UI_FONT_SYSTEM sz 0ul with
+        match ct_font_create_ui UI_FONT_SYSTEM sz 0 with
         | Maybe.None -> Maybe.None
         | Maybe.Some font ->
             let res = with_line_color font text body
@@ -154,7 +154,7 @@ private def with_ct_line :: f64 -> ref string -> (CTFontRef -> CTLineRef -> 'a) 
 def measure :: f64 -> ref string -> Geom.Size = \font_size text ->
     let sz = if font_size < 1.0 then 1.0 else font_size
     if text.length == 0 then
-        match ct_font_create_ui UI_FONT_SYSTEM sz 0ul with
+        match ct_font_create_ui UI_FONT_SYSTEM sz 0 with
         | Maybe.None -> Geom.size 0.0 (sz * 1.3)
         | Maybe.Some font ->
             let h = ct_font_get_ascent font + ct_font_get_descent font + 2.0
@@ -165,7 +165,7 @@ def measure :: f64 -> ref string -> Geom.Size = \font_size text ->
             let mut asc = 0.0
             let mut desc = 0.0
             let mut lead = 0.0
-            let w = ct_line_get_bounds line (ref mut asc) (ref mut desc) (ref mut lead)
+            let w = ct_line_get_bounds line asc desc lead
             let fallback_h = ct_font_get_ascent font + ct_font_get_descent font
             let h = if asc + desc > fallback_h then asc + desc else fallback_h
             Geom.size (if w < 0.0 then 0.0 else w) (h + 2.0)) with
@@ -178,7 +178,7 @@ def advance :: f64 -> i64 -> ref string -> f64 = \font_size idx text ->
         0.0
     else
         let clamped = Int.clamp idx 0 text.length
-        match with_ct_line font_size text (\_font line -> ct_line_get_offset line clamped 0ul) with
+        match with_ct_line font_size text (\_font line -> ct_line_get_offset line clamped 0) with
         | Maybe.Some x -> if x < 0.0 then 0.0 else x
         | Maybe.None -> Flex.advance font_size clamped text
 
@@ -199,7 +199,7 @@ private def draw_bitmap :: CTLineRef -> i64 -> i64 -> f64 -> f64 -> f64 -> Maybe
         let row_bytes = pw * 4
         let mut buf = Array.init (row_bytes * ph) (\_ -> 0uy)
         let out =
-            match cg_bitmap_context_create (ref mut buf) (pw as i64u) (ph as i64u) 8ul (row_bytes as i64u) cs BMP_BGRA8_PREMUL with
+            match cg_bitmap_context_create buf (pw as i64u) (ph as i64u) 8 (row_bytes as i64u) cs BMP_BGRA8_PREMUL with
             | Maybe.None -> Maybe.None
             | Maybe.Some ctx ->
                 cg_context_set_antialias ctx true
@@ -228,7 +228,7 @@ def raster :: f64 -> f64 -> ref string -> Maybe<Bitmap> = \font_size scale text 
             let mut asc = 0.0
             let mut desc = 0.0
             let mut lead = 0.0
-            let raw_w = ct_line_get_bounds line (ref mut asc) (ref mut desc) (ref mut lead)
+            let raw_w = ct_line_get_bounds line asc desc lead
             let f_asc = ct_font_get_ascent font
             let f_desc = ct_font_get_descent font
             let eff_asc = if asc > f_asc then asc else f_asc
@@ -244,19 +244,19 @@ def raster :: f64 -> f64 -> ref string -> Maybe<Bitmap> = \font_size scale text 
 
 test "coretext measures and rasterizes japanese kanji kana and emoji" =
     let jp = "灯り あかり 😀"
-    let sz = measure 18.0 (ref jp)
+    let sz = measure 18.0 jp
     assert (sz.width > 40.0 && sz.height >= 18.0)
 
-    let off0 = advance 18.0 0 (ref jp)
-    let off2 = advance 18.0 2 (ref jp)
-    let off_end = advance 18.0 jp.length (ref jp)
+    let off0 = advance 18.0 0 jp
+    let off2 = advance 18.0 2 jp
+    let off_end = advance 18.0 jp.length jp
     assert (off0 == 0.0 && off2 > 10.0 && off_end > off2)
 
-    match raster 18.0 1.0 (ref jp) with
+    match raster 18.0 1.0 jp with
     | Maybe.None -> assert false
     | Maybe.Some bmp ->
         assert (bmp.width > 40 && bmp.height > 16)
         let mut non_zero = 0
         for b in bmp.bgra do
-            if b > 0uy then non_zero += 1 else ()
+            if b > 0 then non_zero += 1 else ()
         assert (non_zero > 50)

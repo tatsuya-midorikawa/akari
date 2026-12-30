@@ -247,8 +247,8 @@ private pure def hex :: [string] = [
 ]
 
 private pure def nibble :: i16u -> i64 = \c ->
-    if c >= 0x0030us && c <= 0x0039us then (c as i64) - 48
-    elif c >= 0x0061us && c <= 0x0066us then (c as i64) - 87
+    if c >= 0x0030 && c <= 0x0039 then (c as i64) - 48
+    elif c >= 0x0061 && c <= 0x0066 then (c as i64) - 87
     else 0
 
 /// 圧縮済み SPIR-V を展開し、Vulkan シェーダモジュールへ渡します。
@@ -264,10 +264,10 @@ def code :: unit -> [ubyte] = \() ->
             pos += 1
     let mut out = Array.init SIZE (\_ -> 0uy)
     let mut size = SIZE as i64u
-    let status = inflate (ref mut out) (ref mut size) (ref packed) (packed.length as i64u)
+    let status = inflate out size packed (packed.length as i64u)
     assert (status == 0 && size == (SIZE as i64u))
     out
 
 test "Linux embedded Vulkan shader decompresses" =
     let bytes = code ()
-    assert (bytes.length == SIZE && bytes[0] == 0x03uy && bytes[1] == 0x02uy)
+    assert (bytes.length == SIZE && bytes[0] == 0x03 && bytes[1] == 0x02)

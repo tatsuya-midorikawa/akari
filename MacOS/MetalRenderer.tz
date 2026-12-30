@@ -2,6 +2,7 @@ namespace Akari::MacOS
 
 using Akari
 
+/// Metal の 3 次元テクスチャ原点座標です。
 @c_layout
 record MTLOrigin {
     x: i64u,
@@ -9,6 +10,7 @@ record MTLOrigin {
     z: i64u,
 }
 
+/// Metal の 3 次元テクスチャ領域サイズです。
 @c_layout
 record MTLSize {
     width: i64u,
@@ -16,6 +18,7 @@ record MTLSize {
     depth: i64u,
 }
 
+/// Metal のクリアカラー構造体です。
 @c_layout
 record MTLClearColor {
     red: f64,
@@ -36,18 +39,22 @@ private extern "memcpy" def memcpy_from_u8 :: i64u -> ref [ubyte] -> i64u -> i64
 @count(1, none)
 private extern "memcpy" def memcpy_to_u8 :: ref mut [ubyte] -> i64u -> i64u -> i64u
 
+/// Metal オブジェクトの基底クラスです。
 @trusted
 @link(framework = "Metal")
 extern class sync MTLObject : ObjC.Object
 
+/// Metal シェーダコンパイル設定クラスです。
 @trusted
 @link(framework = "Metal")
 extern class MTLCompileOptions : Cocoa.NSObject
 
+/// Metal シェーダ関数ハンドルです。
 @trusted
 @link(framework = "Metal")
 extern class sync MTLFunction : MTLObject
 
+/// Metal シェーダライブラリハンドルです。
 @trusted
 @link(framework = "Metal")
 extern class sync MTLLibrary : MTLObject {
@@ -55,6 +62,7 @@ extern class sync MTLLibrary : MTLObject {
     "newFunctionWithName:" new_function :: ref Cocoa.NSString -> Maybe<MTLFunction>
 }
 
+/// Metal GPU バッファハンドルです。
 @trusted
 @link(framework = "Metal")
 extern class sync MTLBuffer : MTLObject {
@@ -62,6 +70,7 @@ extern class sync MTLBuffer : MTLObject {
     length :: unit -> i64u
 }
 
+/// Metal テクスチャ記述子クラスです。
 @trusted
 @link(framework = "Metal")
 extern class MTLTextureDescriptor : Cocoa.NSObject {
@@ -71,6 +80,7 @@ extern class MTLTextureDescriptor : Cocoa.NSObject {
     "setStorageMode:" set_storage_mode :: i64u -> unit
 }
 
+/// Metal GPU テクスチャハンドルです。
 @trusted
 @link(framework = "Metal")
 extern class sync MTLTexture : MTLObject {
@@ -78,6 +88,7 @@ extern class sync MTLTexture : MTLObject {
     height :: unit -> i64u
 }
 
+/// Metal レンダーパイプラインのカラーアタッチメント記述子です。
 @trusted
 @link(framework = "Metal")
 extern class MTLRenderPipelineColorAttachmentDescriptor : Cocoa.NSObject {
@@ -89,12 +100,14 @@ extern class MTLRenderPipelineColorAttachmentDescriptor : Cocoa.NSObject {
     "setDestinationAlphaBlendFactor:" set_dest_alpha_blend_factor :: i64u -> unit
 }
 
+/// Metal レンダーパイプラインのカラーアタッチメント記述子配列です。
 @trusted
 @link(framework = "Metal")
 extern class MTLRenderPipelineColorAttachmentDescriptorArray : Cocoa.NSObject {
     "objectAtIndexedSubscript:" at :: i64u -> MTLRenderPipelineColorAttachmentDescriptor
 }
 
+/// Metal レンダーパイプライン記述子クラスです。
 @trusted
 @link(framework = "Metal")
 extern class MTLRenderPipelineDescriptor : Cocoa.NSObject {
@@ -103,10 +116,12 @@ extern class MTLRenderPipelineDescriptor : Cocoa.NSObject {
     colorAttachments :: unit -> MTLRenderPipelineColorAttachmentDescriptorArray
 }
 
+/// Metal コンパイル済みレンダーパイプライン状態です。
 @trusted
 @link(framework = "Metal")
 extern class sync MTLRenderPipelineState : MTLObject
 
+/// Metal レンダーパスのカラーアタッチメント記述子です。
 @trusted
 @link(framework = "Metal")
 extern class MTLRenderPassColorAttachmentDescriptor : Cocoa.NSObject {
@@ -116,12 +131,14 @@ extern class MTLRenderPassColorAttachmentDescriptor : Cocoa.NSObject {
     "setClearColor:" set_clear_color :: MTLClearColor -> unit
 }
 
+/// Metal レンダーパスのカラーアタッチメント記述子配列です。
 @trusted
 @link(framework = "Metal")
 extern class MTLRenderPassColorAttachmentDescriptorArray : Cocoa.NSObject {
     "objectAtIndexedSubscript:" at :: i64u -> MTLRenderPassColorAttachmentDescriptor
 }
 
+/// Metal レンダーパス記述子クラスです。
 @trusted
 @link(framework = "Metal")
 extern class MTLRenderPassDescriptor : Cocoa.NSObject {
@@ -129,6 +146,7 @@ extern class MTLRenderPassDescriptor : Cocoa.NSObject {
     colorAttachments :: unit -> MTLRenderPassColorAttachmentDescriptorArray
 }
 
+/// Metal レンダーコマンドエンコーダです。
 @trusted
 @link(framework = "Metal")
 extern class MTLRenderCommandEncoder : Cocoa.NSObject {
@@ -140,6 +158,7 @@ extern class MTLRenderCommandEncoder : Cocoa.NSObject {
     endEncoding :: unit -> unit
 }
 
+/// Metal Blit コマンドエンコーダです。
 @trusted
 @link(framework = "Metal")
 extern class MTLBlitCommandEncoder : Cocoa.NSObject {
@@ -150,12 +169,14 @@ extern class MTLBlitCommandEncoder : Cocoa.NSObject {
     endEncoding :: unit -> unit
 }
 
+/// CoreAnimation の Metal 描画先ドロワブルです。
 @trusted
 @link(framework = "QuartzCore")
 extern class main CAMetalDrawable : Cocoa.NSObject {
     texture :: unit -> MTLTexture
 }
 
+/// Metal コマンドバッファハンドルです。
 @trusted
 @link(framework = "Metal")
 extern class sync MTLCommandBuffer : MTLObject {
@@ -167,12 +188,14 @@ extern class sync MTLCommandBuffer : MTLObject {
     waitUntilCompleted :: unit -> unit
 }
 
+/// Metal コマンドキューハンドルです。
 @trusted
 @link(framework = "Metal")
 extern class sync MTLCommandQueue : MTLObject {
     commandBuffer :: unit -> Maybe<MTLCommandBuffer>
 }
 
+/// Metal GPU デバイスハンドルです。
 @trusted
 @link(framework = "Metal")
 extern class sync MTLDevice : MTLObject {
@@ -190,6 +213,7 @@ extern class sync MTLDevice : MTLObject {
     "newTextureWithDescriptor:" new_texture :: ref MTLTextureDescriptor -> Maybe<MTLTexture>
 }
 
+/// CoreAnimation の Metal 表示用レイヤーです。
 @trusted
 @link(framework = "QuartzCore")
 extern class main CAMetalLayer : Cocoa.CALayer {
@@ -426,28 +450,28 @@ record Renderer {
 private def make_blend_pipeline :: ref MTLDevice -> ref MTLLibrary -> ref string -> ref string -> i64u -> Maybe<MTLRenderPipelineState> = \device lib vs_name fs_name src_rgb ->
     let vs_ns = Cocoa.of_str vs_name
     let fs_ns = Cocoa.of_str fs_name
-    match (MTLLibrary.new_function lib (ref vs_ns), MTLLibrary.new_function lib (ref fs_ns)) with
+    match (MTLLibrary.new_function lib vs_ns, MTLLibrary.new_function lib fs_ns) with
     | (Maybe.Some vs_fn, Maybe.Some fs_fn) ->
         let desc = MTLRenderPipelineDescriptor.new_ ()
-        MTLRenderPipelineDescriptor.set_vertex_function (ref desc) (Maybe.Some (ref vs_fn))
-        MTLRenderPipelineDescriptor.set_fragment_function (ref desc) (Maybe.Some (ref fs_fn))
-        let atts = MTLRenderPipelineDescriptor.colorAttachments (ref desc)
-        let col0 = MTLRenderPipelineColorAttachmentDescriptorArray.at (ref atts) 0ul
-        MTLRenderPipelineColorAttachmentDescriptor.set_pixel_format (ref col0) BGRA8
-        MTLRenderPipelineColorAttachmentDescriptor.set_blending_enabled (ref col0) true
-        MTLRenderPipelineColorAttachmentDescriptor.set_source_rgb_blend_factor (ref col0) src_rgb
-        MTLRenderPipelineColorAttachmentDescriptor.set_dest_rgb_blend_factor (ref col0) BLEND_INV_SRC_ALPHA
-        MTLRenderPipelineColorAttachmentDescriptor.set_source_alpha_blend_factor (ref col0) BLEND_ONE
-        MTLRenderPipelineColorAttachmentDescriptor.set_dest_alpha_blend_factor (ref col0) BLEND_INV_SRC_ALPHA
+        MTLRenderPipelineDescriptor.set_vertex_function desc (Maybe.Some (ref vs_fn))
+        MTLRenderPipelineDescriptor.set_fragment_function desc (Maybe.Some (ref fs_fn))
+        let atts = MTLRenderPipelineDescriptor.colorAttachments desc
+        let col0 = MTLRenderPipelineColorAttachmentDescriptorArray.at atts 0
+        MTLRenderPipelineColorAttachmentDescriptor.set_pixel_format col0 BGRA8
+        MTLRenderPipelineColorAttachmentDescriptor.set_blending_enabled col0 true
+        MTLRenderPipelineColorAttachmentDescriptor.set_source_rgb_blend_factor col0 src_rgb
+        MTLRenderPipelineColorAttachmentDescriptor.set_dest_rgb_blend_factor col0 BLEND_INV_SRC_ALPHA
+        MTLRenderPipelineColorAttachmentDescriptor.set_source_alpha_blend_factor col0 BLEND_ONE
+        MTLRenderPipelineColorAttachmentDescriptor.set_dest_alpha_blend_factor col0 BLEND_INV_SRC_ALPHA
         let mut err: Maybe<Cocoa.NSError> = Maybe.None
-        MTLDevice.new_render_pipeline device (ref desc) (ref mut err)
+        MTLDevice.new_render_pipeline device desc err
     | _ -> Maybe.None
 
 private def texture :: ref MTLDevice -> i64 -> i64 -> Maybe<MTLTexture> = \device w h ->
     let tdesc = MTLTextureDescriptor.texture2d_descriptor BGRA8 (w as i64u) (h as i64u) false
-    MTLTextureDescriptor.set_usage (ref tdesc) 1ul
-    MTLTextureDescriptor.set_storage_mode (ref tdesc) 0ul
-    MTLDevice.new_texture device (ref tdesc)
+    MTLTextureDescriptor.set_usage tdesc 1
+    MTLTextureDescriptor.set_storage_mode tdesc 0
+    MTLDevice.new_texture device tdesc
 
 private def create_atlas :: ref MTLDevice -> Maybe<GlyphAtlas> = \device ->
     match texture device ATLAS_DIM ATLAS_DIM with
@@ -463,9 +487,9 @@ private def create_atlas :: ref MTLDevice -> Maybe<GlyphAtlas> = \device ->
 
 private def build_renderer :: own MTLDevice -> own MTLCommandQueue -> Maybe<Renderer> = \device queue ->
     let src = msl_source() + msl_effects()
-    let src_ns = Cocoa.of_str (ref src)
+    let src_ns = Cocoa.of_str src
     let mut err: Maybe<Cocoa.NSError> = Maybe.None
-    match MTLDevice.new_library_with_source (ref device) (ref src_ns) Maybe.None (ref mut err) with
+    match MTLDevice.new_library_with_source device src_ns Maybe.None err with
     | Maybe.None -> Maybe.None
     | Maybe.Some lib ->
         let qvs = "quad_vs"
@@ -476,13 +500,13 @@ private def build_renderer :: own MTLDevice -> own MTLCommandQueue -> Maybe<Rend
         let shadow_fs = "shadow_fs"
         let underline_fs = "underline_fs"
         let path_fs = "path_fs"
-        let qpipe = make_blend_pipeline (ref device) (ref lib) (ref qvs) (ref qfs) BLEND_SRC_ALPHA
-        let spipe = make_blend_pipeline (ref device) (ref lib) (ref svs) (ref sfs) BLEND_ONE
-        let shadow_pipe = make_blend_pipeline (ref device) (ref lib) (ref evs) (ref shadow_fs) BLEND_SRC_ALPHA
-        let underline_pipe = make_blend_pipeline (ref device) (ref lib) (ref evs) (ref underline_fs) BLEND_SRC_ALPHA
-        let path_pipe = make_blend_pipeline (ref device) (ref lib) (ref evs) (ref path_fs) BLEND_SRC_ALPHA
-        let atlas = create_atlas (ref device)
-        let image_atlas = create_atlas (ref device)
+        let qpipe = make_blend_pipeline device lib qvs qfs BLEND_SRC_ALPHA
+        let spipe = make_blend_pipeline device lib svs sfs BLEND_ONE
+        let shadow_pipe = make_blend_pipeline device lib evs shadow_fs BLEND_SRC_ALPHA
+        let underline_pipe = make_blend_pipeline device lib evs underline_fs BLEND_SRC_ALPHA
+        let path_pipe = make_blend_pipeline device lib evs path_fs BLEND_SRC_ALPHA
+        let atlas = create_atlas device
+        let image_atlas = create_atlas device
         match (qpipe, spipe, shadow_pipe, underline_pipe, path_pipe, atlas, image_atlas) with
         | (Maybe.Some qp, Maybe.Some sp, Maybe.Some sh, Maybe.Some un, Maybe.Some pa, Maybe.Some at, Maybe.Some images) ->
             Maybe.Some (Renderer {
@@ -507,7 +531,7 @@ def create :: unit -> Maybe<Renderer> = \() ->
         match create_default_device () with
         | Maybe.None -> Maybe.None
         | Maybe.Some device ->
-            match MTLDevice.newCommandQueue (ref device) with
+            match MTLDevice.newCommandQueue device with
             | Maybe.None -> Maybe.None
             | Maybe.Some queue -> build_renderer device queue)
 
@@ -515,11 +539,11 @@ private def upload_f32 :: ref MTLDevice -> ref [f32] -> Maybe<MTLBuffer> = \devi
     if floats.length == 0 then
         Maybe.None
     else
-        let byte_len = (floats.length as i64u) * 4ul
-        match MTLDevice.new_buffer_with_length device byte_len 0ul with
+        let byte_len = (floats.length as i64u) * 4
+        match MTLDevice.new_buffer_with_length device byte_len 0 with
         | Maybe.None -> Maybe.None
         | Maybe.Some buf ->
-            let _ = memcpy_from_f32 (MTLBuffer.contents (ref buf)) floats byte_len
+            let _ = memcpy_from_f32 (MTLBuffer.contents buf) floats byte_len
             Maybe.Some buf
 
 private pure def pack_quads :: i64 -> i64 -> ref [Primitive.QuadInstance] -> [f32] = \start end quads ->
@@ -527,26 +551,26 @@ private pure def pack_quads :: i64 -> i64 -> ref [Primitive.QuadInstance] -> [f3
     let mut out: Vec<f32> = Vec.with_cap (n * 20)
     for i in start ..< end do
         let q = quads[i]
-        Vec.push q.x (ref mut out)
-        Vec.push q.y (ref mut out)
-        Vec.push q.width (ref mut out)
-        Vec.push q.height (ref mut out)
-        Vec.push q.bg_r (ref mut out)
-        Vec.push q.bg_g (ref mut out)
-        Vec.push q.bg_b (ref mut out)
-        Vec.push q.bg_a (ref mut out)
-        Vec.push q.border_r (ref mut out)
-        Vec.push q.border_g (ref mut out)
-        Vec.push q.border_b (ref mut out)
-        Vec.push q.border_a (ref mut out)
-        Vec.push q.corner_radius (ref mut out)
-        Vec.push q.border_width (ref mut out)
-        Vec.push q.pad0 (ref mut out)
-        Vec.push q.pad1 (ref mut out)
-        Vec.push q.clip.x (ref mut out)
-        Vec.push q.clip.y (ref mut out)
-        Vec.push q.clip.width (ref mut out)
-        Vec.push q.clip.height (ref mut out)
+        Vec.push q.x out
+        Vec.push q.y out
+        Vec.push q.width out
+        Vec.push q.height out
+        Vec.push q.bg_r out
+        Vec.push q.bg_g out
+        Vec.push q.bg_b out
+        Vec.push q.bg_a out
+        Vec.push q.border_r out
+        Vec.push q.border_g out
+        Vec.push q.border_b out
+        Vec.push q.border_a out
+        Vec.push q.corner_radius out
+        Vec.push q.border_width out
+        Vec.push q.pad0 out
+        Vec.push q.pad1 out
+        Vec.push q.clip.x out
+        Vec.push q.clip.y out
+        Vec.push q.clip.width out
+        Vec.push q.clip.height out
     Vec.to_array out
 
 private pure def pack_sprites :: i64 -> i64 -> ref [Primitive.SpriteInstance] -> [f32] = \start end sprites ->
@@ -554,119 +578,119 @@ private pure def pack_sprites :: i64 -> i64 -> ref [Primitive.SpriteInstance] ->
     let mut out: Vec<f32> = Vec.with_cap (n * 16)
     for i in start ..< end do
         let sp = sprites[i]
-        Vec.push sp.x (ref mut out)
-        Vec.push sp.y (ref mut out)
-        Vec.push sp.width (ref mut out)
-        Vec.push sp.height (ref mut out)
-        Vec.push sp.uv_x (ref mut out)
-        Vec.push sp.uv_y (ref mut out)
-        Vec.push sp.uv_w (ref mut out)
-        Vec.push sp.uv_h (ref mut out)
-        Vec.push sp.r (ref mut out)
-        Vec.push sp.g (ref mut out)
-        Vec.push sp.b (ref mut out)
-        Vec.push sp.a (ref mut out)
-        Vec.push sp.clip.x (ref mut out)
-        Vec.push sp.clip.y (ref mut out)
-        Vec.push sp.clip.width (ref mut out)
-        Vec.push sp.clip.height (ref mut out)
+        Vec.push sp.x out
+        Vec.push sp.y out
+        Vec.push sp.width out
+        Vec.push sp.height out
+        Vec.push sp.uv_x out
+        Vec.push sp.uv_y out
+        Vec.push sp.uv_w out
+        Vec.push sp.uv_h out
+        Vec.push sp.r out
+        Vec.push sp.g out
+        Vec.push sp.b out
+        Vec.push sp.a out
+        Vec.push sp.clip.x out
+        Vec.push sp.clip.y out
+        Vec.push sp.clip.width out
+        Vec.push sp.clip.height out
     Vec.to_array out
 
 private pure def pack_shadows :: ref [Primitive.ShadowInstance] -> [f32] = \items ->
     let mut out: Vec<f32> = Vec.with_cap (items.length * 20)
     for s in items do
-        Vec.push s.x (ref mut out)
-        Vec.push s.y (ref mut out)
-        Vec.push s.width (ref mut out)
-        Vec.push s.height (ref mut out)
-        Vec.push s.shape_w (ref mut out)
-        Vec.push s.shape_h (ref mut out)
-        Vec.push s.blur (ref mut out)
-        Vec.push s.radius (ref mut out)
-        Vec.push s.offset_x (ref mut out)
-        Vec.push s.offset_y (ref mut out)
-        Vec.push s.pad (ref mut out)
-        Vec.push s.pad1 (ref mut out)
-        Vec.push s.r (ref mut out)
-        Vec.push s.g (ref mut out)
-        Vec.push s.b (ref mut out)
-        Vec.push s.a (ref mut out)
-        Vec.push s.clip.x (ref mut out)
-        Vec.push s.clip.y (ref mut out)
-        Vec.push s.clip.width (ref mut out)
-        Vec.push s.clip.height (ref mut out)
+        Vec.push s.x out
+        Vec.push s.y out
+        Vec.push s.width out
+        Vec.push s.height out
+        Vec.push s.shape_w out
+        Vec.push s.shape_h out
+        Vec.push s.blur out
+        Vec.push s.radius out
+        Vec.push s.offset_x out
+        Vec.push s.offset_y out
+        Vec.push s.pad out
+        Vec.push s.pad1 out
+        Vec.push s.r out
+        Vec.push s.g out
+        Vec.push s.b out
+        Vec.push s.a out
+        Vec.push s.clip.x out
+        Vec.push s.clip.y out
+        Vec.push s.clip.width out
+        Vec.push s.clip.height out
     Vec.to_array out
 
 private pure def pack_underlines :: ref [Primitive.UnderlineInstance] -> [f32] = \items ->
     let mut out: Vec<f32> = Vec.with_cap (items.length * 20)
     for u in items do
-        Vec.push u.x (ref mut out)
-        Vec.push u.y (ref mut out)
-        Vec.push u.width (ref mut out)
-        Vec.push u.height (ref mut out)
-        Vec.push u.thickness (ref mut out)
-        Vec.push u.amplitude (ref mut out)
-        Vec.push u.period (ref mut out)
-        Vec.push u.mode (ref mut out)
-        Vec.push u.pad0 (ref mut out)
-        Vec.push u.pad1 (ref mut out)
-        Vec.push u.pad2 (ref mut out)
-        Vec.push u.pad3 (ref mut out)
-        Vec.push u.r (ref mut out)
-        Vec.push u.g (ref mut out)
-        Vec.push u.b (ref mut out)
-        Vec.push u.a (ref mut out)
-        Vec.push u.clip.x (ref mut out)
-        Vec.push u.clip.y (ref mut out)
-        Vec.push u.clip.width (ref mut out)
-        Vec.push u.clip.height (ref mut out)
+        Vec.push u.x out
+        Vec.push u.y out
+        Vec.push u.width out
+        Vec.push u.height out
+        Vec.push u.thickness out
+        Vec.push u.amplitude out
+        Vec.push u.period out
+        Vec.push u.mode out
+        Vec.push u.pad0 out
+        Vec.push u.pad1 out
+        Vec.push u.pad2 out
+        Vec.push u.pad3 out
+        Vec.push u.r out
+        Vec.push u.g out
+        Vec.push u.b out
+        Vec.push u.a out
+        Vec.push u.clip.x out
+        Vec.push u.clip.y out
+        Vec.push u.clip.width out
+        Vec.push u.clip.height out
     Vec.to_array out
 
 private pure def pack_paths :: ref [Primitive.PathInstance] -> [f32] = \items ->
     let mut out: Vec<f32> = Vec.with_cap (items.length * 20)
     for p in items do
-        Vec.push p.x (ref mut out)
-        Vec.push p.y (ref mut out)
-        Vec.push p.width (ref mut out)
-        Vec.push p.height (ref mut out)
-        Vec.push p.x0 (ref mut out)
-        Vec.push p.y0 (ref mut out)
-        Vec.push p.x1 (ref mut out)
-        Vec.push p.y1 (ref mut out)
-        Vec.push p.thickness (ref mut out)
-        Vec.push p.pad0 (ref mut out)
-        Vec.push p.pad1 (ref mut out)
-        Vec.push p.pad2 (ref mut out)
-        Vec.push p.r (ref mut out)
-        Vec.push p.g (ref mut out)
-        Vec.push p.b (ref mut out)
-        Vec.push p.a (ref mut out)
-        Vec.push p.clip.x (ref mut out)
-        Vec.push p.clip.y (ref mut out)
-        Vec.push p.clip.width (ref mut out)
-        Vec.push p.clip.height (ref mut out)
+        Vec.push p.x out
+        Vec.push p.y out
+        Vec.push p.width out
+        Vec.push p.height out
+        Vec.push p.x0 out
+        Vec.push p.y0 out
+        Vec.push p.x1 out
+        Vec.push p.y1 out
+        Vec.push p.thickness out
+        Vec.push p.pad0 out
+        Vec.push p.pad1 out
+        Vec.push p.pad2 out
+        Vec.push p.r out
+        Vec.push p.g out
+        Vec.push p.b out
+        Vec.push p.a out
+        Vec.push p.clip.x out
+        Vec.push p.clip.y out
+        Vec.push p.clip.width out
+        Vec.push p.clip.height out
     Vec.to_array out
 
 private pure def pack_images :: i64 -> i64 -> ref [(i64 * Primitive.PolychromeSprite)] -> [f32] = \start end items ->
     let mut out: Vec<f32> = Vec.with_cap ((end - start) * 16)
     for i in start ..< end do
         let (_, s) = items[i]
-        Vec.push s.x (ref mut out)
-        Vec.push s.y (ref mut out)
-        Vec.push s.width (ref mut out)
-        Vec.push s.height (ref mut out)
-        Vec.push s.uv_x (ref mut out)
-        Vec.push s.uv_y (ref mut out)
-        Vec.push s.uv_w (ref mut out)
-        Vec.push s.uv_h (ref mut out)
-        Vec.push s.r (ref mut out)
-        Vec.push s.g (ref mut out)
-        Vec.push s.b (ref mut out)
-        Vec.push s.a (ref mut out)
-        Vec.push s.clip.x (ref mut out)
-        Vec.push s.clip.y (ref mut out)
-        Vec.push s.clip.width (ref mut out)
-        Vec.push s.clip.height (ref mut out)
+        Vec.push s.x out
+        Vec.push s.y out
+        Vec.push s.width out
+        Vec.push s.height out
+        Vec.push s.uv_x out
+        Vec.push s.uv_y out
+        Vec.push s.uv_w out
+        Vec.push s.uv_h out
+        Vec.push s.r out
+        Vec.push s.g out
+        Vec.push s.b out
+        Vec.push s.a out
+        Vec.push s.clip.x out
+        Vec.push s.clip.y out
+        Vec.push s.clip.width out
+        Vec.push s.clip.height out
     Vec.to_array out
 
 private pure def fits_bitmap :: i64 -> i64 -> ref GlyphAtlas -> bool = \pw ph atlas ->
@@ -695,13 +719,13 @@ private def stage_bitmap :: i64 -> ref MTLDevice -> f64 -> own string -> ref Tex
         let ay = atlas.cursor_y
         let row_h = if ph > atlas.row_height then ph else atlas.row_height
         let byte_len = (pw * ph * 4) as i64u
-        match MTLDevice.new_buffer_with_length device byte_len 0ul with
+        match MTLDevice.new_buffer_with_length device byte_len 0 with
         | Maybe.None -> (atlas, Maybe.None)
         | Maybe.Some stage_buf ->
-            let _ = memcpy_from_u8 (MTLBuffer.contents (ref stage_buf)) (ref bmp.bgra) byte_len
+            let _ = memcpy_from_u8 (MTLBuffer.contents stage_buf) bmp.bgra byte_len
             let up = PendingUpload { page: page, x: ax as i64u, y: ay as i64u, w: pw as i64u, h: ph as i64u, buffer: stage_buf }
             Vec.push up uploads
-            let inv_dim = 1.0f / (ATLAS_DIM as f32)
+            let inv_dim = 1.0 / (ATLAS_DIM as f32)
             let eff_s = (if scale < 1.0 then 1.0 else scale) as f32
             let entry = AtlasEntry {
                 uv_x: (ax as f32) * inv_dim,
@@ -736,9 +760,9 @@ private pure def image_key :: ref Primitive.ImageDrawCmd -> string = \cmd ->
 private def reverse_textures :: own Vec<MTLTexture> -> Vec<MTLTexture> = \src ->
     let mut input = src
     let mut out: Vec<MTLTexture> = Vec.empty()
-    while not (Vec.is_empty (ref input)) do
-        match Vec.pop_mut (ref mut input) with
-        | Maybe.Some tex -> Vec.push tex (ref mut out)
+    while not (Vec.is_empty input) do
+        match Vec.pop_mut input with
+        | Maybe.Some tex -> Vec.push tex out
         | Maybe.None -> ()
     out
 
@@ -746,7 +770,7 @@ private def referenced :: ref [Primitive.ImageDrawCmd] -> ref HashMap<string, (i
     let mut kept: HashMap<string, (i64 * AtlasEntry)> = HashMap.empty()
     let mut pages: HashMap<i64, bool> = HashMap.empty()
     for cmd in cmds do
-        let key = image_key (ref cmd)
+        let key = image_key cmd
         match HashMap.get $"{key}" entries with
         | Maybe.Some (page, entry) ->
             kept = HashMap.insert key (page, entry) kept
@@ -754,39 +778,48 @@ private def referenced :: ref [Primitive.ImageDrawCmd] -> ref HashMap<string, (i
         | Maybe.None -> ()
     (kept, pages)
 
-private def prune_images :: ref [Primitive.ImageDrawCmd] -> own GlyphAtlas -> own Vec<MTLTexture> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<MTLTexture> * HashMap<string, (i64 * AtlasEntry)>) = \cmds atlas pages entries ->
-    let (kept, referenced_pages) = referenced cmds (ref entries)
-    let old_current = Vec.len (ref pages)
-    let current_kept = HashMap.has old_current (ref referenced_pages)
+private def compact_textures :: own Vec<MTLTexture> -> ref HashMap<i64, bool> -> (Vec<MTLTexture> * HashMap<i64, i64>) = \pages referenced_pages ->
     let mut src = reverse_textures pages
     let mut next_pages: Vec<MTLTexture> = Vec.empty()
     let mut remap: HashMap<i64, i64> = HashMap.empty()
     let mut i = 0
-    while not (Vec.is_empty (ref src)) do
-        match Vec.pop_mut (ref mut src) with
+    while not (Vec.is_empty src) do
+        match Vec.pop_mut src with
         | Maybe.Some tex ->
-            if HashMap.has i (ref referenced_pages) then
-                let next = Vec.len (ref next_pages)
-                Vec.push tex (ref mut next_pages)
+            if HashMap.has i referenced_pages then
+                let next = Vec.len next_pages
+                Vec.push tex next_pages
                 remap = HashMap.insert i next remap
             else
                 ()
         | Maybe.None -> ()
         i += 1
-    let current = Vec.len (ref next_pages)
-    if current_kept then remap = HashMap.insert old_current current remap else ()
+    (next_pages, remap)
+
+private def remap_image_entry :: own string -> ref HashMap<string, (i64 * AtlasEntry)> -> ref HashMap<i64, i64> -> bool -> i64 -> own HashMap<string, (i64 * AtlasEntry)> -> own HashMap<string, AtlasEntry> -> (HashMap<string, (i64 * AtlasEntry)> * HashMap<string, AtlasEntry>) = \key kept remap current_kept current next_entries atlas_entries ->
+    match HashMap.get $"{key}" kept with
+    | Maybe.None -> (next_entries, atlas_entries)
+    | Maybe.Some (old, entry) ->
+        match HashMap.get old remap with
+        | Maybe.None -> (next_entries, atlas_entries)
+        | Maybe.Some page ->
+            let updated_entries = HashMap.insert $"{key}" (page, entry) next_entries
+            let updated_atlas = if current_kept && page == current then HashMap.insert key entry atlas_entries else atlas_entries
+            (updated_entries, updated_atlas)
+
+private def prune_images :: ref [Primitive.ImageDrawCmd] -> own GlyphAtlas -> own Vec<MTLTexture> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<MTLTexture> * HashMap<string, (i64 * AtlasEntry)>) = \cmds atlas pages entries ->
+    let (kept, referenced_pages) = referenced cmds entries
+    let old_current = Vec.len pages
+    let current_kept = HashMap.has old_current referenced_pages
+    let (next_pages, base_remap) = compact_textures pages referenced_pages
+    let current = Vec.len next_pages
+    let remap = if current_kept then HashMap.insert old_current current base_remap else base_remap
     let mut next_entries: HashMap<string, (i64 * AtlasEntry)> = HashMap.empty()
     let mut atlas_entries: HashMap<string, AtlasEntry> = HashMap.empty()
     for cmd in cmds do
-        let key = image_key (ref cmd)
-        match HashMap.get $"{key}" (ref kept) with
-        | Maybe.Some (old, entry) ->
-            match HashMap.get old (ref remap) with
-            | Maybe.Some page ->
-                next_entries = HashMap.insert $"{key}" (page, entry) next_entries
-                if current_kept && page == current then atlas_entries = HashMap.insert key entry atlas_entries else ()
-            | Maybe.None -> ()
-        | Maybe.None -> ()
+        let (ne, ae) = remap_image_entry (image_key cmd) kept remap current_kept current next_entries atlas_entries
+        next_entries = ne
+        atlas_entries = ae
     let next_atlas =
         if current_kept then { atlas with entries = atlas_entries }
         else { atlas with entries = HashMap.empty(), cursor_x = 1, cursor_y = 1, row_height = 0 }
@@ -794,7 +827,7 @@ private def prune_images :: ref [Primitive.ImageDrawCmd] -> own GlyphAtlas -> ow
 
 private def image_space :: ref MTLDevice -> i64 -> i64 -> own GlyphAtlas -> own Vec<MTLTexture> -> (GlyphAtlas * Vec<MTLTexture> * bool) = \device w h atlas pages ->
     if w + 2 >= ATLAS_DIM || h + 2 >= ATLAS_DIM then (atlas, pages, false)
-    elif fits_bitmap w h (ref atlas) then (atlas, pages, true)
+    elif fits_bitmap w h atlas then (atlas, pages, true)
     else
         match create_atlas device with
         | Maybe.Some fresh -> (fresh, pages |> Vec.add atlas.texture, true)
@@ -806,13 +839,13 @@ private def stage_sized :: ref MTLDevice -> ref Primitive.ImageDrawCmd -> own Gl
     let fresh_opt = create_atlas device
     let bytes = bgra cmd
     let byte_len = (cmd.width * cmd.height * 4) as i64u
-    let buf_opt = MTLDevice.new_buffer_with_length device byte_len 0ul
+    let buf_opt = MTLDevice.new_buffer_with_length device byte_len 0
     match (tex_opt, fresh_opt, buf_opt) with
     | (Maybe.Some tex, Maybe.Some fresh, Maybe.Some buf) ->
-        let _ = memcpy_from_u8 (MTLBuffer.contents (ref buf)) (ref bytes) byte_len
+        let _ = memcpy_from_u8 (MTLBuffer.contents buf) bytes byte_len
         let mut previous = pages
-        if not (HashMap.is_empty (ref atlas.entries)) then previous = previous |> Vec.add atlas.texture else ()
-        let page = Vec.len (ref previous)
+        if not (HashMap.is_empty atlas.entries) then previous = previous |> Vec.add atlas.texture else ()
+        let page = Vec.len previous
         previous = previous |> Vec.add tex
         let up = PendingUpload { page: page, x: 0, y: 0, w: cmd.width as i64u, h: cmd.height as i64u, buffer: buf }
         Vec.push up uploads
@@ -821,28 +854,32 @@ private def stage_sized :: ref MTLDevice -> ref Primitive.ImageDrawCmd -> own Gl
         (fresh, previous, cache, Maybe.Some (page, entry))
     | _ -> (atlas, pages, entries, Maybe.None)
 
+private def stage_atlas_image :: ref MTLDevice -> ref Primitive.ImageDrawCmd -> own string -> own GlyphAtlas -> own Vec<MTLTexture> -> own HashMap<string, (i64 * AtlasEntry)> -> ref mut Vec<PendingUpload> -> (GlyphAtlas * Vec<MTLTexture> * HashMap<string, (i64 * AtlasEntry)> * Maybe<(i64 * AtlasEntry)>) = \device cmd key atlas pages entries uploads ->
+    let (current, previous, fits) = image_space device cmd.width cmd.height atlas pages
+    if not fits then
+        (current, previous, entries, Maybe.None)
+    else
+        let page = Vec.len previous
+        let bmp = TextSystem.Bitmap { width: cmd.width, height: cmd.height, ascent: 0.0, descent: 0.0, bgra: bgra cmd }
+        let (next, entry) = stage_bitmap page device 1.0 $"{key}" bmp current uploads
+        match entry with
+        | Maybe.Some e ->
+            let cache = entries |> HashMap.insert key (page, e)
+            (next, previous, cache, Maybe.Some (page, e))
+        | Maybe.None -> (next, previous, entries, Maybe.None)
+
 private def stage_image :: ref MTLDevice -> ref Primitive.ImageDrawCmd -> own GlyphAtlas -> own Vec<MTLTexture> -> own HashMap<string, (i64 * AtlasEntry)> -> ref mut Vec<PendingUpload> -> (GlyphAtlas * Vec<MTLTexture> * HashMap<string, (i64 * AtlasEntry)> * Maybe<(i64 * AtlasEntry)>) = \device cmd atlas pages entries uploads ->
     if cmd.width <= 0 || cmd.height <= 0 || cmd.rgba.length < cmd.width * cmd.height * 4 then
         (atlas, pages, entries, Maybe.None)
     else
         let key = image_key cmd
-        match HashMap.get $"{key}" (ref entries) with
+        match HashMap.get $"{key}" entries with
         | Maybe.Some entry -> (atlas, pages, entries, Maybe.Some entry)
         | Maybe.None ->
             if cmd.width + 2 >= ATLAS_DIM || cmd.height + 2 >= ATLAS_DIM then
                 stage_sized device cmd atlas pages entries uploads
             else
-                let (current, previous, fits) = image_space device cmd.width cmd.height atlas pages
-                if not fits then (current, previous, entries, Maybe.None)
-                else
-                    let page = Vec.len (ref previous)
-                    let bmp = TextSystem.Bitmap { width: cmd.width, height: cmd.height, ascent: 0.0, descent: 0.0, bgra: bgra cmd }
-                    let (next, entry) = stage_bitmap page device 1.0 $"{key}" (ref bmp) current uploads
-                    match entry with
-                    | Maybe.Some e ->
-                        let cache = entries |> HashMap.insert key (page, e)
-                        (next, previous, cache, Maybe.Some (page, e))
-                    | Maybe.None -> (next, previous, entries, Maybe.None)
+                stage_atlas_image device cmd key atlas pages entries uploads
 
 private def prepare_images :: ref MTLDevice -> ref [Primitive.ImageDrawCmd] -> own GlyphAtlas -> own Vec<MTLTexture> -> own HashMap<string, (i64 * AtlasEntry)> -> ref mut Vec<PendingUpload> -> (GlyphAtlas * Vec<MTLTexture> * HashMap<string, (i64 * AtlasEntry)> * [(i64 * Primitive.PolychromeSprite)]) = \device cmds atlas_in pages_in entries_in uploads ->
     let mut atlas = atlas_in
@@ -850,7 +887,7 @@ private def prepare_images :: ref MTLDevice -> ref [Primitive.ImageDrawCmd] -> o
     let mut entries = entries_in
     let mut images: Vec<(i64 * Primitive.PolychromeSprite)> = Vec.empty()
     for cmd in cmds do
-        let (next, previous, cache, entry) = stage_image device (ref cmd) atlas pages entries uploads
+        let (next, previous, cache, entry) = stage_image device cmd atlas pages entries uploads
         atlas = next
         pages = previous
         entries = cache
@@ -871,7 +908,7 @@ private def prepare_images :: ref MTLDevice -> ref [Primitive.ImageDrawCmd] -> o
                 a: cmd.alpha,
                 clip: cmd.clip,
             }
-            Vec.push (page, sp) (ref mut images)
+            Vec.push (page, sp) images
         | Maybe.None -> ()
     (atlas, pages, entries, Vec.to_array images)
 
@@ -879,12 +916,12 @@ private def resolve_atlas_entry :: ref MTLDevice -> f64 -> ref Primitive.TextDra
     let scale_tag = (scale * 100.0) as i64
     let size_tag = (cmd.font_size * 10.0) as i64
     let key = $"{scale_tag}:{size_tag}:{cmd.text}"
-    match HashMap.get $"{key}" (ref atlas.entries) with
+    match HashMap.get $"{key}" atlas.entries with
     | Maybe.Some entry -> (atlas, Maybe.Some entry)
     | Maybe.None ->
-        match TextSystem.raster cmd.font_size scale (ref cmd.text) with
+        match TextSystem.raster cmd.font_size scale cmd.text with
         | Maybe.None -> (atlas, Maybe.None)
-        | Maybe.Some bmp -> stage_bitmap 0 device scale key (ref bmp) atlas uploads
+        | Maybe.Some bmp -> stage_bitmap 0 device scale key bmp atlas uploads
 
 private def prepare_sprites :: ref MTLDevice -> f64 -> ref [Primitive.TextDrawCmd] -> ref [(i64 * i64)] -> own GlyphAtlas -> (GlyphAtlas * [Primitive.SpriteInstance] * [i64] * Vec<PendingUpload>) = \device scale cmds groups atlas_in ->
     let mut atlas = atlas_in
@@ -893,11 +930,11 @@ private def prepare_sprites :: ref MTLDevice -> f64 -> ref [Primitive.TextDrawCm
     let mut uploads: Vec<PendingUpload> = Vec.empty()
     let mut start = 0
     for (_, count) in groups do
-        let before = Vec.len (ref sprites)
+        let before = Vec.len sprites
         let end = Int.clamp (start + count) start cmds.length
         for i in start ..< end do
             let cmd = ref cmds[i]
-            let (next_atlas, entry_opt) = resolve_atlas_entry device scale cmd atlas (ref mut uploads)
+            let (next_atlas, entry_opt) = resolve_atlas_entry device scale cmd atlas uploads
             atlas = next_atlas
             match entry_opt with
             | Maybe.Some e ->
@@ -916,81 +953,81 @@ private def prepare_sprites :: ref MTLDevice -> f64 -> ref [Primitive.TextDrawCm
                     a: cmd.color.a,
                     clip: cmd.clip,
                 }
-                Vec.push sp (ref mut sprites)
+                Vec.push sp sprites
             | Maybe.None -> ()
-        Vec.push (Vec.len (ref sprites) - before) (ref mut counts)
+        Vec.push (Vec.len sprites - before) counts
         start = end
     (atlas, Vec.to_array sprites, Vec.to_array counts, uploads)
 
 private pure def groups :: ref Primitive.SceneBatch -> [(i64 * i64)] = \scene ->
     if scene.layers.length > 0 then
         let mut out: Vec<(i64 * i64)> = Vec.empty()
-        for group in scene.layers do Vec.push group (ref mut out)
+        for group in scene.layers do Vec.push group out
         Vec.to_array out
     else
         [(scene.quad_front, scene.text_front), (scene.quads.length - scene.quad_front, scene.texts.length - scene.text_front)]
 
 private def copy_upload :: ref MTLBlitCommandEncoder -> ref MTLTexture -> ref PendingUpload -> unit = \blit atlas_tex up ->
-    let row_bytes = up.w * 4ul
+    let row_bytes = up.w * 4
     let img_bytes = row_bytes * up.h
     let sz = MTLSize { width: up.w, height: up.h, depth: 1 }
     let orig = MTLOrigin { x: up.x, y: up.y, z: 0 }
-    MTLBlitCommandEncoder.copy_buffer_to_texture blit (ref up.buffer) 0ul row_bytes img_bytes sz atlas_tex 0ul 0ul orig
+    MTLBlitCommandEncoder.copy_buffer_to_texture blit up.buffer 0 row_bytes img_bytes sz atlas_tex 0 0 orig
 
 private def flush_uploads :: ref MTLCommandBuffer -> bool -> ref MTLTexture -> ref Vec<MTLTexture> -> own Vec<PendingUpload> -> unit = \cmd_buf image current pages uploads_in ->
     let mut uploads = uploads_in
-    if Vec.is_empty (ref uploads) then
+    if Vec.is_empty uploads then
         ()
     else
         match MTLCommandBuffer.blitCommandEncoder cmd_buf with
         | Maybe.None -> ()
         | Maybe.Some blit ->
-            while not (Vec.is_empty (ref uploads)) do
-                match Vec.pop_mut (ref mut uploads) with
+            while not (Vec.is_empty uploads) do
+                match Vec.pop_mut uploads with
                 | Maybe.Some up ->
                     let tex = if image && up.page < Vec.len pages then Vec.at up.page pages else current
-                    copy_upload (ref blit) tex (ref up)
+                    copy_upload blit tex up
                 | Maybe.None -> ()
-            MTLBlitCommandEncoder.endEncoding (ref blit)
+            MTLBlitCommandEncoder.endEncoding blit
 
 private def draw_quads :: ref Renderer -> ref MTLRenderCommandEncoder -> ref MTLBuffer -> i64 -> i64 -> ref [Primitive.QuadInstance] -> unit = \renderer enc vbuf start end quads ->
     if end <= start then
         ()
     else
         let packed = pack_quads start end quads
-        match upload_f32 (ref renderer.device) (ref packed) with
+        match upload_f32 renderer.device packed with
         | Maybe.None -> ()
         | Maybe.Some qbuf ->
-            MTLRenderCommandEncoder.set_pipeline enc (ref renderer.quad_pipeline)
-            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some vbuf) 0ul 0ul
-            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some (ref qbuf)) 0ul 1ul
-            MTLRenderCommandEncoder.draw_instanced enc PRIM_TRI 0ul 6ul ((end - start) as i64u)
+            MTLRenderCommandEncoder.set_pipeline enc renderer.quad_pipeline
+            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some vbuf) 0 0
+            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some (ref qbuf)) 0 1
+            MTLRenderCommandEncoder.draw_instanced enc PRIM_TRI 0 6 ((end - start) as i64u)
 
 private def draw_sprites :: ref Renderer -> ref MTLRenderCommandEncoder -> ref MTLBuffer -> i64 -> i64 -> ref [Primitive.SpriteInstance] -> unit = \renderer enc vbuf start end sprites ->
     if end <= start then
         ()
     else
         let packed = pack_sprites start end sprites
-        match upload_f32 (ref renderer.device) (ref packed) with
+        match upload_f32 renderer.device packed with
         | Maybe.None -> ()
         | Maybe.Some sbuf ->
-            MTLRenderCommandEncoder.set_pipeline enc (ref renderer.sprite_pipeline)
-            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some vbuf) 0ul 0ul
-            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some (ref sbuf)) 0ul 1ul
-            MTLRenderCommandEncoder.set_fragment_texture enc (Maybe.Some (ref renderer.atlas.texture)) 0ul
-            MTLRenderCommandEncoder.draw_instanced enc PRIM_TRI 0ul 6ul ((end - start) as i64u)
+            MTLRenderCommandEncoder.set_pipeline enc renderer.sprite_pipeline
+            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some vbuf) 0 0
+            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some (ref sbuf)) 0 1
+            MTLRenderCommandEncoder.set_fragment_texture enc (Maybe.Some (ref renderer.atlas.texture)) 0
+            MTLRenderCommandEncoder.draw_instanced enc PRIM_TRI 0 6 ((end - start) as i64u)
 
 private def draw_effect :: ref Renderer -> ref MTLRenderCommandEncoder -> ref MTLBuffer -> ref MTLRenderPipelineState -> ref [f32] -> unit = \renderer enc vbuf pipeline packed ->
     if packed.length == 0 then
         ()
     else
-        match upload_f32 (ref renderer.device) packed with
+        match upload_f32 renderer.device packed with
         | Maybe.None -> ()
         | Maybe.Some buf ->
             MTLRenderCommandEncoder.set_pipeline enc pipeline
-            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some vbuf) 0ul 0ul
-            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some (ref buf)) 0ul 1ul
-            MTLRenderCommandEncoder.draw_instanced enc PRIM_TRI 0ul 6ul ((packed.length / 20) as i64u)
+            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some vbuf) 0 0
+            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some (ref buf)) 0 1
+            MTLRenderCommandEncoder.draw_instanced enc PRIM_TRI 0 6 ((packed.length / 20) as i64u)
 
 private def draw_images :: ref Renderer -> ref MTLRenderCommandEncoder -> ref MTLBuffer -> ref [(i64 * Primitive.PolychromeSprite)] -> unit = \renderer enc vbuf images ->
     let mut start = 0
@@ -1002,31 +1039,31 @@ private def draw_images :: ref Renderer -> ref MTLRenderCommandEncoder -> ref MT
             let (next, _) = images[end]
             if next == page then end += 1 else same = false
         let packed = pack_images start end images
-        match upload_f32 (ref renderer.device) (ref packed) with
+        match upload_f32 renderer.device packed with
         | Maybe.None -> ()
         | Maybe.Some buf ->
-            MTLRenderCommandEncoder.set_pipeline enc (ref renderer.sprite_pipeline)
-            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some vbuf) 0ul 0ul
-            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some (ref buf)) 0ul 1ul
-            let tex = if page < Vec.len (ref renderer.image_pages) then Vec.at page (ref renderer.image_pages) else ref renderer.image_atlas.texture
-            MTLRenderCommandEncoder.set_fragment_texture enc (Maybe.Some tex) 0ul
-            MTLRenderCommandEncoder.draw_instanced enc PRIM_TRI 0ul 6ul ((end - start) as i64u)
+            MTLRenderCommandEncoder.set_pipeline enc renderer.sprite_pipeline
+            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some vbuf) 0 0
+            MTLRenderCommandEncoder.set_vertex_buffer enc (Maybe.Some (ref buf)) 0 1
+            let tex = if page < Vec.len renderer.image_pages then Vec.at page renderer.image_pages else ref renderer.image_atlas.texture
+            MTLRenderCommandEncoder.set_fragment_texture enc (Maybe.Some tex) 0
+            MTLRenderCommandEncoder.draw_instanced enc PRIM_TRI 0 6 ((end - start) as i64u)
         start = end
 
 private def make_render_pass :: ref MTLTexture -> Color -> MTLRenderPassDescriptor = \tex clear_col ->
     let pass = MTLRenderPassDescriptor.renderPassDescriptor ()
-    let atts = MTLRenderPassDescriptor.colorAttachments (ref pass)
-    let col0 = MTLRenderPassColorAttachmentDescriptorArray.at (ref atts) 0ul
-    MTLRenderPassColorAttachmentDescriptor.set_texture (ref col0) (Maybe.Some tex)
-    MTLRenderPassColorAttachmentDescriptor.set_load_action (ref col0) LOAD_CLEAR
-    MTLRenderPassColorAttachmentDescriptor.set_store_action (ref col0) STORE_STORE
+    let atts = MTLRenderPassDescriptor.colorAttachments pass
+    let col0 = MTLRenderPassColorAttachmentDescriptorArray.at atts 0
+    MTLRenderPassColorAttachmentDescriptor.set_texture col0 (Maybe.Some tex)
+    MTLRenderPassColorAttachmentDescriptor.set_load_action col0 LOAD_CLEAR
+    MTLRenderPassColorAttachmentDescriptor.set_store_action col0 STORE_STORE
     let cc = MTLClearColor {
         red: clear_col.r as f64,
         green: clear_col.g as f64,
         blue: clear_col.b as f64,
         alpha: clear_col.a as f64,
     }
-    MTLRenderPassColorAttachmentDescriptor.set_clear_color (ref col0) cc
+    MTLRenderPassColorAttachmentDescriptor.set_clear_color col0 cc
     pass
 
 private pure def ratio :: i64u -> f64 -> f64 = \pixels logical ->
@@ -1037,73 +1074,75 @@ private def ready :: ref Maybe<MTLCommandBuffer> -> bool = \last ->
     | Maybe.None -> true
     | Maybe.Some cmd ->
         let status = MTLCommandBuffer.status cmd
-        if status == 0ul || status == 1ul then false
-        elif status < 4ul then
+        if status == 0 || status == 1 then false
+        elif status < 4 then
             MTLCommandBuffer.waitUntilCompleted cmd
             true
         else
             true
 
+private def encode_layers :: ref Renderer -> ref MTLRenderCommandEncoder -> ref MTLBuffer -> ref [(i64 * i64)] -> ref [i64] -> ref [Primitive.SpriteInstance] -> ref [(i64 * Primitive.PolychromeSprite)] -> ref Primitive.SceneBatch -> unit = \renderer enc vbuf layers sprite_counts sprites images scene ->
+    let mut q = 0
+    let mut s = 0
+    for i in 0 ..< layers.length do
+        let (quads, _) = layers[i]
+        let texts = sprite_counts[i]
+        let end = Int.clamp (q + quads) q scene.quads.length
+        if i == 0 then
+            draw_effect renderer enc vbuf renderer.shadow_pipeline (pack_shadows scene.shadows)
+        else
+            ()
+        draw_quads renderer enc vbuf q end scene.quads
+        if i == 0 then
+            draw_effect renderer enc vbuf renderer.underline_pipeline (pack_underlines scene.underlines)
+            draw_effect renderer enc vbuf renderer.path_pipeline (pack_paths scene.paths)
+            draw_images renderer enc vbuf images
+        else
+            ()
+        draw_sprites renderer enc vbuf s (s + texts) sprites
+        q = end
+        s += texts
+
 /// コマンドバッファ上で対象 MTLTexture へ SceneBatch の Quad およびテキスト Sprite を描画します。
 def encode :: f64 -> ref MTLCommandBuffer -> ref MTLTexture -> ref Primitive.SceneBatch -> own Renderer -> (Renderer * bool) = \scale cmd_buf target_tex scene renderer_in ->
     let layers = groups scene
     let (next_atlas, sprites, sprite_counts, uploads) =
-        prepare_sprites (ref renderer_in.device) scale (ref scene.texts) (ref layers) renderer_in.atlas
+        prepare_sprites renderer_in.device scale scene.texts layers renderer_in.atlas
     let mut pending: Vec<PendingUpload> = Vec.empty()
     let (image_atlas, image_pages, image_entries) =
-        if ready (ref renderer_in.last) then prune_images (ref scene.images) renderer_in.image_atlas renderer_in.image_pages renderer_in.image_entries
+        if ready renderer_in.last then prune_images scene.images renderer_in.image_atlas renderer_in.image_pages renderer_in.image_entries
         else (renderer_in.image_atlas, renderer_in.image_pages, renderer_in.image_entries)
-    let (image_atlas, image_pages, image_entries, images) = prepare_images (ref renderer_in.device) (ref scene.images) image_atlas image_pages image_entries (ref mut pending)
+    let (image_atlas, image_pages, image_entries, images) = prepare_images renderer_in.device scene.images image_atlas image_pages image_entries pending
     let renderer = { renderer_in with atlas = next_atlas, image_atlas = image_atlas, image_pages = image_pages, image_entries = image_entries }
-    flush_uploads cmd_buf false (ref renderer.atlas.texture) (ref renderer.image_pages) uploads
-    flush_uploads cmd_buf true (ref renderer.image_atlas.texture) (ref renderer.image_pages) pending
+    flush_uploads cmd_buf false renderer.atlas.texture renderer.image_pages uploads
+    flush_uploads cmd_buf true renderer.image_atlas.texture renderer.image_pages pending
     let pass = make_render_pass target_tex scene.clear_color
-    match MTLCommandBuffer.render_encoder cmd_buf (ref pass) with
+    match MTLCommandBuffer.render_encoder cmd_buf pass with
     | Maybe.None -> (renderer, false)
     | Maybe.Some enc ->
         let sx = ratio (MTLTexture.width target_tex) scene.viewport.width
         let sy = ratio (MTLTexture.height target_tex) scene.viewport.height
         let vp = [scene.viewport.width as f32, scene.viewport.height as f32, sx as f32, sy as f32]
-        match upload_f32 (ref renderer.device) (ref vp) with
-        | Maybe.Some vbuf ->
-            let mut q = 0
-            let mut s = 0
-            for i in 0 ..< layers.length do
-                let (quads, _) = layers[i]
-                let texts = sprite_counts[i]
-                let end = Int.clamp (q + quads) q scene.quads.length
-                if i == 0 then
-                    draw_effect (ref renderer) (ref enc) (ref vbuf) (ref renderer.shadow_pipeline) (ref (pack_shadows (ref scene.shadows)))
-                else
-                    ()
-                draw_quads (ref renderer) (ref enc) (ref vbuf) q end (ref scene.quads)
-                if i == 0 then
-                    draw_effect (ref renderer) (ref enc) (ref vbuf) (ref renderer.underline_pipeline) (ref (pack_underlines (ref scene.underlines)))
-                    draw_effect (ref renderer) (ref enc) (ref vbuf) (ref renderer.path_pipeline) (ref (pack_paths (ref scene.paths)))
-                    draw_images (ref renderer) (ref enc) (ref vbuf) (ref images)
-                else
-                    ()
-                draw_sprites (ref renderer) (ref enc) (ref vbuf) s (s + texts) (ref sprites)
-                q = end
-                s += texts
+        match upload_f32 renderer.device vp with
+        | Maybe.Some vbuf -> encode_layers renderer enc vbuf layers sprite_counts sprites images scene
         | Maybe.None -> ()
-        MTLRenderCommandEncoder.endEncoding (ref enc)
+        MTLRenderCommandEncoder.endEncoding enc
         ({ renderer with last = Maybe.Some (ObjC.retain cmd_buf) }, true)
 
 private def readback_texture :: ref MTLCommandBuffer -> ref MTLTexture -> ref MTLBuffer -> i64u -> i64u -> Maybe<[ubyte]> = \cmd_buf tex read_buf w_u h_u ->
-    let row_bytes = w_u * 4ul
+    let row_bytes = w_u * 4
     let total = row_bytes * h_u
     match MTLCommandBuffer.blitCommandEncoder cmd_buf with
     | Maybe.None -> Maybe.None
     | Maybe.Some blit ->
         let orig = MTLOrigin { x: 0, y: 0, z: 0 }
         let sz = MTLSize { width: w_u, height: h_u, depth: 1 }
-        MTLBlitCommandEncoder.copy_texture_to_buffer (ref blit) tex 0ul 0ul orig sz read_buf 0ul row_bytes total
-        MTLBlitCommandEncoder.endEncoding (ref blit)
+        MTLBlitCommandEncoder.copy_texture_to_buffer blit tex 0 0 orig sz read_buf 0 row_bytes total
+        MTLBlitCommandEncoder.endEncoding blit
         MTLCommandBuffer.commit cmd_buf
         MTLCommandBuffer.waitUntilCompleted cmd_buf
         let mut out = Array.init (total as i64) (\_ -> 0uy)
-        let _ = memcpy_to_u8 (ref mut out) (MTLBuffer.contents read_buf) total
+        let _ = memcpy_to_u8 out (MTLBuffer.contents read_buf) total
         Maybe.Some out
 
 /// オフスクリーン BGRA8 テクスチャへ SceneBatch を描画し、ピクセルバイト列を読み戻します。
@@ -1114,35 +1153,35 @@ def offscreen :: i64 -> i64 -> ref Primitive.SceneBatch -> own Renderer -> (Rend
         let w_u = w as i64u
         let h_u = h as i64u
         let tdesc = MTLTextureDescriptor.texture2d_descriptor BGRA8 w_u h_u false
-        MTLTextureDescriptor.set_usage (ref tdesc) 5ul
-        MTLTextureDescriptor.set_storage_mode (ref tdesc) 0ul
-        let total = w_u * 4ul * h_u
-        let tex_opt = MTLDevice.new_texture (ref renderer_in.device) (ref tdesc)
-        let buf_opt = MTLDevice.new_buffer_with_length (ref renderer_in.device) total 0ul
-        let cmd_opt = MTLCommandQueue.commandBuffer (ref renderer_in.queue)
+        MTLTextureDescriptor.set_usage tdesc 5
+        MTLTextureDescriptor.set_storage_mode tdesc 0
+        let total = w_u * 4 * h_u
+        let tex_opt = MTLDevice.new_texture renderer_in.device tdesc
+        let buf_opt = MTLDevice.new_buffer_with_length renderer_in.device total 0
+        let cmd_opt = MTLCommandQueue.commandBuffer renderer_in.queue
         match (tex_opt, buf_opt, cmd_opt) with
         | (Maybe.Some tex, Maybe.Some read_buf, Maybe.Some cmd_buf) ->
             let sx = ratio w_u scene.viewport.width
             let sy = ratio h_u scene.viewport.height
             let scale = if sx > sy then sx else sy
-            let (renderer, ok) = encode scale (ref cmd_buf) (ref tex) scene renderer_in
+            let (renderer, ok) = encode scale cmd_buf tex scene renderer_in
             if not ok then
                 (renderer, Maybe.None)
             else
-                (renderer, readback_texture (ref cmd_buf) (ref tex) (ref read_buf) w_u h_u)
+                (renderer, readback_texture cmd_buf tex read_buf w_u h_u)
         | _ -> (renderer_in, Maybe.None)
 
 private def draw_layer_once :: f64 -> ref CAMetalLayer -> ref Primitive.SceneBatch -> own Renderer -> (Renderer * bool) = \scale layer scene renderer_in ->
     let draw_opt = CAMetalLayer.nextDrawable layer
-    let cmd_opt = MTLCommandQueue.commandBuffer (ref renderer_in.queue)
+    let cmd_opt = MTLCommandQueue.commandBuffer renderer_in.queue
     match (draw_opt, cmd_opt) with
     | (Maybe.Some drawable, Maybe.Some cmd_buf) ->
-        let tex = CAMetalDrawable.texture (ref drawable)
-        let (r2, ok) = encode scale (ref cmd_buf) (ref tex) scene renderer_in
+        let tex = CAMetalDrawable.texture drawable
+        let (r2, ok) = encode scale cmd_buf tex scene renderer_in
         if ok then
-            MTLCommandBuffer.present_drawable (ref cmd_buf) (ref drawable)
-            MTLCommandBuffer.commit (ref cmd_buf)
-            MTLCommandBuffer.waitUntilCompleted (ref cmd_buf)
+            MTLCommandBuffer.present_drawable cmd_buf drawable
+            MTLCommandBuffer.commit cmd_buf
+            MTLCommandBuffer.waitUntilCompleted cmd_buf
             (r2, true)
         else
             (r2, false)
@@ -1150,36 +1189,36 @@ private def draw_layer_once :: f64 -> ref CAMetalLayer -> ref Primitive.SceneBat
 
 private def smoke_window :: ref Primitive.SceneBatch -> own Renderer -> (Renderer * bool) = \scene renderer_in ->
     let app = Cocoa.NSApplication.sharedApplication ()
-    let _ = Cocoa.NSApplication.set_activation_policy (ref app) 2
+    let _ = Cocoa.NSApplication.set_activation_policy app 2
     let w = scene.viewport.width
     let h = scene.viewport.height
     let rect = Cocoa.rect 100.0 100.0 w h
-    match Cocoa.NSWindow.init_with_content_rect (Cocoa.NSWindow.alloc ()) rect 15ul 2ul false with
+    match Cocoa.NSWindow.init_with_content_rect (Cocoa.NSWindow.alloc ()) rect 15 2 false with
     | Maybe.None -> (renderer_in, false)
     | Maybe.Some win ->
-        Cocoa.NSWindow.set_released_when_closed (ref win) false
+        Cocoa.NSWindow.set_released_when_closed win false
         let title = "akari Metal Window"
-        let title_ns = Cocoa.of_str (ref title)
-        Cocoa.NSWindow.set_title (ref win) (ref title_ns)
+        let title_ns = Cocoa.of_str title
+        Cocoa.NSWindow.set_title win title_ns
         match Cocoa.NSView.init_with_frame (Cocoa.NSView.alloc ()) (Cocoa.rect 0.0 0.0 w h) with
         | Maybe.None ->
-            Cocoa.NSWindow.close (ref win)
+            Cocoa.NSWindow.close win
             (renderer_in, false)
         | Maybe.Some view ->
             let layer = CAMetalLayer.layer ()
-            CAMetalLayer.set_device (ref layer) (Maybe.Some (ref renderer_in.device))
-            CAMetalLayer.set_pixel_format (ref layer) BGRA8
-            CAMetalLayer.set_framebuffer_only (ref layer) false
-            let s = Cocoa.NSWindow.backingScaleFactor (ref win)
+            CAMetalLayer.set_device layer (Maybe.Some (ref renderer_in.device))
+            CAMetalLayer.set_pixel_format layer BGRA8
+            CAMetalLayer.set_framebuffer_only layer false
+            let s = Cocoa.NSWindow.backingScaleFactor win
             let eff_s = if s <= 0.0 then 1.0 else s
             Cocoa.CALayer.set_contents_scale (ObjC.upcast (ref layer)) eff_s
-            CAMetalLayer.set_drawable_size (ref layer) (Cocoa.size (w * eff_s) (h * eff_s))
-            Cocoa.NSView.set_layer (ref view) (Maybe.Some (ObjC.upcast (ref layer)))
-            Cocoa.NSView.set_wants_layer (ref view) true
-            Cocoa.NSWindow.set_content_view (ref win) (Maybe.Some (ref view))
-            let res = draw_layer_once eff_s (ref layer) scene renderer_in
-            Cocoa.NSWindow.set_content_view (ref win) Maybe.None
-            Cocoa.NSWindow.close (ref win)
+            CAMetalLayer.set_drawable_size layer (Cocoa.size (w * eff_s) (h * eff_s))
+            Cocoa.NSView.set_layer view (Maybe.Some (ObjC.upcast (ref layer)))
+            Cocoa.NSView.set_wants_layer view true
+            Cocoa.NSWindow.set_content_view win (Maybe.Some (ref view))
+            let res = draw_layer_once eff_s layer scene renderer_in
+            Cocoa.NSWindow.set_content_view win Maybe.None
+            Cocoa.NSWindow.close win
             res
 
 test "metal offscreen quad rendering and appkit window drawable smoke" =
@@ -1187,12 +1226,12 @@ test "metal offscreen quad rendering and appkit window drawable smoke" =
     | Maybe.None -> assert false
     | Maybe.Some renderer0 ->
         let qbounds = Geom.bounds 16.0 16.0 64.0 64.0
-        let qbg = Color.rgba 1.0f 0.0f 0.0f 1.0f
-        let qbd = Color.rgba 0.0f 1.0f 0.0f 1.0f
+        let qbg = Color.rgba 1.0 0.0 0.0 1.0
+        let qbd = Color.rgba 0.0 1.0 0.0 1.0
         let red_quad = Primitive.quad qbounds qbg qbd 8.0 4.0
         let scene = Primitive.SceneBatch {
             viewport: Geom.size 128.0 128.0,
-            clear_color: Color.rgba 0.0f 0.0f 1.0f 1.0f,
+            clear_color: Color.rgba 0.0 0.0 1.0 1.0,
             quads: [red_quad],
             texts: [],
             quad_front: 1,
@@ -1204,20 +1243,20 @@ test "metal offscreen quad rendering and appkit window drawable smoke" =
             images: [],
             animation: false,
         }
-        let (renderer1, px_opt) = renderer0 |> offscreen 128 128 (ref scene)
+        let (renderer1, px_opt) = renderer0 |> offscreen 128 128 scene
         match px_opt with
         | Maybe.None -> assert false
         | Maybe.Some pixels ->
             let bg_idx = (4 * 128 + 4) * 4
-            assert (pixels[bg_idx] > 200uy && pixels[bg_idx + 2] < 30uy)
+            assert (pixels[bg_idx] > 200 && pixels[bg_idx + 2] < 30)
 
             let c_idx = (48 * 128 + 48) * 4
-            assert (pixels[c_idx + 2] > 200uy && pixels[c_idx + 1] < 30uy && pixels[c_idx] < 30uy)
+            assert (pixels[c_idx + 2] > 200 && pixels[c_idx + 1] < 30 && pixels[c_idx] < 30)
 
             let bd_idx = (18 * 128 + 48) * 4
-            assert (pixels[bd_idx + 1] > 180uy)
+            assert (pixels[bd_idx + 1] > 180)
 
-        let (_renderer2, ok) = renderer1 |> smoke_window (ref scene)
+        let (_renderer2, ok) = renderer1 |> smoke_window scene
         assert ok
 
 test "metal sprite renders japanese text from coretext glyph atlas" =
@@ -1228,12 +1267,12 @@ test "metal sprite renders japanese text from coretext glyph atlas" =
             text: "灯り日本語",
             origin: Geom.point 8.0 8.0,
             font_size: 28.0,
-            color: Color.rgba 1.0f 1.0f 0.0f 1.0f,
+            color: Color.rgba 1.0 1.0 0.0 1.0,
             clip: Primitive.clear(),
         }
         let scene = Primitive.SceneBatch {
             viewport: Geom.size 200.0 64.0,
-            clear_color: Color.rgba 0.0f 0.0f 0.0f 1.0f,
+            clear_color: Color.rgba 0.0 0.0 0.0 1.0,
             quads: [],
             texts: [txt_cmd],
             quad_front: 0,
@@ -1245,7 +1284,7 @@ test "metal sprite renders japanese text from coretext glyph atlas" =
             images: [],
             animation: false,
         }
-        let (_renderer1, px_opt) = renderer0 |> offscreen 200 64 (ref scene)
+        let (_renderer1, px_opt) = renderer0 |> offscreen 200 64 scene
         match px_opt with
         | Maybe.None -> assert false
         | Maybe.Some pixels ->
@@ -1253,7 +1292,7 @@ test "metal sprite renders japanese text from coretext glyph atlas" =
             for y in 8 ..< 48 do
                 for x in 8 ..< 180 do
                     let idx = (y * 200 + x) * 4
-                    if pixels[idx + 2] > 80uy && pixels[idx + 1] > 80uy && pixels[idx] < 20uy then
+                    if pixels[idx + 2] > 80 && pixels[idx + 1] > 80 && pixels[idx] < 20 then
                         yellow_lit += 1
                     else
                         ()
@@ -1263,8 +1302,8 @@ test "Scroll Clip metal quad and sprite discard outside and empty masks" =
     match create () with
     | Maybe.None -> assert false
     | Maybe.Some renderer0 ->
-        let red = Color.rgba 1.0f 0.0f 0.0f 1.0f
-        let blue = Color.rgba 0.0f 0.0f 1.0f 1.0f
+        let red = Color.rgba 1.0 0.0 0.0 1.0
+        let blue = Color.rgba 0.0 0.0 1.0 1.0
         let quad = Primitive.quad (Geom.bounds 8.0 8.0 80.0 30.0) red (Color.clear()) 0.0 0.0
             |> Primitive.clip (Maybe.Some (Geom.bounds 20.0 12.0 24.0 20.0))
         let empty = Primitive.quad (Geom.bounds 90.0 8.0 20.0 30.0) red (Color.clear()) 0.0 0.0
@@ -1273,7 +1312,7 @@ test "Scroll Clip metal quad and sprite discard outside and empty masks" =
             text: "MMMMMMMM",
             origin: Geom.point 8.0 52.0,
             font_size: 28.0,
-            color: Color.rgba 1.0f 1.0f 0.0f 1.0f,
+            color: Color.rgba 1.0 1.0 0.0 1.0,
             clip: Primitive.mask (Maybe.Some (Geom.bounds 30.0 55.0 28.0 25.0)),
         }
         let scene = Primitive.SceneBatch {
@@ -1290,22 +1329,22 @@ test "Scroll Clip metal quad and sprite discard outside and empty masks" =
             images: [],
             animation: false,
         }
-        let (_renderer1, px_opt) = renderer0 |> offscreen 128 96 (ref scene)
+        let (_renderer1, px_opt) = renderer0 |> offscreen 128 96 scene
         match px_opt with
         | Maybe.None -> assert false
         | Maybe.Some pixels ->
             let outside = (20 * 128 + 10) * 4
             let inside = (20 * 128 + 25) * 4
             let blank = (15 * 128 + 95) * 4
-            assert (pixels[outside] > 200uy && pixels[outside + 2] < 30uy)
-            assert (pixels[inside + 2] > 200uy && pixels[inside] < 30uy)
-            assert (pixels[blank] > 200uy && pixels[blank + 2] < 30uy)
+            assert (pixels[outside] > 200 && pixels[outside + 2] < 30)
+            assert (pixels[inside + 2] > 200 && pixels[inside] < 30)
+            assert (pixels[blank] > 200 && pixels[blank + 2] < 30)
             let mut lit = 0
             let mut outside_lit = 0
             for y in 45 ..< 90 do
                 for x in 8 ..< 110 do
                     let idx = (y * 128 + x) * 4
-                    if pixels[idx + 2] > 80uy && pixels[idx + 1] > 80uy && pixels[idx] < 20uy then
+                    if pixels[idx + 2] > 80 && pixels[idx + 1] > 80 && pixels[idx] < 20 then
                         if x >= 30 && x < 58 && y >= 55 && y < 80 then lit += 1 else outside_lit += 1
                     else
                         ()
@@ -1316,15 +1355,15 @@ test "Scroll Clip metal masks scale to offscreen target dimensions" =
     match create () with
     | Maybe.None -> assert false
     | Maybe.Some renderer0 ->
-        let red = Color.rgba 1.0f 0.0f 0.0f 1.0f
-        let blue = Color.rgba 0.0f 0.0f 1.0f 1.0f
+        let red = Color.rgba 1.0 0.0 0.0 1.0
+        let blue = Color.rgba 0.0 0.0 1.0 1.0
         let quad = Primitive.quad (Geom.bounds 0.0 0.0 100.0 30.0) red (Color.clear()) 0.0 0.0
             |> Primitive.clip (Maybe.Some (Geom.bounds 20.0 5.0 20.0 20.0))
         let text = Primitive.TextDrawCmd {
             text: "MMMMMM",
             origin: Geom.point 0.0 30.0,
             font_size: 16.0,
-            color: Color.rgba 1.0f 1.0f 0.0f 1.0f,
+            color: Color.rgba 1.0 1.0 0.0 1.0,
             clip: Primitive.mask (Maybe.Some (Geom.bounds 20.0 30.0 20.0 20.0)),
         }
         let scene = Primitive.SceneBatch {
@@ -1341,49 +1380,49 @@ test "Scroll Clip metal masks scale to offscreen target dimensions" =
             images: [],
             animation: false,
         }
-        let (renderer1, px_opt) = renderer0 |> offscreen 200 100 (ref scene)
+        let (renderer1, px_opt) = renderer0 |> offscreen 200 100 scene
         match px_opt with
         | Maybe.None -> assert false
         | Maybe.Some pixels ->
             let outside = (30 * 200 + 30) * 4
             let inside = (30 * 200 + 50) * 4
-            assert (pixels[outside] > 200uy && pixels[outside + 2] < 30uy)
-            assert (pixels[inside + 2] > 200uy && pixels[inside] < 30uy)
+            assert (pixels[outside] > 200 && pixels[outside + 2] < 30)
+            assert (pixels[inside + 2] > 200 && pixels[inside] < 30)
             let mut lit = 0
             let mut outside_lit = 0
             for y in 60 ..< 100 do
                 for x in 0 ..< 200 do
                     let idx = (y * 200 + x) * 4
-                    if pixels[idx + 2] > 80uy && pixels[idx + 1] > 80uy && pixels[idx] < 20uy then
+                    if pixels[idx + 2] > 80 && pixels[idx + 1] > 80 && pixels[idx] < 20 then
                         if x >= 40 && x < 80 then lit += 1 else outside_lit += 1
                     else
                         ()
             assert (lit > 10 && outside_lit == 0)
-        let (_renderer2, px_opt2) = renderer1 |> offscreen 200 50 (ref scene)
+        let (_renderer2, px_opt2) = renderer1 |> offscreen 200 50 scene
         match px_opt2 with
         | Maybe.None -> assert false
         | Maybe.Some pixels ->
             let inside = (15 * 200 + 50) * 4
             let outside = (28 * 200 + 50) * 4
-            assert (pixels[inside + 2] > 200uy && pixels[inside] < 30uy)
-            assert (pixels[outside] > 200uy && pixels[outside + 2] < 30uy)
+            assert (pixels[inside + 2] > 200 && pixels[inside] < 30)
+            assert (pixels[outside] > 200 && pixels[outside + 2] < 30)
 
 private def overlay_scene :: bool -> Primitive.SceneBatch = \front ->
-    let text: Node<i64> = Node.text "MMMM" |> Node.font_size 20.0 |> Node.fg (Color.rgba 1.0f 1.0f 0.0f 1.0f)
-    let child: Node<i64> = Node.col [] |> Node.bg (Color.rgba 1.0f 0.0f 0.0f 1.0f)
+    let text: Node<i64> = Node.text "MMMM" |> Node.font_size 20.0 |> Node.fg (Color.rgba 1.0 1.0 0.0 1.0)
+    let child: Node<i64> = Node.col [] |> Node.bg (Color.rgba 1.0 0.0 0.0 1.0)
     let popup: Node<i64> = Node.anchored (Geom.bounds 10.0 0.0 10.0 10.0) (Geom.size 40.0 20.0) child
     let tree: Node<i64> =
         if front then Node.col [text, popup] else Node.col [text]
     let ime = ImeState.empty()
-    let layout = tree |> Flex.compute Flex.measure (ref ime) (Geom.size 100.0 60.0)
-    Primitive.compile (Color.rgba 0.0f 0.0f 0.0f 1.0f) Flex.advance (ref layout)
+    let layout = tree |> Flex.compute Flex.measure ime (Geom.size 100.0 60.0)
+    Primitive.compile (Color.rgba 0.0 0.0 0.0 1.0) Flex.advance layout
 
 test "UniformList Anchored metal front quad covers normal text pixels" =
     match create () with
     | Maybe.None -> assert false
     | Maybe.Some renderer0 ->
         let base = overlay_scene false
-        let (renderer1, base_px) = renderer0 |> offscreen 100 60 (ref base)
+        let (renderer1, base_px) = renderer0 |> offscreen 100 60 base
         let mut lit = -1
         match base_px with
         | Maybe.None -> assert false
@@ -1391,24 +1430,25 @@ test "UniformList Anchored metal front quad covers normal text pixels" =
             for y in 10 ..< 25 do
                 for x in 10 ..< 45 do
                     let idx = (y * 100 + x) * 4
-                    if lit < 0 && pixels[idx + 2] > 80uy && pixels[idx + 1] > 80uy && pixels[idx] < 20uy then
+                    if lit < 0 && pixels[idx + 2] > 80 && pixels[idx + 1] > 80 && pixels[idx] < 20 then
                         lit = idx
                     else
                         ()
         assert (lit >= 0)
         let over = overlay_scene true
-        let (_renderer2, over_px) = renderer1 |> offscreen 100 60 (ref over)
+        let (_renderer2, over_px) = renderer1 |> offscreen 100 60 over
         match over_px with
         | Maybe.None -> assert false
         | Maybe.Some pixels ->
-            assert (pixels[lit + 2] > 180uy && pixels[lit + 1] < 30uy && pixels[lit] < 30uy)
+            assert (pixels[lit + 2] > 180 && pixels[lit + 1] < 30 && pixels[lit] < 30)
+
 private def painter_scene :: bool -> Primitive.SceneBatch = \higher ->
     let lower: Node<i64> = Node.anchored (Geom.bounds 10.0 0.0 10.0 10.0) (Geom.size 40.0 30.0) (Node.col [Node.text "MMMM" |> Node.font_size 20.0 |> Node.fg (Color.rgba 1.0 1.0 0.0 1.0)])
     let top: Node<i64> = Node.anchored (Geom.bounds 10.0 0.0 10.0 10.0) (Geom.size 40.0 30.0) (Node.col [] |> Node.bg (Color.rgba 1.0 0.0 0.0 1.0))
     let tree: Node<i64> = if higher then Node.col [lower, top] else Node.col [lower]
     let ime = ImeState.empty()
-    let layout = tree |> Flex.compute Flex.measure (ref ime) (Geom.size 100.0 60.0)
-    Primitive.compile (Color.rgba 0.0 0.0 0.0 1.0) Flex.advance (ref layout)
+    let layout = tree |> Flex.compute Flex.measure ime (Geom.size 100.0 60.0)
+    Primitive.compile (Color.rgba 0.0 0.0 0.0 1.0) Flex.advance layout
 
 test "UniformList Anchored higher opaque popup covers lower popup text" =
     match create () with
@@ -1416,7 +1456,7 @@ test "UniformList Anchored higher opaque popup covers lower popup text" =
     | Maybe.Some renderer ->
         let base = painter_scene false
         assert (base.layers.length == 2 && base.layers[1] == (0, 1))
-        let (next, base_px) = renderer |> offscreen 100 60 (ref base)
+        let (next, base_px) = renderer |> offscreen 100 60 base
         let mut lit = -1
         match base_px with
         | Maybe.None -> assert false
@@ -1424,15 +1464,15 @@ test "UniformList Anchored higher opaque popup covers lower popup text" =
             for y in 10 ..< 35 do
                 for x in 10 ..< 45 do
                     let idx = (y * 100 + x) * 4
-                    if lit < 0 && pixels[idx + 2] > 80uy && pixels[idx + 1] > 80uy && pixels[idx] < 20uy then lit = idx else ()
+                    if lit < 0 && pixels[idx + 2] > 80 && pixels[idx + 1] > 80 && pixels[idx] < 20 then lit = idx else ()
         assert (lit >= 0)
         let over = painter_scene true
         assert (over.layers.length == 3 && over.layers[1] == (0, 1) && over.layers[2] == (1, 0))
-        let (_last, over_px) = next |> offscreen 100 60 (ref over)
+        let (_last, over_px) = next |> offscreen 100 60 over
         match over_px with
         | Maybe.None -> assert false
         | Maybe.Some pixels ->
-            assert (pixels[lit + 2] > 180uy && pixels[lit + 1] < 30uy && pixels[lit] < 30uy)
+            assert (pixels[lit + 2] > 180 && pixels[lit + 1] < 30 && pixels[lit] < 30)
 
 private def extended_scene :: unit -> Primitive.SceneBatch = \() ->
     let shadow = Primitive.shadow (Geom.point 2.0 2.0) 3.0 4.0 (Color.rgba 1.0 0.0 0.0 1.0) (Geom.bounds 8.0 8.0 24.0 24.0)
@@ -1460,7 +1500,7 @@ test "Scene Metal shadow underline path and color sprite pixels" =
     | Maybe.None -> assert false
     | Maybe.Some renderer ->
         let scene = extended_scene ()
-        let (_next, px) = renderer |> offscreen 128 96 (ref scene)
+        let (_next, px) = renderer |> offscreen 128 96 scene
         match px with
         | Maybe.None -> assert false
         | Maybe.Some pixels ->
@@ -1474,16 +1514,16 @@ test "Scene Metal shadow underline path and color sprite pixels" =
             let green = (63 * 128 + 94) * 4
             let blue = (79 * 128 + 78) * 4
             let yellow = (79 * 128 + 94) * 4
-            assert (pixels[shadow + 2] > 180uy && pixels[shadow] < 30uy)
-            assert (pixels[blur + 2] > 40uy && pixels[blur + 2] < 220uy)
-            assert (pixels[solid + 1] > 180uy && pixels[solid] < 30uy)
-            assert (pixels[wave + 2] > 180uy && pixels[wave + 1] > 180uy)
-            assert (pixels[path] > 180uy && pixels[path + 2] < 30uy)
-            assert (pixels[off] < 30uy)
-            assert (pixels[red + 2] > 180uy && pixels[red + 1] < 30uy)
-            assert (pixels[green + 1] > 180uy && pixels[green + 2] < 30uy)
-            assert (pixels[blue] > 180uy && pixels[blue + 2] < 30uy)
-            assert (pixels[yellow + 2] > 180uy && pixels[yellow + 1] > 180uy)
+            assert (pixels[shadow + 2] > 180 && pixels[shadow] < 30)
+            assert (pixels[blur + 2] > 40 && pixels[blur + 2] < 220)
+            assert (pixels[solid + 1] > 180 && pixels[solid] < 30)
+            assert (pixels[wave + 2] > 180 && pixels[wave + 1] > 180)
+            assert (pixels[path] > 180 && pixels[path + 2] < 30)
+            assert (pixels[off] < 30)
+            assert (pixels[red + 2] > 180 && pixels[red + 1] < 30)
+            assert (pixels[green + 1] > 180 && pixels[green + 2] < 30)
+            assert (pixels[blue] > 180 && pixels[blue + 2] < 30)
+            assert (pixels[yellow + 2] > 180 && pixels[yellow + 1] > 180)
 
 private def atlas_scene :: unit -> Primitive.SceneBatch = \() ->
     let text = Primitive.TextDrawCmd {
@@ -1520,7 +1560,7 @@ test "Scene image atlas reset cannot overwrite staged glyph UVs" =
         r.atlas.cursor_x = 1
         r.atlas.row_height = 0
         let scene = atlas_scene ()
-        let (_next, px) = r |> offscreen 160 80 (ref scene)
+        let (_next, px) = r |> offscreen 160 80 scene
         match px with
         | Maybe.None -> assert false
         | Maybe.Some pixels ->
@@ -1528,10 +1568,10 @@ test "Scene image atlas reset cannot overwrite staged glyph UVs" =
             for y in 8 ..< 40 do
                 for x in 8 ..< 70 do
                     let idx = (y * 160 + x) * 4
-                    if pixels[idx + 2] > 80uy && pixels[idx + 1] > 80uy && pixels[idx] < 20uy then lit += 1 else ()
+                    if pixels[idx + 2] > 80 && pixels[idx + 1] > 80 && pixels[idx] < 20 then lit += 1 else ()
             assert (lit > 20)
             let image = (20 * 160 + 90) * 4
-            assert (pixels[image + 2] > 180uy && pixels[image] < 30uy)
+            assert (pixels[image + 2] > 180 && pixels[image] < 30)
 
 private def large_scene :: unit -> Primitive.SceneBatch = \() ->
     let red = Array.init (600 * 600 * 4) (\i ->
@@ -1562,29 +1602,29 @@ private def large_pixels :: Maybe<[ubyte]> -> unit = \px ->
     | Maybe.Some pixels ->
         let red = (300 * 1200 + 300) * 4
         let green = (300 * 1200 + 900) * 4
-        assert (pixels[red + 2] > 180uy && pixels[red + 1] < 30uy && pixels[red] < 30uy)
-        assert (pixels[green + 1] > 180uy && pixels[green + 2] < 30uy && pixels[green] < 30uy)
+        assert (pixels[red + 2] > 180 && pixels[red + 1] < 30 && pixels[red] < 30)
+        assert (pixels[green + 1] > 180 && pixels[green + 2] < 30 && pixels[green] < 30)
 
 test "Scene two large images keep frame-live UVs on separate atlas pages" =
     match create () with
     | Maybe.None -> assert false
     | Maybe.Some renderer ->
         let scene = large_scene ()
-        let (next, px) = renderer |> offscreen 1200 600 (ref scene)
+        let (next, px) = renderer |> offscreen 1200 600 scene
         large_pixels px
-        assert (Vec.len (ref next.image_pages) == 1)
-        let (last, again) = next |> offscreen 1200 600 (ref scene)
+        assert (Vec.len next.image_pages == 1)
+        let (last, again) = next |> offscreen 1200 600 scene
         large_pixels again
         let green = Array.init (600 * 600 * 4) (\i ->
             if i % 4 == 1 || i % 4 == 3 then 255uy else 0uy)
         let only = image_scene "large-green" 600 600 green
-        let (pruned, green_px) = last |> offscreen 600 600 (ref only)
-        assert (HashMap.len (ref pruned.image_entries) == 1 && Vec.len (ref pruned.image_pages) == 0)
+        let (pruned, green_px) = last |> offscreen 600 600 only
+        assert (HashMap.len pruned.image_entries == 1 && Vec.len pruned.image_pages == 0)
         match green_px with
         | Maybe.None -> assert false
         | Maybe.Some pixels ->
             let idx = (300 * 600 + 300) * 4
-            assert (pixels[idx + 1] > 180uy && pixels[idx + 2] < 30uy)
+            assert (pixels[idx + 1] > 180 && pixels[idx + 2] < 30)
 
 private def image_scene :: own string -> i64 -> i64 -> own [ubyte] -> Primitive.SceneBatch = \id w h rgba ->
     Primitive.SceneBatch {
@@ -1620,8 +1660,8 @@ test "Scene oversized images use sized textures and full BGRA uploads" =
             elif channel == 2 && b then 255uy
             else 0uy)
         let scene = image_scene "sized" 1100 1100 rgba
-        let (next, px) = renderer |> offscreen 1100 1100 (ref scene)
-        assert (Vec.len (ref next.image_pages) == 1 && HashMap.len (ref next.image_entries) == 1)
+        let (next, px) = renderer |> offscreen 1100 1100 scene
+        assert (Vec.len next.image_pages == 1 && HashMap.len next.image_entries == 1)
         match px with
         | Maybe.None -> assert false
         | Maybe.Some pixels ->
@@ -1629,10 +1669,10 @@ test "Scene oversized images use sized textures and full BGRA uploads" =
             let green = (100 * 1100 + 1000) * 4
             let blue = (1000 * 1100 + 100) * 4
             let yellow = (1000 * 1100 + 1000) * 4
-            assert (pixels[red + 2] > 180uy && pixels[red + 1] < 30uy)
-            assert (pixels[green + 1] > 180uy && pixels[green + 2] < 30uy)
-            assert (pixels[blue] > 180uy && pixels[blue + 2] < 30uy)
-            assert (pixels[yellow + 2] > 180uy && pixels[yellow + 1] > 180uy)
+            assert (pixels[red + 2] > 180 && pixels[red + 1] < 30)
+            assert (pixels[green + 1] > 180 && pixels[green + 2] < 30)
+            assert (pixels[blue] > 180 && pixels[blue + 2] < 30)
+            assert (pixels[yellow + 2] > 180 && pixels[yellow + 1] > 180)
 
 test "Scene image cache evicts unreferenced pages after completed frames" =
     match create () with
@@ -1642,29 +1682,29 @@ test "Scene image cache evicts unreferenced pages after completed frames" =
         let green = Array.init (64 * 64 * 4) (\i -> if i % 4 == 1 || i % 4 == 3 then 255uy else 0uy)
         let a = image_scene "a" 64 64 red
         let b = image_scene "b" 64 64 green
-        let (r1, _) = renderer |> offscreen 64 64 (ref a)
-        assert (HashMap.len (ref r1.image_entries) == 1)
-        let (r2, px) = r1 |> offscreen 64 64 (ref b)
-        assert (HashMap.len (ref r2.image_entries) == 1 && Vec.len (ref r2.image_pages) == 0)
-        assert (HashMap.has "image:b:64:64" (ref r2.image_entries))
+        let (r1, _) = renderer |> offscreen 64 64 a
+        assert (HashMap.len r1.image_entries == 1)
+        let (r2, px) = r1 |> offscreen 64 64 b
+        assert (HashMap.len r2.image_entries == 1 && Vec.len r2.image_pages == 0)
+        assert (HashMap.has "image:b:64:64" r2.image_entries)
         match px with
         | Maybe.None -> assert false
         | Maybe.Some pixels ->
             let green = (32 * 64 + 32) * 4
-            assert (pixels[green + 1] > 180uy && pixels[green + 2] < 30uy)
+            assert (pixels[green + 1] > 180 && pixels[green + 2] < 30)
         let empty = { b with images = [] }
-        let (r3, _) = r2 |> offscreen 64 64 (ref empty)
-        assert (HashMap.is_empty (ref r3.image_entries) && Vec.len (ref r3.image_pages) == 0)
+        let (r3, _) = r2 |> offscreen 64 64 empty
+        assert (HashMap.is_empty r3.image_entries && Vec.len r3.image_pages == 0)
 
 test "Scene uncommitted command buffers keep image cache live" =
     match create () with
     | Maybe.None -> assert false
     | Maybe.Some renderer ->
-        match MTLCommandQueue.commandBuffer (ref renderer.queue) with
+        match MTLCommandQueue.commandBuffer renderer.queue with
         | Maybe.None -> assert false
         | Maybe.Some cmd ->
             let last = Maybe.Some (ObjC.retain (ref cmd))
-            assert (not (ready (ref last)))
-            MTLCommandBuffer.commit (ref cmd)
-            MTLCommandBuffer.waitUntilCompleted (ref cmd)
-            assert (ready (ref last))
+            assert (not (ready last))
+            MTLCommandBuffer.commit cmd
+            MTLCommandBuffer.waitUntilCompleted cmd
+            assert (ready last)

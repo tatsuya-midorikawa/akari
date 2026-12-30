@@ -40,29 +40,29 @@ private pure def parse :: ref string -> Maybe<bool> = \value ->
 def reduced :: unit -> bool = \() ->
     match getenv (ZUtf8String.literal "AKARI_REDUCED_MOTION") with
     | Maybe.Some z ->
-        let text = String.from_utf8 (ref (ZUtf8String.utf8 (ref z)))
-        match parse (ref text) with
+        let text = String.from_utf8 (ZUtf8String.utf8 z)
+        match parse text with
         | Maybe.Some value -> value
         | Maybe.None -> setting ()
     | Maybe.None -> setting ()
 
 private def setting :: unit -> bool = \() ->
     let source = source ()
-    if source == 0ul then false
+    if source == 0 then false
     else
         let schema = lookup source (ZUtf8String.literal "org.gnome.desktop.interface") 1
-        if schema == 0ul then false
+        if schema == 0 then false
         elif has_key schema (ZUtf8String.literal "enable-animations") == 0 then
             schema_unref schema
             false
         else
-            let settings = settings schema 0ul 0ul
-            let reduced = if settings == 0ul then false else boolean settings (ZUtf8String.literal "enable-animations") == 0
-            if settings != 0ul then unref settings else ()
+            let settings = settings schema 0 0
+            let reduced = if settings == 0 then false else boolean settings (ZUtf8String.literal "enable-animations") == 0
+            if settings != 0 then unref settings else ()
             schema_unref schema
             reduced
 
 test "Linux reduced motion override parsing" =
-    assert (parse (ref "1") == Maybe.Some true)
-    assert (parse (ref "false") == Maybe.Some false)
-    assert (parse (ref "unknown") == Maybe.None)
+    assert (parse "1" == Maybe.Some true)
+    assert (parse "false" == Maybe.Some false)
+    assert (parse "unknown" == Maybe.None)

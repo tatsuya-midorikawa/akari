@@ -19,15 +19,15 @@ pure def hexa :: i64 -> f32 -> Color = \rgb a ->
     let g = (n / 256) % 256
     let b = n % 256
     Color {
-        r: (r as f32) / 255.0f,
-        g: (g as f32) / 255.0f,
-        b: (b as f32) / 255.0f,
+        r: (r as f32) / 255.0,
+        g: (g as f32) / 255.0,
+        b: (b as f32) / 255.0,
         a: a,
     }
 
 /// 24 ビット RGB 整数から不透明な Color を構築します。
 pure def hex :: i64 -> Color = \rgb ->
-    hexa rgb 1.0f
+    hexa rgb 1.0
 
 /// 完全透明な Color を返します。
 pure def clear :: Color =
@@ -43,12 +43,12 @@ pure def black :: Color =
 
 /// アルファ値が描画可能な閾値を超えているかを返します。
 pure def is_visible :: Color -> bool = \c ->
-    c.a > 0.0001f
+    c.a > 0.0001
 
 test "hex decoding" =
     let c = hex 0xff8000
-    assert (c.r > 0.99f)
-    assert (c.g > 0.49f && c.g < 0.51f)
-    assert (c.b == 0.0f)
-    assert (c.a == 1.0f)
+    assert (c.r > 0.99)
+    assert (c.g > 0.49 && c.g < 0.51)
+    assert (c.b == 0.0)
+    assert (c.a == 1.0)
     assert (not (is_visible (clear())))

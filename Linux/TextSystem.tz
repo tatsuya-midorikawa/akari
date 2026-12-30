@@ -199,24 +199,27 @@ private record Shape {
 
 private def font_index :: i64u -> i64 = \pattern ->
     let mut index = 0
-    if pattern != 0ul && fc_integer pattern (ZUtf8String.literal "index") 0 (ref mut index) == 0 && index >= 0 then index as i64 else 0
+    if pattern != 0 && fc_integer pattern (ZUtf8String.literal "index") 0 index == 0 && index >= 0 then index as i64 else 0
+
+private def read_font_match :: i64u -> Maybe<(string * i64)> = \matched ->
+    let mut ptr = 0ul
+    if matched == 0 then Maybe.None
+    elif fc_string matched (ZUtf8String.literal "file") 0 ptr == 0 then Maybe.Some (Utf8.read ptr, font_index matched)
+    else Maybe.None
 
 private def font_path :: unit -> Maybe<(string * i64)> = \() ->
     if fc_init () == 0 then Maybe.None
     else
         let config = fc_config ()
         let pattern = fc_parse (ZUtf8String.literal "sans:lang=ja")
-        if pattern == 0ul then Maybe.None
+        if pattern == 0 then Maybe.None
         else
             let _ = fc_substitute config pattern 0
             fc_default pattern
             let mut result = 0
-            let matched = fc_match config pattern (ref mut result)
-            let mut ptr = 0ul
-            let found = if matched == 0ul then Maybe.None
-                        elif fc_string matched (ZUtf8String.literal "file") 0 (ref mut ptr) == 0 then Maybe.Some (Utf8.read ptr, font_index matched)
-                        else Maybe.None
-            if matched != 0ul then fc_destroy matched else ()
+            let matched = fc_match config pattern result
+            let found = read_font_match matched
+            if matched != 0 then fc_destroy matched else ()
             fc_destroy pattern
             found
 
@@ -228,20 +231,20 @@ private def face_metrics :: i64u -> f64 -> (f64 * f64) = \face size ->
         | Maybe.None -> (size, size * 0.3)
         | Maybe.Some addr ->
             let m = metrics_at addr
-            if m.units == 0us then (size, size * 0.3)
+            if m.units == 0 then (size, size * 0.3)
             else
                 let unit = m.units as f64
                 ((m.ascent as f64) * size / unit, (- (m.descent as f64)) * size / unit)
 
 private def glyphs :: i64u -> [Glyph] = \buffer ->
     let mut count: i32u = 0
-    let infos = hb_infos buffer (ref mut count)
+    let infos = hb_infos buffer count
     let mut pos_count: i32u = 0
-    let positions = hb_positions buffer (ref mut pos_count)
+    let positions = hb_positions buffer pos_count
     let n = if count < pos_count then count as i64 else pos_count as i64
     let mut out: Vec<Glyph> = Vec.with_cap n
     for i in 0 ..< n do
-        match (ExternAddr.of_i64u (infos + (i as i64u) * 20ul), ExternAddr.of_i64u (positions + (i as i64u) * 20ul)) with
+        match (ExternAddr.of_i64u (infos + (i as i64u) * 20), ExternAddr.of_i64u (positions + (i as i64u) * 20)) with
         | (Maybe.Some ia, Maybe.Some pa) ->
             let info = info_at ia
             let pos = glyph_at pa
@@ -252,7 +255,7 @@ private def glyphs :: i64u -> [Glyph] = \buffer ->
                 y: (pos.y as f64) / 64.0,
                 ox: (pos.ox as f64) / 64.0,
                 oy: (pos.oy as f64) / 64.0,
-            }) (ref mut out)
+            }) out
         | _ -> ()
     Vec.to_array out
 
@@ -262,47 +265,52 @@ private def release :: ref Shape -> unit = \shape ->
     let _ = ft_done_face shape.face
     let _ = ft_done shape.library
 
+private def shape_face :: i64u -> i64u -> f64 -> ref string -> Maybe<Shape> = \lib face font_size text ->
+    let size = if font_size < 1.0 then 1.0 else font_size
+    let scaled = (size * 64.0) as i64
+    let _ = ft_size face 0 scaled 72 72
+    let font = hb_font face
+    if font == 0 then
+        let _ = ft_done_face face
+        let _ = ft_done lib
+        Maybe.None
+    else
+        hb_scale font (scaled as i32) (scaled as i32)
+        let buffer = hb_buffer ()
+        let bytes = Utf8String.of_str text
+        hb_add buffer (Utf8String.as_bytes bytes) 0 (- 1)
+        hb_guess buffer
+        hb_shape font buffer 0 0
+        let (ascent, descent) = face_metrics face size
+        Maybe.Some (Shape {
+            library: lib,
+            face: face,
+            font: font,
+            buffer: buffer,
+            glyphs: glyphs buffer,
+            ascent: ascent,
+            descent: descent,
+        })
+
+private def open_face :: ref ZUtf8String -> i64 -> f64 -> ref string -> Maybe<Shape> = \path index font_size text ->
+    let mut lib = 0ul
+    if ft_init lib != 0 then Maybe.None
+    else
+        let mut face = 0ul
+        if ft_face lib path index face != 0 then
+            let _ = ft_done lib
+            Maybe.None
+        else
+            shape_face lib face font_size text
+
 private def shape :: f64 -> ref string -> Maybe<Shape> = \font_size text ->
     match font_path () with
     | Maybe.None -> Maybe.None
     | Maybe.Some (path, index) ->
-        let utf = Utf8String.of_str (ref path)
-        match ZUtf8String.of (ref utf) with
+        let utf = Utf8String.of_str path
+        match ZUtf8String.of utf with
         | Result.Error _ -> Maybe.None
-        | Result.Ok z ->
-            let mut lib = 0ul
-            if ft_init (ref mut lib) != 0 then Maybe.None
-            else
-                let mut face = 0ul
-                if ft_face lib (ref z) index (ref mut face) != 0 then
-                    let _ = ft_done lib
-                    Maybe.None
-                else
-                    let size = if font_size < 1.0 then 1.0 else font_size
-                    let scaled = (size * 64.0) as i64
-                    let _ = ft_size face 0 scaled 72 72
-                    let font = hb_font face
-                    if font == 0ul then
-                        let _ = ft_done_face face
-                        let _ = ft_done lib
-                        Maybe.None
-                    else
-                        hb_scale font (scaled as i32) (scaled as i32)
-                        let buffer = hb_buffer ()
-                        let bytes = Utf8String.of_str text
-                        hb_add buffer (Utf8String.as_bytes (ref bytes)) 0 (- 1)
-                        hb_guess buffer
-                        hb_shape font buffer 0ul 0
-                        let (ascent, descent) = face_metrics face size
-                        Maybe.Some (Shape {
-                            library: lib,
-                            face: face,
-                            font: font,
-                            buffer: buffer,
-                            glyphs: glyphs buffer,
-                            ascent: ascent,
-                            descent: descent,
-                        })
+        | Result.Ok z -> open_face z index font_size text
 
 private pure def total :: ref [Glyph] -> f64 = \glyphs ->
     let mut out = 0.0
@@ -316,9 +324,9 @@ def measure :: f64 -> ref string -> Geom.Size = \font_size text ->
         match shape font_size text with
         | Maybe.None -> Flex.measure font_size text
         | Maybe.Some s ->
-            let w = total (ref s.glyphs)
+            let w = total s.glyphs
             let h = s.ascent + s.descent + 2.0
-            release (ref s)
+            release s
             Geom.size w h
 
 /// 指定 UTF-16 インデックスまでの水平ピクセルオフセットを返します。
@@ -334,8 +342,24 @@ def advance :: f64 -> i64 -> ref string -> f64 = \font_size idx text ->
             let mut x = 0.0
             for g in s.glyphs do
                 if g.cluster < target then x += g.x else ()
-            release (ref s)
+            release s
             x
+
+private def nearest_index :: f64 -> ref [Glyph] -> ref string -> i64 = \rel_x glyphs text ->
+    let mut x = 0.0
+    let mut best = 0
+    let mut distance = rel_x
+    for i in 0 ..< glyphs.length do
+        let g = glyphs[i]
+        let next = x + g.x
+        let d = if rel_x > next then rel_x - next else next - rel_x
+        if d < distance then
+            distance = d
+            let cluster = if i + 1 < glyphs.length then glyphs[i + 1].cluster else Utf8.to8 text.length text
+            best = Utf8.to16 cluster text
+        else ()
+        x = next
+    if rel_x >= x then text.length else best
 
 /// 行内の相対 X 座標から最も近い UTF-16 インデックスを返します。
 def index_at :: f64 -> f64 -> ref string -> i64 = \font_size rel_x text ->
@@ -344,29 +368,16 @@ def index_at :: f64 -> f64 -> ref string -> i64 = \font_size rel_x text ->
         match shape font_size text with
         | Maybe.None -> 0
         | Maybe.Some s ->
-            let mut x = 0.0
-            let mut best = 0
-            let mut distance = rel_x
-            for i in 0 ..< s.glyphs.length do
-                let g = s.glyphs[i]
-                let next = x + g.x
-                let d = if rel_x > next then rel_x - next else next - rel_x
-                if d < distance then
-                    distance = d
-                    let cluster = if i + 1 < s.glyphs.length then s.glyphs[i + 1].cluster else Utf8.to8 text.length text
-                    best = Utf8.to16 cluster text
-                else ()
-                x = next
-            if rel_x >= x then best = text.length else ()
-            release (ref s)
+            let best = nearest_index rel_x s.glyphs text
+            release s
             best
 
 private def slot :: i64u -> i64u = \face ->
     match ExternAddr.of_i64u face with
-    | Maybe.None -> 0ul
+    | Maybe.None -> 0
     | Maybe.Some base ->
         match ExternAddr.offset 152 base with
-        | Maybe.None -> 0ul
+        | Maybe.None -> 0
         | Maybe.Some addr -> (slot_at addr).glyph
 
 private def bitmap :: i64u -> Maybe<(BitmapHead * SlotPos)> = \slot_ptr ->
@@ -379,33 +390,33 @@ private def bitmap :: i64u -> Maybe<(BitmapHead * SlotPos)> = \slot_ptr ->
 
 private pure def row_bytes :: ubyte -> i64 -> i64 = \mode width ->
     if width <= 0 then 0
-    elif mode == 1uy then (width + 7) / 8
-    elif mode == 2uy then width
-    elif mode == 3uy then (width + 3) / 4
-    elif mode == 4uy then (width + 1) / 2
+    elif mode == 1 then (width + 7) / 8
+    elif mode == 2 then width
+    elif mode == 3 then (width + 3) / 4
+    elif mode == 4 then (width + 1) / 2
     else -1
 
 private pure def gray :: i64 -> i64 -> ubyte = \levels value ->
-    if value <= 0 then 0uy
-    elif levels <= 1 then 255uy
+    if value <= 0 then 0
+    elif levels <= 1 then 255
     else ((Int.clamp value 0 (levels - 1) * 255) / (levels - 1)) as ubyte
 
 private pure def pixel :: ubyte -> i64 -> i64 -> ref [ubyte] -> ubyte = \mode levels col row ->
-    if col < 0 || row_bytes mode (col + 1) > row.length then 0uy
-    elif mode == 1uy then
+    if col < 0 || row_bytes mode (col + 1) > row.length then 0
+    elif mode == 1 then
         let mut mask = 128
         for _ in 0 ..< col % 8 do mask /= 2
-        if (row[col / 8] as i64) / mask % 2 == 1 then 255uy else 0uy
-    elif mode == 2uy then gray (if levels > 0 then levels else 256) (row[col] as i64)
-    elif mode == 3uy then
+        if (row[col / 8] as i64) / mask % 2 == 1 then 255 else 0
+    elif mode == 2 then gray (if levels > 0 then levels else 256) (row[col] as i64)
+    elif mode == 3 then
         let mut mask = 64
         for _ in 0 ..< col % 4 do mask /= 4
         gray 4 ((row[col / 4] as i64) / mask % 4)
-    elif mode == 4uy then
+    elif mode == 4 then
         let mut mask = 16
         for _ in 0 ..< col % 2 do mask /= 16
         gray 16 ((row[col / 2] as i64) / mask % 16)
-    else 0uy
+    else 0
 
 private def row_pixels :: i64 -> i64 -> i64 -> ref BitmapHead -> ref [ubyte] -> ref mut [ubyte] -> unit = \w x yy head bytes pixels ->
     let bw = head.width as i64
@@ -428,7 +439,7 @@ private def rows :: i64 -> i64 -> i64 -> i64 -> ref BitmapHead -> ref mut [ubyte
     let pitch = head.pitch as i64
     let stride = if pitch < 0 then -pitch else pitch
     let size = row_bytes head.pixel bw
-    if bw <= 0 || bh <= 0 || size < 0 || size > stride || head.buffer == 0ul then ()
+    if bw <= 0 || bh <= 0 || size < 0 || size > stride || head.buffer == 0 then ()
     else
         let base = if pitch < 0 then head.buffer + ((bh - 1) * stride) as i64u else head.buffer
         for row in 0 ..< bh do
@@ -436,8 +447,8 @@ private def rows :: i64 -> i64 -> i64 -> i64 -> ref BitmapHead -> ref mut [ubyte
             if yy >= 0 && yy < h then
                 let ptr = if pitch < 0 then base - (row * stride) as i64u else base + (row * stride) as i64u
                 let mut bytes = Array.init size (\_ -> 0uy)
-                let _ = c_copy (ref mut bytes) ptr (size as i64u)
-                row_pixels w x yy head (ref bytes) pixels
+                let _ = c_copy bytes ptr (size as i64u)
+                row_pixels w x yy head bytes pixels
             else ()
 
 private def draw :: i32 -> ref Shape -> i64 -> i64 -> f64 -> ref mut [ubyte] -> unit = \flags s w h baseline pixels ->
@@ -449,7 +460,7 @@ private def draw :: i32 -> ref Shape -> i64 -> i64 -> f64 -> ref mut [ubyte] -> 
             | Maybe.Some (head, pos) ->
                 let x = (Math.floor (pen + g.ox)) as i64 + (pos.left as i64)
                 let top = (Math.floor (baseline - g.oy)) as i64 - (pos.top as i64)
-                rows w h x top (ref head) pixels
+                rows w h x top head pixels
             | Maybe.None -> ()
         else ()
         pen += g.x
@@ -463,53 +474,53 @@ def raster :: f64 -> f64 -> ref string -> Maybe<Bitmap> = \font_size scale text 
         match shape scaled text with
         | Maybe.None -> Maybe.None
         | Maybe.Some s ->
-            let w = ((Math.ceil (total (ref s.glyphs))) as i64) + 4
+            let w = ((Math.ceil (total s.glyphs)) as i64) + 4
             let h = ((Math.ceil (s.ascent + s.descent)) as i64) + 4
             if w <= 0 || h <= 0 then
-                release (ref s)
+                release s
                 Maybe.None
             else
                 let mut pixels = Array.init (w * h * 4) (\_ -> 0uy)
-                draw 4 (ref s) w h (s.ascent + 2.0) (ref mut pixels)
-                release (ref s)
+                draw 4 s w h (s.ascent + 2.0) pixels
+                release s
                 Maybe.Some (Bitmap { width: w, height: h, ascent: s.ascent / eff_scale, descent: s.descent / eff_scale, bgra: pixels })
 
 test "Linux Fontconfig HarfBuzz FreeType measures and rasterizes Japanese" =
     let text = "灯り あかり 😀"
-    let size = measure 18.0 (ref text)
+    let size = measure 18.0 text
     assert (size.width > 40.0 && size.height >= 18.0)
-    assert (advance 18.0 0 (ref text) == 0.0)
-    assert (advance 18.0 2 (ref text) > 10.0)
-    assert (advance 18.0 text.length (ref text) > advance 18.0 2 (ref text))
-    assert (index_at 18.0 (advance 18.0 2 (ref text)) (ref text) == 2)
-    match raster 18.0 1.0 (ref text) with
+    assert (advance 18.0 0 text == 0.0)
+    assert (advance 18.0 2 text > 10.0)
+    assert (advance 18.0 text.length text > advance 18.0 2 text)
+    assert (index_at 18.0 (advance 18.0 2 text) text == 2)
+    match raster 18.0 1.0 text with
     | Maybe.None -> assert false
     | Maybe.Some bmp ->
         assert (bmp.width > 40 && bmp.height > 16)
         let mut nonzero = 0
-        for b in bmp.bgra do if b > 0uy then nonzero += 1 else ()
+        for b in bmp.bgra do if b > 0 then nonzero += 1 else ()
         assert (nonzero > 50)
 
 test "Linux Fontconfig face index and packed FreeType rows are decoded" =
     let pattern = fc_parse (ZUtf8String.literal "sans:index=3")
-    assert (pattern != 0ul && font_index pattern == 3)
+    assert (pattern != 0 && font_index pattern == 3)
     fc_destroy pattern
-    assert (font_index 0ul == 0)
-    assert (row_bytes 1uy 9 == 2 && row_bytes 2uy 9 == 9)
-    assert (row_bytes 3uy 9 == 3 && row_bytes 4uy 9 == 5 && row_bytes 7uy 9 == -1)
-    let mono = [0x81uy, 0x40uy]
-    assert (pixel 1uy 2 0 (ref mono) == 255uy && pixel 1uy 2 1 (ref mono) == 0uy)
-    assert (pixel 1uy 2 7 (ref mono) == 255uy && pixel 1uy 2 9 (ref mono) == 255uy)
-    let gray2 = [0xe4uy]
-    assert (pixel 3uy 4 0 (ref gray2) == 255uy && pixel 3uy 4 1 (ref gray2) == 170uy)
-    assert (pixel 3uy 4 2 (ref gray2) == 85uy && pixel 3uy 4 3 (ref gray2) == 0uy)
-    let gray4 = [0xf1uy]
-    assert (pixel 4uy 16 0 (ref gray4) == 255uy && pixel 4uy 16 1 (ref gray4) == 17uy)
-    let gray = [128uy]
-    assert (pixel 2uy 256 0 (ref gray) == 128uy)
+    assert (font_index 0 == 0)
+    assert (row_bytes 1 9 == 2 && row_bytes 2 9 == 9)
+    assert (row_bytes 3 9 == 3 && row_bytes 4 9 == 5 && row_bytes 7 9 == -1)
+    let mono: [ubyte] = [0x81, 0x40]
+    assert (pixel 1 2 0 mono == 255 && pixel 1 2 1 mono == 0)
+    assert (pixel 1 2 7 mono == 255 && pixel 1 2 9 mono == 255)
+    let gray2: [ubyte] = [0xe4]
+    assert (pixel 3 4 0 gray2 == 255 && pixel 3 4 1 gray2 == 170)
+    assert (pixel 3 4 2 gray2 == 85 && pixel 3 4 3 gray2 == 0)
+    let gray4: [ubyte] = [0xf1]
+    assert (pixel 4 16 0 gray4 == 255 && pixel 4 16 1 gray4 == 17)
+    let gray: [ubyte] = [128]
+    assert (pixel 2 256 0 gray == 128)
 
 test "Linux FreeType monochrome glyphs use packed pitch and binary alpha" =
-    match shape 18.0 (ref "灯") with
+    match shape 18.0 "灯" with
     | Maybe.None -> assert false
     | Maybe.Some s ->
         assert (s.glyphs.length > 0)
@@ -519,13 +530,13 @@ test "Linux FreeType monochrome glyphs use packed pitch and binary alpha" =
         | Maybe.Some (head, _) ->
             let pitch = head.pitch as i64
             let stride = if pitch < 0 then -pitch else pitch
-            assert (head.pixel == 1uy && stride >= row_bytes head.pixel (head.width as i64))
+            assert (head.pixel == 1 && stride >= row_bytes head.pixel (head.width as i64))
         let mut pixels = Array.init (32 * 32 * 4) (\_ -> 0uy)
-        draw 4100 (ref s) 32 32 (s.ascent + 2.0) (ref mut pixels)
+        draw 4100 s 32 32 (s.ascent + 2.0) pixels
         let mut nonzero = 0
         for i in 0 ..< 32 * 32 do
             let a = pixels[i * 4 + 3]
-            assert (a == 0uy || a == 255uy)
-            if a != 0uy then nonzero += 1 else ()
+            assert (a == 0 || a == 255)
+            if a != 0 then nonzero += 1 else ()
         assert (nonzero > 10)
-        release (ref s)
+        release s
