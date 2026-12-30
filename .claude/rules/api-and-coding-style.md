@@ -20,10 +20,11 @@ paths: ["**/*.{tz,tc,tt}"]
    - `const` 宣言はすべて `UPPER_SNAKE_CASE` にする（`const def` は `snake_case`）。
    - 0 引数の純粋コンストラクタは `pure def empty :: T = ...` の形式にし、`Module.empty()` で呼び出す。
    - モジュール内部でしか使わない補助関数・型・定数・C FFI `extern`・テスト用ヘルパーは必ず `private` にする。
-4. **Linux kernel coding style 適合スタイルと数値リテラル（D-70・D-71）**
+4. **Linux kernel coding style 適合スタイル・数値リテラル・暗黙借用（D-70・D-71）**
    - 4 スペースインデント（タブ禁止）、1 行ヘッダ `def name :: Type = \args ->` ＋インデントブロックを使う。
    - 制御ネストは原則 3 段以内とし、深くなる場合は `private` 補助関数へ分割する。`else` の次行に `if` を書かず `elif` を使う。
-   - 数値リテラルは期待型が確定している箇所ではサフィックスを省略し、必要な箇所だけ全小文字短縮サフィックス（`1.0f`, `0ul`, `0us`, `0uy`, `0s`）を使う。
+   - 数値リテラルは期待型が確定している箇所ではサフィックスを省略し、サフィックスを付ける場合は正準の **全小文字短縮サフィックス**（`1.0f`, `0il`, `0ul`, `0us`, `0uy`, `0s`, `0y`, `0.1m`, `99n` など）を利用する。完全型名サフィックス（`1.0f32`, `0i64`, `0i64u`, `0i16u`, `0i8u`, `0byte`, `0ubyte`, `0sbyte`, `0.1d64` など）は今後削除されるため利用しない。
+   - 関数定義の仮引数に `ref` や `ref mut`（または `mut`）がある場合は、コンパイラの暗黙借用に任せて関数呼び出し時の `ref` や `ref mut` を省略する（例: `TextSystem.measure 18.0 (ref text)` ではなく `TextSystem.measure 18.0 text`、`Vec.push_mut x (ref mut dst)` ではなく `Vec.push_mut x dst`）。明示的な `ref` / `ref mut` は、スライス・ビュー添字（`ref xs[a..<b]` / `ref mut xs[a..<b]`）など構文・型解決上不可欠な箇所だけに限定する。
    - 公開 API には `///` で WHAT / WHY のドキュメントコメントを記述する。
 
 ## ディレクトリ構成と検証
