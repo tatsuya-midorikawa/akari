@@ -235,6 +235,18 @@ pure def vertical :: i64 -> bool -> own ImeState -> (ImeState * bool) = \delta e
             let idx = lo + Flex.index_at 16.0 x dst
             (move idx extend state, true)
 
+/// 指定位置を含む論理行（改行区切り）の UTF-16 範囲を返します。
+pure def line_bounds :: i64 -> ref string -> (i64 * i64) = \idx text ->
+    (row_start idx text, row_end idx text)
+
+/// 指定 UTF-16 範囲を書記素境界へ揃えて選択します。
+pure def select_range :: i64 -> i64 -> own ImeState -> ImeState = \start stop state ->
+    let a = boundary start state.buffer
+    let b = boundary stop state.buffer
+    let lo = if a <= b then a else b
+    let hi = if a <= b then b else a
+    { state with selected_loc = lo, selected_len = hi - lo, anchor = lo, trailing = false }
+
 /// 入力欄の全文を選択します。
 pure def all :: own ImeState -> ImeState = \state ->
     { state with selected_loc = 0, selected_len = state.buffer.length, anchor = 0, trailing = false }

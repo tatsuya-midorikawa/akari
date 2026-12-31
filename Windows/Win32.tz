@@ -52,6 +52,8 @@ const WM_MOUSEHWHEEL: i32u = 0x020e
 const WM_CAPTURECHANGED: i32u = 0x0215
 /// IME コンテキスト設定メッセージです。
 const WM_IME_SETCONTEXT: i32u = 0x0281
+/// IME リクエスト通知メッセージです。
+const WM_IME_REQUEST: i32u = 0x0288
 /// モニタ DPI 変更通知メッセージです。
 const WM_DPICHANGED: i32u = 0x02e0
 
@@ -238,6 +240,10 @@ private extern "SetWindowPos" def c_set_pos :: i64u -> i64u -> i32 -> i32 -> i32
 @trusted
 @link("user32")
 private extern "ScreenToClient" def c_screen_to_client :: i64u -> ref mut Point -> i32
+
+@trusted
+@link("user32")
+private extern "ClientToScreen" def c_client_to_screen :: i64u -> ref mut Point -> i32
 
 @trusted
 @link("user32")
@@ -522,6 +528,22 @@ def screen_to_client :: i64u -> i32 -> i32 -> (i64 * i64) = \hwnd sx sy ->
     let mut pt = Point { x: sx, y: sy }
     let _ = c_screen_to_client hwnd pt
     (pt.x as i64, pt.y as i64)
+
+/// クライアント座標をスクリーン座標へ変換します。
+def client_to_screen :: i64u -> i32 -> i32 -> (i32 * i32) = \hwnd cx cy ->
+    let mut pt = Point { x: cx, y: cy }
+    let _ = c_client_to_screen hwnd pt
+    (pt.x, pt.y)
+
+/// クライアント領域のスクリーン座標矩形を返します。
+def client_screen_rect :: i64u -> Rect = \hwnd ->
+    let mut rc = Rect { left: 0, top: 0, right: 0, bottom: 0 }
+    if c_client_rect hwnd rc != 0 then
+        let (lx, ty) = client_to_screen hwnd rc.left rc.top
+        let (rx, by) = client_to_screen hwnd rc.right rc.bottom
+        Rect { left: lx, top: ty, right: rx, bottom: by }
+    else
+        rc
 
 /// マウスキャプチャを指定 HWND へ設定します。
 def set_capture :: i64u -> unit = \hwnd ->
