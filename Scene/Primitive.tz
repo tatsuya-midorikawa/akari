@@ -342,17 +342,31 @@ private def push_box_quad :: ref Focus.Id -> ref Flex.PlacedBox -> ref mut Vec<Q
     else
         ()
 
+private pure def is_clause_mode :: ref Flex.PlacedText -> bool = \t ->
+    match (t.marked, t.selection) with
+    | (Maybe.Some (_, mlen), Maybe.Some (_, slen)) -> mlen > 0 && slen > 0
+    | _ -> false
+
+private def push_underline_rects :: own (f64 -> i64 -> ref string -> f64) -> ref Flex.PlacedText -> i64 -> i64 -> f64 -> Color -> ref mut Vec<QuadInstance> -> unit = \adv t loc len thickness col quads ->
+    let rects = Flex.rects adv t.font_size loc len t.lines t.text
+    for rect in rects do
+        let x = t.bounds.origin.x + rect.origin.x
+        let y = t.bounds.origin.y + rect.origin.y + t.font_size * 1.2
+        let w = if rect.size.width < 2.0 then 2.0 else rect.size.width
+        let q = quad (Geom.bounds x y w thickness) col (Color.clear()) 1.0 0.0 |> clip t.clip
+        Vec.push q quads
+
 private def push_marked :: own (f64 -> i64 -> ref string -> f64) -> ref Flex.PlacedText -> ref mut Vec<QuadInstance> -> unit = \adv t quads ->
     match t.marked with
     | Maybe.Some (mloc, mlen) ->
-        if mlen > 0 then
-            let rects = Flex.rects adv t.font_size mloc mlen t.lines t.text
-            for rect in rects do
-                let x = t.bounds.origin.x + rect.origin.x
-                let y = t.bounds.origin.y + rect.origin.y + t.font_size * 1.2
-                let w = if rect.size.width < 2.0 then 2.0 else rect.size.width
-                let q = quad (Geom.bounds x y w 2.0) (Color.hex 0xfbbf24) (Color.clear()) 1.0 0.0 |> clip t.clip
-                Vec.push q quads
+        if mlen > 0 && is_clause_mode t then
+            match t.selection with
+            | Maybe.Some (sloc, slen) ->
+                push_underline_rects adv t mloc mlen 1.5 (Color.rgba 0.98 0.75 0.14 0.75) quads
+                push_underline_rects adv t sloc slen 3.0 (Color.hex 0xfbbf24) quads
+            | Maybe.None -> ()
+        elif mlen > 0 then
+            push_underline_rects adv t mloc mlen 2.0 (Color.hex 0xfbbf24) quads
         else
             ()
     | Maybe.None -> ()
@@ -400,10 +414,14 @@ private def push_layer :: i64 -> own (f64 -> i64 -> ref string -> f64) -> ref Fl
     for ti in 0 ..< layout.texts.length do
         let t = ref layout.texts[ti]
         if t.layer == layer then
-            push_selection adv t quads
-            push_text_lines t texts
-            push_marked adv t quads
-            push_caret adv t quads
+            if is_clause_mode t then
+                push_text_lines t texts
+                push_marked adv t quads
+            else
+                push_selection adv t quads
+                push_text_lines t texts
+                push_marked adv t quads
+                push_caret adv t quads
         else
             ()
 
@@ -506,3 +524,19 @@ test "Scene primitive instances preserve order and animation flag" =
     let layout = node |> Flex.compute Flex.measure ime (Geom.size 10.0 10.0)
     let batch = compile (Color.clear()) Flex.advance layout
     assert batch.animation
+
+test "Primitive renders clause base and target underlines during marked selection" =
+    let text = "東京駅へ"
+    let node: Node<i64> = Node.input "in" "" $"{text}" |> Node.font_size 16.0 |> Node.width 200.0 |> Node.pad 0.0
+    let ime = ImeState.empty() |> ImeState.focus "in" "" |> ImeState.mark text 0 2 ImeState.NOT_FOUND 0
+    let layout = node |> Flex.compute Flex.measure ime (Geom.size 200.0 80.0)
+    let batch = compile (Color.clear()) Flex.advance layout
+    let mut base_ul = 0
+    let mut target_ul = 0
+    let mut carets = 0
+    for q in batch.quads do
+        if q.height == 1.5 then base_ul += 1
+        elif q.height == 3.0 then target_ul += 1
+        elif q.width == 2.0 && q.height > 10.0 then carets += 1
+        else ()
+    assert (base_ul == 1 && target_ul == 1 && carets == 0)

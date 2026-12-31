@@ -16,6 +16,7 @@ union Command =
     | Wheel of (Geom.Point * Geom.Point * Geom.Size * ImeState * Scroll.State)
     | ScrollCenter of (string * Geom.Size * ImeState * Scroll.State)
     | ScrollRect of (i64 * i64 * Geom.Size * ImeState * Scroll.State)
+    | ScrollFontSize of (Geom.Size * ImeState * Scroll.State)
     | ScrollIndex of (Geom.Point * Geom.Size * ImeState * Scroll.State)
     | ScrollBias of (Geom.Point * Geom.Size * ImeState * Scroll.State)
     | CommitInput of (string * Geom.Size * ImeState)
@@ -36,6 +37,7 @@ union Response =
     | CommitResult of bool
     | CandidateBounds of Geom.Bounds
     | CandidateRange of Flex.Range
+    | FontSizeFound of f64
     | CharIndex of i64
     | CharBias of (i64 * bool)
 
@@ -349,6 +351,17 @@ def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string)
                 let rect = Primitive.range (\sz idx s -> Owned.call a_ref (sz, idx, $"{s}")) ime.focused_id loc len layout
                 let _ = layout
                 CandidateRange rect
+            | ScrollFontSize (vp, ime, scroll) ->
+                let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp ime scroll
+                let mut found = 16.0
+                for ti in 0 ..< layout.texts.length do
+                    let t = ref layout.texts[ti]
+                    if t.input_id != "" && t.input_id == ime.focused_id then
+                        found = t.font_size
+                    else
+                        ()
+                let _ = layout
+                FontSizeFound found
             | ScrollIndex (pt, vp, ime, scroll) ->
                 let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp ime scroll
                 let idx = find_char_index i_ref pt ime.focused_id layout

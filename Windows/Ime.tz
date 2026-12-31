@@ -4,10 +4,26 @@ using Akari
 
 /// IMM32 の未確定文字列を取得するフラグです。
 const GCS_COMPSTR: i32u = 0x0008
+/// IMM32 のコンポジション属性バイト列を取得するフラグです。
+const GCS_COMPATTR: i32u = 0x0010
+/// IMM32 の文節境界オフセット列を取得するフラグです。
+const GCS_COMPCLAUSE: i32u = 0x0020
 /// IMM32 のコンポジション内キャレット位置を取得するフラグです。
 const GCS_CURSORPOS: i32u = 0x0080
 /// IMM32 の確定文字列を取得するフラグです。
 const GCS_RESULTSTR: i32u = 0x0800
+/// IMM32 注目文節（変換済み）属性です。
+const ATTR_TARGET_CONVERTED: ubyte = 0x01
+/// IMM32 注目文節（未変換）属性です。
+const ATTR_TARGET_NOTCONVERTED: ubyte = 0x03
+/// WM_IME_REQUEST: 再変換リクエストです。
+const IMR_RECONVERTSTRING: i64u = 0x0004
+/// WM_IME_REQUEST: 再変換確定通知です。
+const IMR_CONFIRMRECONVERTSTRING: i64u = 0x0005
+/// WM_IME_REQUEST: 文字座標問い合わせです。
+const IMR_QUERYCHARPOSITION: i64u = 0x0006
+/// WM_IME_REQUEST: 周囲文脈の問い合わせです。
+const IMR_DOCUMENTFEED: i64u = 0x0007
 
 /// 前方削除キー（Delete）の共通キーコードです。
 const FORWARD_DELETE: i64 = 117
@@ -40,8 +56,31 @@ private const VK_RIGHT: i32 = 0x27
 private const VK_DOWN: i32 = 0x28
 private const VK_DELETE: i32 = 0x2e
 private const LOGFONT_BYTES: i64 = 92
+private const RECONVERT_HDR_BYTES: i64 = 32
+private const CHARPOS_BYTES: i64 = 36
 private const FW_NORMAL: i32 = 400
 private const DEFAULT_CHARSET: ubyte = 1
+
+@c_layout
+private record ImeCharPosition {
+    dw_size: i32u,
+    dw_char_pos: i32u,
+    pt: Win32.Point,
+    c_line_height: i32u,
+    rc_document: Win32.Rect,
+}
+
+@c_layout
+private record ReconvertString {
+    dw_size: i32u,
+    dw_version: i32u,
+    dw_str_len: i32u,
+    dw_str_offset: i32u,
+    dw_comp_str_len: i32u,
+    dw_comp_str_offset: i32u,
+    dw_target_str_len: i32u,
+    dw_target_str_offset: i32u,
+}
 
 @c_layout
 private record CandidateForm {
@@ -67,6 +106,31 @@ private extern "ImmGetCompositionStringW" def c_imm_get_len :: i64u -> i32u -> i
 @link("imm32")
 @count(3, none)
 private extern "ImmGetCompositionStringW" def c_imm_get_buf :: i64u -> i32u -> ref mut [i16u] -> i32u -> i32
+
+@trusted
+@link("imm32")
+@count(3, none)
+private extern "ImmGetCompositionStringW" def c_imm_get_bytes :: i64u -> i32u -> ref mut [ubyte] -> i32u -> i32
+
+@trusted
+@link("imm32")
+private extern "ImmAssociateContext" def c_imm_assoc_ctx :: i64u -> i64u -> i64u
+
+@trusted
+private extern "memcpy" def c_read_charpos :: ref mut ImeCharPosition -> i64u -> i64u -> i64u
+
+@trusted
+private extern "memcpy" def c_write_charpos :: i64u -> ref ImeCharPosition -> i64u -> i64u
+
+@trusted
+private extern "memcpy" def c_read_reconvert :: ref mut ReconvertString -> i64u -> i64u -> i64u
+
+@trusted
+private extern "memcpy" def c_write_reconvert :: i64u -> ref ReconvertString -> i64u -> i64u
+
+@trusted
+@count(2, none)
+private extern "memcpy" def c_write_u16s :: i64u -> ref [i16u] -> i64u -> i64u
 
 @trusted
 @link("imm32")
@@ -115,7 +179,44 @@ private pure def apply_result :: i64 -> Maybe<string> -> own ImeState -> (ImeSta
             (next, Maybe.Some committed)
         | Maybe.None -> (state, Maybe.None)
 
-private pure def apply_marked :: i64 -> Maybe<string> -> i64 -> own ImeState -> ImeState = \flags comp_opt cursor state ->
+/// 属性バイト列から注目文節の UTF-16 相対開始位置と長さを抽出します。
+pure def clause_range :: ref [ubyte] -> i64 -> ref string -> (i64 * i64) = \attrs cursor text ->
+    let len = text.length
+    let limit = if attrs.length < len then attrs.length else len
+    let mut start = -1
+    let mut stop = -1
+    let mut done = false
+    for i in 0 ..< limit do
+        let is_target = attrs[i] == ATTR_TARGET_CONVERTED || attrs[i] == ATTR_TARGET_NOTCONVERTED
+        if not done && is_target then
+            if start < 0 then start = i else ()
+            stop = i + 1
+        elif start >= 0 then
+            done = true
+        else
+            ()
+    if start < 0 then
+        (Int.clamp cursor 0 len, 0)
+    else
+        let lo = ImeState.boundary start text
+        let hi = ImeState.boundary stop text
+        (lo, if hi > lo then hi - lo else 0)
+
+private pure def comp_selection :: ref [ubyte] -> i64 -> ref string -> ref ImeState -> (i64 * i64) = \attrs cursor comp state ->
+    if attrs.length > 0 then
+        clause_range attrs cursor comp
+    else
+        match state.marked with
+        | Maybe.Some (mloc, mlen) ->
+            if state.selected_len > 0 && ImeState.slice mloc (mloc + mlen) state.buffer == deref comp then
+                let lo = Int.clamp (state.selected_loc - mloc) 0 comp.length
+                let len = Int.clamp state.selected_len 0 (comp.length - lo)
+                (lo, len)
+            else
+                clause_range attrs cursor comp
+        | Maybe.None -> clause_range attrs cursor comp
+
+private pure def apply_marked :: i64 -> Maybe<string> -> i64 -> ref [ubyte] -> own ImeState -> ImeState = \flags comp_opt cursor attrs state ->
     if (flags & (GCS_COMPSTR as i64)) != 0 then
         match comp_opt with
         | Maybe.Some comp ->
@@ -123,27 +224,54 @@ private pure def apply_marked :: i64 -> Maybe<string> -> i64 -> own ImeState -> 
                 ImeState.mark "" 0 0 ImeState.NOT_FOUND 0 state
             else
                 let pos = if cursor < 0 then comp.length else Int.clamp cursor 0 comp.length
-                ImeState.mark $"{comp}" pos 0 ImeState.NOT_FOUND 0 state
+                let (sel_loc, sel_len) = comp_selection attrs pos comp state
+                ImeState.mark $"{comp}" sel_loc sel_len ImeState.NOT_FOUND 0 state
+        | Maybe.None -> state
+    elif (flags & (GCS_COMPATTR as i64)) != 0 then
+        match state.marked with
+        | Maybe.Some (mloc, mlen) ->
+            if mlen <= 0 then
+                state
+            else
+                let comp = ImeState.slice mloc (mloc + mlen) state.buffer
+                let cur_rel = Int.clamp (state.selected_loc - mloc) 0 mlen
+                let pos =
+                    if (flags & (GCS_CURSORPOS as i64)) != 0 && cursor >= 0 then
+                        Int.clamp cursor 0 mlen
+                    else
+                        cur_rel
+                let (sel_loc, sel_len) = clause_range attrs pos comp
+                let lo = ImeState.boundary (mloc + sel_loc) state.buffer
+                let hi = ImeState.boundary (mloc + sel_loc + sel_len) state.buffer
+                { state with selected_loc = lo, selected_len = if hi > lo then hi - lo else 0, anchor = -1, trailing = false }
         | Maybe.None -> state
     elif (flags & (GCS_CURSORPOS as i64)) != 0 && cursor >= 0 then
         match state.marked with
         | Maybe.Some (mloc, mlen) ->
-            let pos = Int.clamp cursor 0 mlen
-            let target = ImeState.boundary (mloc + pos) state.buffer
-            { state with selected_loc = target, selected_len = 0, anchor = -1, trailing = false }
+            if state.selected_len > 0 then
+                state
+            else
+                let pos = Int.clamp cursor 0 mlen
+                let target = ImeState.boundary (mloc + pos) state.buffer
+                { state with selected_loc = target, selected_len = 0, anchor = -1, trailing = false }
         | Maybe.None -> state
     else
         state
 
-/// IMM32 コンポジション通知（lParam と文字列）を ImeState へ適用します。
-pure def apply_comp :: i64 -> Maybe<string> -> Maybe<string> -> i64 -> own ImeState -> (ImeState * Maybe<string>) = \flags result_opt comp_opt cursor state ->
+/// 属性バイト列を含む IMM32 コンポジション通知を ImeState へ適用します。
+pure def apply_comp_attrs :: i64 -> Maybe<string> -> Maybe<string> -> i64 -> ref [ubyte] -> own ImeState -> (ImeState * Maybe<string>) = \flags result_opt comp_opt cursor attrs state ->
     if state.focused_id == "" then
         (state, Maybe.None)
     elif flags == 0 then
         (ImeState.mark "" 0 0 ImeState.NOT_FOUND 0 state, Maybe.None)
     else
         let (after_res, committed_opt) = apply_result flags result_opt state
-        (apply_marked flags comp_opt cursor after_res, committed_opt)
+        (apply_marked flags comp_opt cursor attrs after_res, committed_opt)
+
+/// IMM32 コンポジション通知（lParam と文字列）を ImeState へ適用します。
+pure def apply_comp :: i64 -> Maybe<string> -> Maybe<string> -> i64 -> own ImeState -> (ImeState * Maybe<string>) = \flags result_opt comp_opt cursor state ->
+    let empty: [ubyte] = []
+    apply_comp_attrs flags result_opt comp_opt cursor empty state
 
 private pure def candidate_form :: f64 -> Geom.Bounds -> CandidateForm = \scale rect ->
     let left = (Math.floor (Win32.to_physical scale rect.origin.x)) as i32
@@ -173,14 +301,24 @@ private def read_string :: i64u -> i32u -> Maybe<string> = \himc flag ->
             let trimmed = Array.init (Int.clamp len 0 units.length) (\i -> units[i])
             Maybe.Some (String.of_u16 trimmed)
 
-/// WM_IME_COMPOSITION 受信時に確定文字列・未確定文字列・キャレット位置を取得します。
-def read_comp :: i64u -> i64 -> (Maybe<string> * Maybe<string> * i64) = \hwnd l_param ->
+private def read_bytes :: i64u -> i32u -> [ubyte] = \himc flag ->
+    let bytes = c_imm_get_len himc flag 0 0
+    if bytes <= 0 then
+        []
+    else
+        let mut buf = Array.init (bytes as i64) (\_ -> 0uy)
+        let got = c_imm_get_bytes himc flag buf (bytes as i32u)
+        if got <= 0 then []
+        else Array.init (Int.clamp (got as i64) 0 buf.length) (\i -> buf[i])
+
+/// WM_IME_COMPOSITION 受信時に確定文字列・未確定文字列・キャレット位置・属性列を取得します。
+def read_comp :: i64u -> i64 -> (Maybe<string> * Maybe<string> * i64 * [ubyte]) = \hwnd l_param ->
     if hwnd == 0 || l_param == 0 then
-        (Maybe.None, Maybe.None, -1)
+        (Maybe.None, Maybe.None, -1, [])
     else
         let himc = c_imm_get_ctx hwnd
         if himc == 0 then
-            (Maybe.None, Maybe.None, -1)
+            (Maybe.None, Maybe.None, -1, [])
         else
             let res_opt =
                 if (l_param & (GCS_RESULTSTR as i64)) != 0 then read_string himc GCS_RESULTSTR else Maybe.None
@@ -188,8 +326,242 @@ def read_comp :: i64u -> i64 -> (Maybe<string> * Maybe<string> * i64) = \hwnd l_
                 if (l_param & (GCS_COMPSTR as i64)) != 0 then read_string himc GCS_COMPSTR else Maybe.None
             let cursor =
                 if (l_param & (GCS_CURSORPOS as i64)) != 0 then c_imm_get_len himc GCS_CURSORPOS 0 0 as i64 else -1
+            let attrs =
+                if (l_param & (GCS_COMPATTR as i64 | GCS_COMPSTR as i64 | GCS_CURSORPOS as i64)) != 0 then
+                    read_bytes himc GCS_COMPATTR
+                else
+                    []
             let _ = c_imm_release_ctx hwnd himc
-            (res_opt, comp_opt, cursor)
+            (res_opt, comp_opt, cursor, attrs)
+
+/// 指定 HWND の現在の HIMC ハンドルを返します。
+def get_context :: i64u -> i64u = \hwnd ->
+    if hwnd == 0 then
+        0
+    else
+        let himc = c_imm_get_ctx hwnd
+        if himc != 0 then
+            let _ = c_imm_release_ctx hwnd himc
+        else
+            ()
+        himc
+
+/// 指定 HWND へ HIMC ハンドルを関連付け、以前のハンドルを返します。
+def associate :: i64u -> i64u -> i64u = \hwnd himc ->
+    if hwnd == 0 then 0 else c_imm_assoc_ctx hwnd himc
+
+private pure def is_ws :: i16u -> bool = \u ->
+    u == 0x0020 || u == 0x0009 || u == 0x3000
+
+/// IMR_RECONVERTSTRING 向けの行先頭・現在行テキスト・対象範囲（行内相対開始・長さ）を返します。
+pure def reconvert_context :: ref ImeState -> (i64 * string * i64 * i64) = \state ->
+    let len = state.buffer.length
+    let (raw_lo, raw_hi) =
+        if state.selected_len > 0 then
+            let s0 = Int.clamp state.selected_loc 0 len
+            let s1 = Int.clamp (s0 + state.selected_len) s0 len
+            (s0, s1)
+        else
+            let pos = Int.clamp (ImeState.caret state) 0 len
+            let (ls0, le0) = ImeState.line_bounds pos state.buffer
+            let mut lo = pos
+            let mut hi = pos
+            while lo > ls0 && not (is_ws state.buffer[lo - 1]) do lo -= 1
+            while hi < le0 && not (is_ws state.buffer[hi]) do hi += 1
+            (lo, hi)
+    let alo = ImeState.boundary raw_lo state.buffer
+    let ahi = ImeState.boundary raw_hi state.buffer
+    let (ls, _) = ImeState.line_bounds alo state.buffer
+    let (_, le) = ImeState.line_bounds ahi state.buffer
+    let clo = Int.clamp alo ls le
+    let chi = Int.clamp ahi clo le
+    (ls, ImeState.slice ls le state.buffer, clo - ls, chi - clo)
+
+/// IMR_RECONVERTSTRING 向けの現在行テキストと対象範囲（行内相対開始・長さ）を返します。
+pure def reconvert_target :: ref ImeState -> (string * i64 * i64) = \state ->
+    let (_, text, rel_loc, rel_len) = reconvert_context state
+    (text, rel_loc, rel_len)
+
+/// IMR_DOCUMENTFEED 向けの現在行テキスト・コンポジション範囲・注目範囲（行内相対）を返します。
+pure def document_feed_context :: ref ImeState -> (string * i64 * i64 * i64 * i64) = \state ->
+    let len = state.buffer.length
+    match state.marked with
+    | Maybe.Some (mloc, mlen) ->
+        if mlen > 0 then
+            let m_lo = Int.clamp mloc 0 len
+            let m_hi = Int.clamp (m_lo + mlen) m_lo len
+            let (ls, _) = ImeState.line_bounds m_lo state.buffer
+            let (_, le) = ImeState.line_bounds m_hi state.buffer
+            let t_lo = Int.clamp state.selected_loc m_lo m_hi
+            let t_hi = Int.clamp (state.selected_loc + state.selected_len) t_lo m_hi
+            (ImeState.slice ls le state.buffer, m_lo - ls, m_hi - m_lo, t_lo - ls, t_hi - t_lo)
+        else
+            let s_lo = Int.clamp state.selected_loc 0 len
+            let s_hi = Int.clamp (s_lo + state.selected_len) s_lo len
+            let (ls, _) = ImeState.line_bounds s_lo state.buffer
+            let (_, le) = ImeState.line_bounds s_hi state.buffer
+            (ImeState.slice ls le state.buffer, s_lo - ls, s_hi - s_lo, s_lo - ls, s_hi - s_lo)
+    | Maybe.None ->
+        let s_lo = Int.clamp state.selected_loc 0 len
+        let s_hi = Int.clamp (s_lo + state.selected_len) s_lo len
+        let (ls, _) = ImeState.line_bounds s_lo state.buffer
+        let (_, le) = ImeState.line_bounds s_hi state.buffer
+        (ImeState.slice ls le state.buffer, s_lo - ls, s_hi - s_lo, s_lo - ls, s_hi - s_lo)
+
+/// IMR_DOCUMENTFEED 向けの現在行テキストとコンポジション範囲を返します。
+pure def document_feed_target :: ref ImeState -> (string * i64 * i64) = \state ->
+    let (text, comp_loc, comp_len, _, _) = document_feed_context state
+    (text, comp_loc, comp_len)
+
+private pure def u32_byte :: i32u -> i64 -> ubyte = \v shift ->
+    ((v >>> (shift as i32u)) & 0xff) as ubyte
+
+/// コンポジション範囲と注目範囲を個別に指定して RECONVERTSTRING バイト列を生成します。
+pure def reconvert_bytes_spans :: i64 -> i64 -> i64 -> i64 -> ref string -> ([ubyte] * i64) = \comp_loc comp_len target_loc target_len text ->
+    let str_len = text.length
+    let cloc = Int.clamp comp_loc 0 str_len
+    let clen = Int.clamp comp_len 0 (str_len - cloc)
+    let tloc = Int.clamp target_loc 0 str_len
+    let tlen = Int.clamp target_len 0 (str_len - tloc)
+    let total = RECONVERT_HDR_BYTES + (str_len + 1) * 2
+    let buf = Array.init total (\i ->
+        if i < 4 then u32_byte (total as i32u) (i * 8)
+        elif i < 8 then 0uy
+        elif i < 12 then u32_byte (str_len as i32u) ((i - 8) * 8)
+        elif i < 16 then u32_byte (RECONVERT_HDR_BYTES as i32u) ((i - 12) * 8)
+        elif i < 20 then u32_byte (clen as i32u) ((i - 16) * 8)
+        elif i < 24 then u32_byte ((cloc * 2) as i32u) ((i - 20) * 8)
+        elif i < 28 then u32_byte (tlen as i32u) ((i - 24) * 8)
+        elif i < 32 then u32_byte ((tloc * 2) as i32u) ((i - 28) * 8)
+        elif i < RECONVERT_HDR_BYTES + str_len * 2 then
+            let rel = i - RECONVERT_HDR_BYTES
+            let u = text[rel / 2]
+            if rel % 2 == 0 then (u & 0xff) as ubyte else ((u >>> 8) & 0xff) as ubyte
+        else
+            0uy)
+    (buf, total)
+
+/// RECONVERTSTRING 構造体と UTF-16LE 文字列バイト列を生成します。
+pure def reconvert_bytes :: i64 -> i64 -> ref string -> ([ubyte] * i64) = \comp_loc comp_len text ->
+    reconvert_bytes_spans comp_loc comp_len comp_loc comp_len text
+
+/// コンポジション範囲と注目範囲を個別に指定して RECONVERTSTRING 応答バッファを書き込みます。
+def fill_reconvert_spans :: i64 -> i64 -> i64 -> i64 -> i64 -> ref string -> (i64 * bool) = \l_param comp_loc comp_len target_loc target_len text ->
+    let str_len = text.length
+    let cloc = Int.clamp comp_loc 0 str_len
+    let clen = Int.clamp comp_len 0 (str_len - cloc)
+    let tloc = Int.clamp target_loc 0 str_len
+    let tlen = Int.clamp target_len 0 (str_len - tloc)
+    let req = RECONVERT_HDR_BYTES + (str_len + 1) * 2
+    if l_param == 0 then
+        (req, false)
+    else
+        let mut cur = ReconvertString {
+            dw_size: 0,
+            dw_version: 0,
+            dw_str_len: 0,
+            dw_str_offset: 0,
+            dw_comp_str_len: 0,
+            dw_comp_str_offset: 0,
+            dw_target_str_len: 0,
+            dw_target_str_offset: 0,
+        }
+        let _ = c_read_reconvert cur (l_param as i64u) (RECONVERT_HDR_BYTES as i64u)
+        if cur.dw_size == 0 then
+            (req, false)
+        elif (cur.dw_size as i64) < req then
+            (0, false)
+        else
+            let hdr = ReconvertString {
+                dw_size: req as i32u,
+                dw_version: 0,
+                dw_str_len: str_len as i32u,
+                dw_str_offset: RECONVERT_HDR_BYTES as i32u,
+                dw_comp_str_len: clen as i32u,
+                dw_comp_str_offset: (cloc * 2) as i32u,
+                dw_target_str_len: tlen as i32u,
+                dw_target_str_offset: (tloc * 2) as i32u,
+            }
+            let _ = c_write_reconvert (l_param as i64u) hdr (RECONVERT_HDR_BYTES as i64u)
+            let units = Array.init (str_len + 1) (\i -> if i < str_len then text[i] else 0us)
+            let _ = c_write_u16s ((l_param as i64u) + (RECONVERT_HDR_BYTES as i64u)) units (((str_len + 1) * 2) as i64u)
+            (req, true)
+
+/// IMR_RECONVERTSTRING / IMR_DOCUMENTFEED の応答バッファを書き込み、必要バイト数と書き込み有無を返します。
+def fill_reconvert :: i64 -> i64 -> i64 -> ref string -> (i64 * bool) = \l_param comp_loc comp_len text ->
+    fill_reconvert_spans l_param comp_loc comp_len comp_loc comp_len text
+
+/// IMR_DOCUMENTFEED 応答バッファを書き込み、必要バイト数を返します。
+def write_document_feed :: i64 -> i64 -> i64 -> i64 -> i64 -> ref string -> i64 = \l_param comp_loc comp_len target_loc target_len text ->
+    let (bytes, _) = fill_reconvert_spans l_param comp_loc comp_len target_loc target_len text
+    bytes
+
+/// IMR_CONFIRMRECONVERTSTRING の要求構造体を検証し、行内相対の置換範囲（UTF-16 開始位置・長さ）を返します。
+def reconvert_span :: i64 -> i64 -> Maybe<(i64 * i64)> = \max_len l_param ->
+    if l_param == 0 then
+        Maybe.None
+    else
+        let mut hdr = ReconvertString {
+            dw_size: 0,
+            dw_version: 0,
+            dw_str_len: 0,
+            dw_str_offset: 0,
+            dw_comp_str_len: 0,
+            dw_comp_str_offset: 0,
+            dw_target_str_len: 0,
+            dw_target_str_offset: 0,
+        }
+        let _ = c_read_reconvert hdr (l_param as i64u) (RECONVERT_HDR_BYTES as i64u)
+        let str_len = hdr.dw_str_len as i64
+        let cloc = (hdr.dw_comp_str_offset as i64) / 2
+        let clen = hdr.dw_comp_str_len as i64
+        let ok = hdr.dw_str_offset >= (RECONVERT_HDR_BYTES as i32u)
+            && (hdr.dw_comp_str_offset % 2) == 0
+            && str_len <= max_len
+            && cloc + clen <= str_len
+        if ok then Maybe.Some (cloc, clen) else Maybe.None
+
+/// IMR_QUERYCHARPOSITION 構造体の dwCharPos を読み取ります。
+def read_char_pos :: i64 -> i64 = \l_param ->
+    if l_param == 0 then
+        0
+    else
+        let mut cp = ImeCharPosition {
+            dw_size: 0,
+            dw_char_pos: 0,
+            pt: Win32.Point { x: 0, y: 0 },
+            c_line_height: 0,
+            rc_document: Win32.Rect { left: 0, top: 0, right: 0, bottom: 0 },
+        }
+        let _ = c_read_charpos cp (l_param as i64u) (CHARPOS_BYTES as i64u)
+        cp.dw_char_pos as i64
+
+/// IMR_QUERYCHARPOSITION 構造体へスクリーン座標・行高・クライアント矩形を書き込みます。
+def write_char_pos :: i64u -> i64 -> f64 -> Geom.Bounds -> i64 = \hwnd l_param scale rect ->
+    if hwnd == 0 || l_param == 0 then
+        0
+    else
+        let mut cp = ImeCharPosition {
+            dw_size: 0,
+            dw_char_pos: 0,
+            pt: Win32.Point { x: 0, y: 0 },
+            c_line_height: 0,
+            rc_document: Win32.Rect { left: 0, top: 0, right: 0, bottom: 0 },
+        }
+        let _ = c_read_charpos cp (l_param as i64u) (CHARPOS_BYTES as i64u)
+        let px = (Math.floor (Win32.to_physical scale rect.origin.x)) as i32
+        let py = (Math.floor (Win32.to_physical scale rect.origin.y)) as i32
+        let (sx, sy) = Win32.client_to_screen hwnd px py
+        let lh = (Math.ceil (Win32.to_physical scale rect.size.height)) as i32u
+        let updated = ImeCharPosition {
+            dw_size: CHARPOS_BYTES as i32u,
+            dw_char_pos: cp.dw_char_pos,
+            pt: Win32.Point { x: sx, y: sy },
+            c_line_height: lh,
+            rc_document: Win32.client_screen_rect hwnd,
+        }
+        let _ = c_write_charpos (l_param as i64u) updated (CHARPOS_BYTES as i64u)
+        1
 
 private pure def logfont_bytes :: f64 -> ref string -> [ubyte] = \px_height face ->
     let mut buf = Array.init LOGFONT_BYTES (\_ -> 0uy)
@@ -215,8 +587,8 @@ private pure def logfont_bytes :: f64 -> ref string -> [ubyte] = \px_height face
             ()
     buf
 
-/// IMM32 候補ウィンドウの除外矩形およびコンポジションフォントを更新します。
-def update_candidate :: i64u -> f64 -> f64 -> Geom.Bounds -> unit = \hwnd scale font_size rect ->
+/// 指定したフォントファミリ名で IMM32 候補ウィンドウとコンポジションフォントを更新します。
+def update_candidate_font :: i64u -> f64 -> f64 -> ref string -> Geom.Bounds -> unit = \hwnd scale font_size face rect ->
     if hwnd == 0 then
         ()
     else
@@ -226,10 +598,14 @@ def update_candidate :: i64u -> f64 -> f64 -> Geom.Bounds -> unit = \hwnd scale 
         else
             let form = candidate_form scale rect
             let _ = c_imm_set_cand himc form
-            let face = TextSystem.ui_font ()
             let lf = logfont_bytes (Win32.to_physical scale font_size) face
             let _ = c_imm_set_font himc lf
             let _ = c_imm_release_ctx hwnd himc
+
+/// IMM32 候補ウィンドウの除外矩形およびコンポジションフォントを更新します。
+def update_candidate :: i64u -> f64 -> f64 -> Geom.Bounds -> unit = \hwnd scale font_size rect ->
+    let face = TextSystem.ui_font ()
+    update_candidate_font hwnd scale font_size face rect
 
 /// 進行中の IMM32 コンポジションをキャンセルします。
 def cancel :: i64u -> unit = \hwnd ->
@@ -282,3 +658,45 @@ test "WindowsIme computes DPI-scaled client candidate rect" =
     let f2 = candidate_form 1.5 (Geom.bounds 10.0 20.0 30.0 18.0)
     assert (f2.pt_pos == Win32.Point { x: 15, y: 57 })
     assert (f2.rc_area == Win32.Rect { left: 15, top: 30, right: 60, bottom: 57 })
+
+test "WindowsIme extracts target clause range and builds RECONVERTSTRING bytes" =
+    let comp = "とうきょうえき"
+    let attrs: [ubyte] = [2, 2, 1, 1, 1, 0, 0]
+    assert (clause_range attrs 0 comp == (2, 3))
+    let state0 = ImeState.empty() |> ImeState.focus "in" ""
+    let (s1, _) = apply_comp_attrs (GCS_COMPSTR as i64 | GCS_COMPATTR as i64) Maybe.None (Maybe.Some $"{comp}") 0 attrs state0
+    assert (s1.marked == Maybe.Some (0, 7) && s1.selected_loc == 2 && s1.selected_len == 3)
+    let shifted_attrs: [ubyte] = [2, 2, 2, 2, 2, 1, 1]
+    let (s1_shift, _) = apply_comp_attrs (GCS_COMPATTR as i64 | GCS_CURSORPOS as i64) Maybe.None Maybe.None 5 shifted_attrs s1
+    assert (s1_shift.marked == Maybe.Some (0, 7) && s1_shift.selected_loc == 5 && s1_shift.selected_len == 2)
+    let fallback_attrs: [ubyte] = [0, 0, 0]
+    assert (clause_range fallback_attrs 2 "abc" == (2, 0))
+
+    let s2 = ImeState.empty() |> ImeState.focus "in" "hello world" |> ImeState.move 7 false
+    let (tok_line, tok_loc, tok_len) = reconvert_target s2
+    assert (tok_line == "hello world" && tok_loc == 6 && tok_len == 5)
+    let (bytes, total) = reconvert_bytes tok_loc tok_len tok_line
+    assert (total == 32 + 12 * 2 && bytes.length == total)
+    assert (bytes[12] == 32 && bytes[16] == 5 && bytes[20] == 12 && bytes[24] == 5 && bytes[28] == 12)
+    let (feed_line, feed_loc, feed_len) = document_feed_target s2
+    assert (feed_line == "hello world" && feed_loc == 7 && feed_len == 0)
+
+    let comb = String.of_u16 [0x0020, 0x0301, 0x0061, 0x0062, 0x0063]
+    let comb_s = ImeState.empty() |> ImeState.focus "in" $"{comb}" |> ImeState.move 5 false
+    let (cls, ctext, cloc, clen) = reconvert_context comb_s
+    assert (cls == 0 && ctext == comb && cloc == 0 && clen == 5)
+
+    let marked_s = ImeState.empty() |> ImeState.focus "in" "前" |> ImeState.move 1 false |> ImeState.mark "とうきょうえ" 2 0 ImeState.NOT_FOUND 0
+    let (df_text, df_cloc, df_clen, df_tloc, df_tlen) = document_feed_context marked_s
+    assert (df_text == "前とうきょうえ" && df_cloc == 1 && df_clen == 6 && df_tloc == 3 && df_tlen == 0)
+    let (df_bytes, _) = reconvert_bytes_spans df_cloc df_clen df_tloc df_tlen df_text
+    assert (df_bytes[16] == 6 && df_bytes[20] == 2 && df_bytes[24] == 0 && df_bytes[28] == 6)
+
+    let abc_attrs: [ubyte] = [1, 1, 0]
+    let abc0 = ImeState.empty() |> ImeState.focus "in" ""
+    let (abc1, _) = apply_comp_attrs (GCS_COMPSTR as i64 | GCS_COMPATTR as i64) Maybe.None (Maybe.Some "abc") 0 abc_attrs abc0
+    assert (abc1.selected_loc == 0 && abc1.selected_len == 2)
+    let (abc_keep_str, _) = apply_comp (GCS_COMPSTR as i64) Maybe.None (Maybe.Some "abc") 3 abc1
+    assert (abc_keep_str.selected_loc == 0 && abc_keep_str.selected_len == 2)
+    let (abc_keep_cur, _) = apply_comp (GCS_CURSORPOS as i64) Maybe.None Maybe.None 3 abc_keep_str
+    assert (abc_keep_cur.selected_loc == 0 && abc_keep_cur.selected_len == 2)
