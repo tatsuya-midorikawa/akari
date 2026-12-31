@@ -63,6 +63,11 @@ private const SW_SHOW: i32 = 5
 private const SW_HIDE: i32 = 0
 private const PM_REMOVE: i32u = 1
 private const SPI_GETCLIENTAREAANIMATION: i32u = 0x1042
+private const SPI_GETNONCLIENTMETRICS: i32u = 0x0029
+private const NCM_SIZE: i64 = 504
+private const NCM_MSG_FACE_OFF: i64 = 436
+private const LF_FACESIZE: i64 = 32
+private const LOCALE_NAME_MAX: i64 = 85
 private const IDC_ARROW: i64u = 32512
 private const DPI_AWARENESS_PER_MONITOR_V2: i64 = -4
 private const LINE_PX: f64 = 48.0
@@ -271,6 +276,16 @@ private extern "GetKeyState" def c_get_key_state :: i32 -> i16
 @trusted
 @link("user32")
 private extern "SystemParametersInfoW" def c_sys_param_bool :: i32u -> i32u -> ref mut i32 -> i32u -> i32
+
+@trusted
+@link("user32")
+@count(3, none)
+private extern "SystemParametersInfoForDpi" def c_sys_param_dpi :: i32u -> i32u -> ref mut [ubyte] -> i32u -> i32u -> i32
+
+@trusted
+@link("kernel32")
+@count(1, none)
+private extern "GetUserDefaultLocaleName" def c_locale_name :: ref mut [i16u] -> i32 -> i32
 
 @trusted
 @link("shlwapi")
@@ -517,6 +532,49 @@ def reduced_motion :: unit -> bool = \() ->
         enabled == 0
     else
         false
+
+private pure def decode_utf16_at :: i64 -> i64 -> ref [ubyte] -> string = \offset max_units buf ->
+    let mut units: Vec<i16u> = Vec.with_cap max_units
+    let mut done = false
+    for i in 0 ..< max_units do
+        if not done then
+            let p = offset + i * 2
+            let u = ((buf[p] as i32u) | ((buf[p + 1] as i32u) <<< 8)) as i16u
+            if u == 0 then done = true else Vec.push u units
+        else
+            ()
+    String.of_u16 (Vec.to_array units)
+
+/// 現在のユーザーの BCP 47 ロケール名を返します。取得失敗時は "en-us" を返します。
+def locale_name :: unit -> string = \() ->
+    let mut buf = Array.init LOCALE_NAME_MAX (\_ -> 0us)
+    let n = c_locale_name buf (LOCALE_NAME_MAX as i32)
+    if n <= 1 then
+        "en-us"
+    else
+        let limit = Int.clamp ((n as i64) - 1) 0 LOCALE_NAME_MAX
+        let mut units: Vec<i16u> = Vec.with_cap limit
+        let mut done = false
+        for i in 0 ..< limit do
+            if not done then
+                if buf[i] == 0 then done = true else Vec.push buf[i] units
+            else
+                ()
+        let name = String.of_u16 (Vec.to_array units)
+        if name.length > 0 then name else "en-us"
+
+/// NONCLIENTMETRICSW からシステム UI メッセージフォントのファミリ名を返します。
+def message_font :: unit -> string = \() ->
+    let mut buf = Array.init NCM_SIZE (\_ -> 0uy)
+    let sz = NCM_SIZE as i32u
+    buf[0] = (sz & 0xff) as ubyte
+    buf[1] = ((sz >>> 8) & 0xff) as ubyte
+    buf[2] = ((sz >>> 16) & 0xff) as ubyte
+    buf[3] = ((sz >>> 24) & 0xff) as ubyte
+    if c_sys_param_dpi SPI_GETNONCLIENTMETRICS sz buf 0 (BASE_DPI as i32u) == 0 then
+        ""
+    else
+        decode_utf16_at NCM_MSG_FACE_OFF LF_FACESIZE buf
 
 /// HWND へポストするメインスレッド配送スケジューラを生成します。
 def scheduler :: i64u -> Scheduler = \hwnd ->

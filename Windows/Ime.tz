@@ -191,7 +191,7 @@ def read_comp :: i64u -> i64 -> (Maybe<string> * Maybe<string> * i64) = \hwnd l_
             let _ = c_imm_release_ctx hwnd himc
             (res_opt, comp_opt, cursor)
 
-private pure def logfont_bytes :: f64 -> [ubyte] = \px_height ->
+private pure def logfont_bytes :: f64 -> ref string -> [ubyte] = \px_height face ->
     let mut buf = Array.init LOGFONT_BYTES (\_ -> 0uy)
     let h = (- ((Math.round (if px_height < 1.0 then 16.0 else px_height)) as i32)) as i32u
     buf[0] = (h & 0xff) as ubyte
@@ -204,7 +204,6 @@ private pure def logfont_bytes :: f64 -> [ubyte] = \px_height ->
     buf[18] = ((w >>> 16) & 0xff) as ubyte
     buf[19] = ((w >>> 24) & 0xff) as ubyte
     buf[23] = DEFAULT_CHARSET
-    let face = "Yu Gothic UI"
     let base = 28
     for i in 0 ..< face.length do
         let off = base + i * 2
@@ -227,7 +226,8 @@ def update_candidate :: i64u -> f64 -> f64 -> Geom.Bounds -> unit = \hwnd scale 
         else
             let form = candidate_form scale rect
             let _ = c_imm_set_cand himc form
-            let lf = logfont_bytes (Win32.to_physical scale font_size)
+            let face = TextSystem.ui_font ()
+            let lf = logfont_bytes (Win32.to_physical scale font_size) face
             let _ = c_imm_set_font himc lf
             let _ = c_imm_release_ctx hwnd himc
 
