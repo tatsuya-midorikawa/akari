@@ -120,6 +120,43 @@ const DOWN: i64 = 125
 /// macOS の上矢印キーコードです。
 const UP: i64 = 126
 
+/// Insert キーの共通キーコードです。
+const INSERT: i64 = 114
+/// Home キーの共通キーコードです。
+const HOME: i64 = 115
+/// Page Up キーの共通キーコードです。
+const PAGE_UP: i64 = 116
+/// 前方削除（Delete）キーの共通キーコードです。
+const DELETE: i64 = 117
+/// End キーの共通キーコードです。
+const END: i64 = 119
+/// Page Down キーの共通キーコードです。
+const PAGE_DOWN: i64 = 121
+/// F1 キーの共通キーコードです。
+const F1: i64 = 122
+/// F2 キーの共通キーコードです。
+const F2: i64 = 120
+/// F3 キーの共通キーコードです。
+const F3: i64 = 99
+/// F4 キーの共通キーコードです。
+const F4: i64 = 118
+/// F5 キーの共通キーコードです。
+const F5: i64 = 96
+/// F6 キーの共通キーコードです。
+const F6: i64 = 97
+/// F7 キーの共通キーコードです。
+const F7: i64 = 98
+/// F8 キーの共通キーコードです。
+const F8: i64 = 100
+/// F9 キーの共通キーコードです。
+const F9: i64 = 101
+/// F10 キーの共通キーコードです。
+const F10: i64 = 109
+/// F11 キーの共通キーコードです。
+const F11: i64 = 103
+/// F12 キーの共通キーコードです。
+const F12: i64 = 111
+
 /// 修飾なしのキーを構築します。
 pure def key :: i64 -> Key = \code ->
     Key { code: code, cmd: false, ctrl: false, alt: false, shift: false }
