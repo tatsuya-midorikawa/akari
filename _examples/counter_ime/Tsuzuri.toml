@@ -1,6 +1,6 @@
 [package]
 name = "counter-ime"
-version = "0.1.0"
+version = "2026.1231.1"
 namespace = "CounterIme"
 
 [dependencies]

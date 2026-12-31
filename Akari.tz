@@ -1,7 +1,7 @@
 namespace Akari
 
 /// フレームワークのバージョン文字列を返します。
-pure def version :: string = "0.1.0"
+pure def version :: string = "2026.1231.1"
 
 /// ウィンドウの構成オプションを保持します。
 record WindowOptions {
@@ -81,3 +81,6 @@ def run_effect :: Send<'msg> => WindowOptions -> own Owned.Function<('fx * ref E
 @cfg(os = "linux")
 def run_effect :: Send<'msg> => WindowOptions -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Program<'state, 'msg, 'fx> -> i32 = \opts fx_fn prog ->
     Akari::Linux::WindowApp.run_effect opts fx_fn prog
+
+test "version format" =
+    assert (version() == "2026.1231.1")
