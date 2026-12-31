@@ -14,6 +14,8 @@ const WM_DESTROY: i32u = 0x0002
 const WM_SIZE: i32u = 0x0005
 /// 再描画要求メッセージです。
 const WM_PAINT: i32u = 0x000f
+/// ウィンドウ背景消去要求メッセージです。
+const WM_ERASEBKGND: i32u = 0x0014
 /// ウィンドウ終了要求メッセージです。
 const WM_CLOSE: i32u = 0x0010
 /// システム設定変更通知メッセージです。
@@ -61,6 +63,8 @@ const WS_THICKFRAME: i32u = 0x00040000
 const WS_MAXIMIZEBOX: i32u = 0x00010000
 /// 枠なしポップアップウィンドウスタイルです。
 const WS_POPUP: i32u = 0x80000000
+/// WM_SIZE の最小化通知 wParam 値です。
+const SIZE_MINIMIZED: i64u = 1
 /// 既定のウィンドウ位置・寸法を指定する値です。
 const CW_USEDEFAULT: i32 = -2147483648
 
@@ -480,6 +484,14 @@ def destroy :: i64u -> unit = \hwnd ->
 def show :: i64u -> bool -> unit = \hwnd visible ->
     let _ = c_show_window hwnd (if visible then SW_SHOW else SW_HIDE)
     let _ = c_update_window hwnd
+
+/// クランプを行わずクライアント領域の実寸（物理ピクセル）を返します。
+def raw_client_size :: i64u -> (i64 * i64) = \hwnd ->
+    let mut rc = Rect { left: 0, top: 0, right: 0, bottom: 0 }
+    if c_client_rect hwnd rc != 0 then
+        ((rc.right - rc.left) as i64, (rc.bottom - rc.top) as i64)
+    else
+        (0, 0)
 
 /// ウィンドウのクライアント領域サイズ（物理ピクセル）を返します。
 def client_size :: i64u -> (i64 * i64) = \hwnd ->

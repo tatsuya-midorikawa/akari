@@ -6,6 +6,9 @@ private const DXGI_FORMAT_B8G8R8A8_UNORM: i32u = 87
 private const DXGI_USAGE_RENDER_TARGET_OUTPUT: i32u = 0x20
 private const DXGI_SCALING_STRETCH: i32u = 0
 private const DXGI_SWAP_EFFECT_DISCARD: i32u = 0
+private const DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL: i32u = 3
+private const DXGI_SWAP_EFFECT_FLIP_DISCARD: i32u = 4
+private const DXGI_PRESENT_TEST: i32u = 1
 private const DXGI_ALPHA_MODE_UNSPECIFIED: i32u = 0
 private const D3D_DRIVER_TYPE_HARDWARE: i32u = 1
 private const D3D_DRIVER_TYPE_WARP: i32u = 5
@@ -43,13 +46,32 @@ private const EFFECT_FLOATS: i64 = 20
 private const VP_CB_BYTES: i32u = 16
 private const ATLAS_DIM: i64 = 1024
 private const DXGI_STATUS_OCCLUDED: i32 = 0x087a0001
+private const DXGI_ERROR_DEVICE_REMOVED: i32 = -2005270523
+private const DXGI_ERROR_DEVICE_HUNG: i32 = -2005270522
+private const DXGI_ERROR_DEVICE_RESET: i32 = -2005270521
+private const DXGI_ERROR_DRIVER_INTERNAL_ERROR: i32 = -2005270496
 
 /// SwapChain1::Present の結果状態です。
 union SwapStatus =
     | Presented
     | Occluded
+    | DeviceLost
     | Failed
     deriving (Eq, Display)
+
+/// HRESULT が GPU デバイスロストを示すかを返します。
+pure def is_device_lost :: i32 -> bool = \hr ->
+    hr == DXGI_ERROR_DEVICE_REMOVED
+        || hr == DXGI_ERROR_DEVICE_HUNG
+        || hr == DXGI_ERROR_DEVICE_RESET
+        || hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR
+
+/// Present の HRESULT と GetDeviceRemovedReason から SwapStatus を分類します。
+pure def classify_present :: i32 -> i32 -> SwapStatus = \hr removed ->
+    if removed != 0 || is_device_lost hr then SwapStatus.DeviceLost
+    elif hr == DXGI_STATUS_OCCLUDED then SwapStatus.Occluded
+    elif hr < 0 then SwapStatus.Failed
+    else SwapStatus.Presented
 
 /// Direct3D 11 バッファ記述構造体です。
 @c_layout
@@ -416,6 +438,67 @@ extern interface ID3D11DeviceContext : ID3D11DeviceChild "c0bfa96c-e089-44fb-8ea
     copy_structure_count :: i64u -> i32u -> i64u -> unit
     @count(2, none)
     clear_rtv :: ref ID3D11RenderTargetView -> ref [f32] -> unit
+    s51 :: i64u -> unit
+    s52 :: i64u -> unit
+    s53 :: i64u -> unit
+    s54 :: i64u -> unit
+    s55 :: i64u -> unit
+    s56 :: i64u -> unit
+    s57 :: i64u -> unit
+    s58 :: i64u -> unit
+    s59 :: i64u -> unit
+    s60 :: i64u -> unit
+    s61 :: i64u -> unit
+    s62 :: i64u -> unit
+    s63 :: i64u -> unit
+    s64 :: i64u -> unit
+    s65 :: i64u -> unit
+    s66 :: i64u -> unit
+    s67 :: i64u -> unit
+    s68 :: i64u -> unit
+    s69 :: i64u -> unit
+    s70 :: i64u -> unit
+    s71 :: i64u -> unit
+    s72 :: i64u -> unit
+    s73 :: i64u -> unit
+    s74 :: i64u -> unit
+    s75 :: i64u -> unit
+    s76 :: i64u -> unit
+    s77 :: i64u -> unit
+    s78 :: i64u -> unit
+    s79 :: i64u -> unit
+    s80 :: i64u -> unit
+    s81 :: i64u -> unit
+    s82 :: i64u -> unit
+    s83 :: i64u -> unit
+    s84 :: i64u -> unit
+    s85 :: i64u -> unit
+    s86 :: i64u -> unit
+    s87 :: i64u -> unit
+    s88 :: i64u -> unit
+    s89 :: i64u -> unit
+    s90 :: i64u -> unit
+    s91 :: i64u -> unit
+    s92 :: i64u -> unit
+    s93 :: i64u -> unit
+    s94 :: i64u -> unit
+    s95 :: i64u -> unit
+    s96 :: i64u -> unit
+    s97 :: i64u -> unit
+    s98 :: i64u -> unit
+    s99 :: i64u -> unit
+    s100 :: i64u -> unit
+    s101 :: i64u -> unit
+    s102 :: i64u -> unit
+    s103 :: i64u -> unit
+    s104 :: i64u -> unit
+    s105 :: i64u -> unit
+    s106 :: i64u -> unit
+    s107 :: i64u -> unit
+    s108 :: i64u -> unit
+    s109 :: i64u -> unit
+    clear_state :: unit -> unit
+    flush :: unit -> unit
 }
 
 @trusted
@@ -512,6 +595,7 @@ record Renderer {
     image_atlas: GlyphAtlas,
     image_pages: Vec<ImagePage>,
     image_entries: HashMap<string, (i64 * AtlasEntry)>,
+    text_cfg: TextSystem.Config,
     is_warp: bool,
 }
 
@@ -908,6 +992,7 @@ private def build_renderer :: own ID3D11Device -> own ID3D11DeviceContext -> boo
                 image_atlas: img_atlas,
                 image_pages: Vec.empty(),
                 image_entries: HashMap.empty(),
+                text_cfg: TextSystem.config (),
                 is_warp: is_warp,
             })
         | _ -> Maybe.None
@@ -976,33 +1061,61 @@ private def make_swap_target :: ref ID3D11Device -> own IDXGISwapChain1 -> i64 -
         | Maybe.None -> Maybe.None
         | Maybe.Some rtv -> Maybe.Some (SwapTarget { swap: swap, rtv: rtv, width: eff_w, height: eff_h })
 
-/// HWND 用の DXGI SwapChain1 とバックバッファ RTV を構築します。
+private def try_swapchain :: ref IDXGIFactory2 -> ref ID3D11Device -> i64u -> i64 -> i64 -> i32u -> i32u -> Maybe<SwapTarget> = \factory device hwnd w h effect buffers ->
+    let desc = SwapChainDesc1 {
+        width: w as i32u,
+        height: h as i32u,
+        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        stereo: 0,
+        sample_count: 1,
+        sample_quality: 0,
+        buffer_usage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        buffer_count: buffers,
+        scaling: DXGI_SCALING_STRETCH,
+        swap_effect: effect,
+        alpha_mode: DXGI_ALPHA_MODE_UNSPECIFIED,
+        flags: 0,
+    }
+    match IDXGIFactory2.create_swap_for_hwnd factory device hwnd desc 0 0 with
+    | Result.Error _ -> Maybe.None
+    | Result.Ok swap -> make_swap_target device swap w h
+
+/// HWND 用の DXGI SwapChain1 とバックバッファ RTV を Flip Model 優先で構築します。
 def swapchain :: i64u -> i64 -> i64 -> ref Renderer -> Maybe<SwapTarget> = \hwnd w h r ->
     let eff_w = if w < 1 then 1 else w
     let eff_h = if h < 1 then 1 else h
     match dxgi_factory r.device with
     | Maybe.None -> Maybe.None
     | Maybe.Some factory ->
-        let desc = SwapChainDesc1 {
-            width: eff_w as i32u,
-            height: eff_h as i32u,
-            format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            stereo: 0,
-            sample_count: 1,
-            sample_quality: 0,
-            buffer_usage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-            buffer_count: 2,
-            scaling: DXGI_SCALING_STRETCH,
-            swap_effect: DXGI_SWAP_EFFECT_DISCARD,
-            alpha_mode: DXGI_ALPHA_MODE_UNSPECIFIED,
-            flags: 0,
-        }
-        match IDXGIFactory2.create_swap_for_hwnd factory r.device hwnd desc 0 0 with
-        | Result.Error _ -> Maybe.None
-        | Result.Ok swap -> make_swap_target r.device swap eff_w eff_h
+        match try_swapchain factory r.device hwnd eff_w eff_h DXGI_SWAP_EFFECT_FLIP_DISCARD 2 with
+        | Maybe.Some target -> Maybe.Some target
+        | Maybe.None ->
+            match try_swapchain factory r.device hwnd eff_w eff_h DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL 2 with
+            | Maybe.Some target -> Maybe.Some target
+            | Maybe.None -> try_swapchain factory r.device hwnd eff_w eff_h DXGI_SWAP_EFFECT_DISCARD 1
+
+/// DXGI_PRESENT_TEST でスワップチェーンが再表示可能かを確認します。
+def probe :: ref SwapTarget -> SwapStatus = \target ->
+    classify_present (IDXGISwapChain1.present target.swap 0 DXGI_PRESENT_TEST) 0
+
+/// D3D11 デバイスが取り外しまたはリセット状態かを返します。
+def is_removed :: ref Renderer -> bool = \r ->
+    ID3D11Device.get_removed_reason r.device != 0
 
 private def drop_rtv :: own ID3D11RenderTargetView -> unit = \_ ->
     ()
+
+private def drop_swap :: own IDXGISwapChain1 -> unit = \_ ->
+    ()
+
+/// SwapChain のコンテキスト束縛を解除して遅延破棄を完了します。
+def release_swap :: ref Renderer -> own SwapTarget -> unit = \r target ->
+    let empty_rt: [i64u] = [0]
+    ID3D11DeviceContext.om_set_rt r.ctx 0 empty_rt 0
+    ID3D11DeviceContext.clear_state r.ctx
+    drop_rtv target.rtv
+    drop_swap target.swap
+    ID3D11DeviceContext.flush r.ctx
 
 /// SwapChain のバックバッファを指定サイズへリサイズします。
 def resize :: i64 -> i64 -> ref Renderer -> own SwapTarget -> Maybe<SwapTarget> = \w h r target ->
@@ -1017,6 +1130,9 @@ def resize :: i64 -> i64 -> ref Renderer -> own SwapTarget -> Maybe<SwapTarget> 
         drop_rtv target.rtv
         let hr = IDXGISwapChain1.resize_buffers swap 0 (eff_w as i32u) (eff_h as i32u) DXGI_FORMAT_B8G8R8A8_UNORM 0
         if hr < 0 then
+            ID3D11DeviceContext.clear_state r.ctx
+            drop_swap swap
+            ID3D11DeviceContext.flush r.ctx
             Maybe.None
         else
             make_swap_target r.device swap eff_w eff_h
@@ -1441,16 +1557,24 @@ private def upload_glyph :: ref ID3D11DeviceContext -> f64 -> own string -> ref 
         let entries = atlas.entries |> HashMap.insert key entry
         ({ atlas with entries = entries, cursor_x = nx, cursor_y = ny, row_height = nrh }, Maybe.Some entry)
 
-private pure def glyph_key :: f64 -> ref Primitive.TextDrawCmd -> string = \scale cmd ->
+/// テキスト設定の変更時にグリフアトラスとエントリを破棄し、更新有無を返します。
+def sync_font :: ref TextSystem.Config -> own Renderer -> (Renderer * bool) = \cfg r ->
+    if r.text_cfg == deref cfg then
+        (r, false)
+    else
+        let cleared = { r.atlas with entries = HashMap.empty(), cursor_x = 1, cursor_y = 1, row_height = 0 }
+        ({ r with atlas = cleared, glyph_pages = Vec.empty(), glyph_entries = HashMap.empty(), text_cfg = TextSystem.Config { font: $"{cfg.font}", locale: $"{cfg.locale}" } }, true)
+
+private pure def glyph_key :: ref string -> f64 -> ref Primitive.TextDrawCmd -> string = \font scale cmd ->
     let s_tag = (scale * 100.0) as i64
     let f_tag = (cmd.font_size * 10.0) as i64
-    $"{s_tag}:{f_tag}:{cmd.text}"
+    $"{font}:{s_tag}:{f_tag}:{cmd.text}"
 
-private def referenced_glyphs :: f64 -> ref [Primitive.TextDrawCmd] -> ref HashMap<string, (i64 * AtlasEntry)> -> (HashMap<string, (i64 * AtlasEntry)> * HashMap<i64, bool>) = \scale cmds entries ->
+private def referenced_glyphs :: ref string -> f64 -> ref [Primitive.TextDrawCmd] -> ref HashMap<string, (i64 * AtlasEntry)> -> (HashMap<string, (i64 * AtlasEntry)> * HashMap<i64, bool>) = \font scale cmds entries ->
     let mut kept: HashMap<string, (i64 * AtlasEntry)> = HashMap.empty()
     let mut pages: HashMap<i64, bool> = HashMap.empty()
     for cmd in cmds do
-        let key = glyph_key scale cmd
+        let key = glyph_key font scale cmd
         match HashMap.get $"{key}" entries with
         | Maybe.Some (page, entry) ->
             kept = HashMap.insert key (page, entry) kept
@@ -1458,11 +1582,11 @@ private def referenced_glyphs :: f64 -> ref [Primitive.TextDrawCmd] -> ref HashM
         | Maybe.None -> ()
     (kept, pages)
 
-private def prune_glyphs :: f64 -> ref [Primitive.TextDrawCmd] -> own GlyphAtlas -> own Vec<ImagePage> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<ImagePage> * HashMap<string, (i64 * AtlasEntry)>) = \scale cmds atlas pages entries ->
+private def prune_glyphs :: ref string -> f64 -> ref [Primitive.TextDrawCmd] -> own GlyphAtlas -> own Vec<ImagePage> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<ImagePage> * HashMap<string, (i64 * AtlasEntry)>) = \font scale cmds atlas pages entries ->
     if Vec.is_empty pages then
         (atlas, pages, entries)
     else
-        let (kept, referenced_pages) = referenced_glyphs scale cmds entries
+        let (kept, referenced_pages) = referenced_glyphs font scale cmds entries
         let old_current = Vec.len pages
         let current_kept = HashMap.has old_current referenced_pages
         let (next_pages, base_remap) = compact_pages pages referenced_pages
@@ -1471,7 +1595,7 @@ private def prune_glyphs :: f64 -> ref [Primitive.TextDrawCmd] -> own GlyphAtlas
         let mut next_entries: HashMap<string, (i64 * AtlasEntry)> = HashMap.empty()
         let mut atlas_entries: HashMap<string, AtlasEntry> = HashMap.empty()
         for cmd in cmds do
-            let (ne, ae) = remap_entry (glyph_key scale cmd) kept remap current_kept current next_entries atlas_entries
+            let (ne, ae) = remap_entry (glyph_key font scale cmd) kept remap current_kept current next_entries atlas_entries
             next_entries = ne
             atlas_entries = ae
         let next_atlas =
@@ -1516,12 +1640,12 @@ private def stage_atlas_glyph :: ref ID3D11Device -> ref ID3D11DeviceContext -> 
             (next, previous, cache, Maybe.Some (page, e))
         | Maybe.None -> (next, previous, entries, Maybe.None)
 
-private def resolve_glyph :: ref ID3D11Device -> ref ID3D11DeviceContext -> f64 -> ref Primitive.TextDrawCmd -> own GlyphAtlas -> own Vec<ImagePage> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<ImagePage> * HashMap<string, (i64 * AtlasEntry)> * Maybe<(i64 * AtlasEntry)>) = \device ctx scale cmd atlas pages entries ->
-    let key = glyph_key scale cmd
+private def resolve_glyph :: ref ID3D11Device -> ref ID3D11DeviceContext -> ref TextSystem.Config -> f64 -> ref Primitive.TextDrawCmd -> own GlyphAtlas -> own Vec<ImagePage> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<ImagePage> * HashMap<string, (i64 * AtlasEntry)> * Maybe<(i64 * AtlasEntry)>) = \device ctx cfg scale cmd atlas pages entries ->
+    let key = glyph_key cfg.font scale cmd
     match HashMap.get $"{key}" entries with
     | Maybe.Some entry -> (atlas, pages, entries, Maybe.Some entry)
     | Maybe.None ->
-        match TextSystem.raster cmd.font_size scale cmd.text with
+        match TextSystem.raster_cfg cfg cmd.font_size scale cmd.text with
         | Maybe.None -> (atlas, pages, entries, Maybe.None)
         | Maybe.Some bmp ->
             if bmp.width + 2 >= ATLAS_DIM || bmp.height + 2 >= ATLAS_DIM then
@@ -1537,7 +1661,7 @@ private pure def scene_groups :: ref Primitive.SceneBatch -> [(i64 * i64)] = \sc
     else
         [(scene.quad_front, scene.text_front), (scene.quads.length - scene.quad_front, scene.texts.length - scene.text_front)]
 
-private def prepare_sprites :: ref ID3D11Device -> ref ID3D11DeviceContext -> f64 -> ref [Primitive.TextDrawCmd] -> ref [(i64 * i64)] -> own GlyphAtlas -> own Vec<ImagePage> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<ImagePage> * HashMap<string, (i64 * AtlasEntry)> * [(i64 * Primitive.SpriteInstance)] * [i64]) = \device ctx scale cmds groups atlas_in pages_in entries_in ->
+private def prepare_sprites :: ref ID3D11Device -> ref ID3D11DeviceContext -> ref TextSystem.Config -> f64 -> ref [Primitive.TextDrawCmd] -> ref [(i64 * i64)] -> own GlyphAtlas -> own Vec<ImagePage> -> own HashMap<string, (i64 * AtlasEntry)> -> (GlyphAtlas * Vec<ImagePage> * HashMap<string, (i64 * AtlasEntry)> * [(i64 * Primitive.SpriteInstance)] * [i64]) = \device ctx cfg scale cmds groups atlas_in pages_in entries_in ->
     let mut atlas = atlas_in
     let mut pages = pages_in
     let mut entries = entries_in
@@ -1549,7 +1673,7 @@ private def prepare_sprites :: ref ID3D11Device -> ref ID3D11DeviceContext -> f6
         let end = Int.clamp (start + count) start cmds.length
         for i in start ..< end do
             let cmd = ref cmds[i]
-            let (next_atlas, next_pages, next_entries, entry_opt) = resolve_glyph device ctx scale cmd atlas pages entries
+            let (next_atlas, next_pages, next_entries, entry_opt) = resolve_glyph device ctx cfg scale cmd atlas pages entries
             atlas = next_atlas
             pages = next_pages
             entries = next_entries
@@ -1689,8 +1813,9 @@ private def encode_rtv :: i64 -> i64 -> ref ID3D11RenderTargetView -> ref Primit
     let sy = ratio h scene.viewport.height
     let scale = if sx > sy then sx else sy
     let groups = scene_groups scene
-    let (pruned_g_atlas, pruned_g_pages, pruned_g_entries) = prune_glyphs scale scene.texts r_in.atlas r_in.glyph_pages r_in.glyph_entries
-    let (next_atlas, glyph_pages, glyph_entries, sprites, counts) = prepare_sprites r_in.device r_in.ctx scale scene.texts groups pruned_g_atlas pruned_g_pages pruned_g_entries
+    let cfg_copy = TextSystem.Config { font: $"{r_in.text_cfg.font}", locale: $"{r_in.text_cfg.locale}" }
+    let (pruned_g_atlas, pruned_g_pages, pruned_g_entries) = prune_glyphs cfg_copy.font scale scene.texts r_in.atlas r_in.glyph_pages r_in.glyph_entries
+    let (next_atlas, glyph_pages, glyph_entries, sprites, counts) = prepare_sprites r_in.device r_in.ctx cfg_copy scale scene.texts groups pruned_g_atlas pruned_g_pages pruned_g_entries
     let (pruned_atlas, pruned_pages, pruned_entries) = prune_images scene.images r_in.image_atlas r_in.image_pages r_in.image_entries
     let (image_atlas, image_pages, image_entries, images) = prepare_images r_in.device r_in.ctx scene.images pruned_atlas pruned_pages pruned_entries
     let r = { r_in with atlas = next_atlas, glyph_pages = glyph_pages, glyph_entries = glyph_entries, image_atlas = image_atlas, image_pages = image_pages, image_entries = image_entries }
@@ -1739,13 +1864,11 @@ def draw_swap :: i32u -> ref Primitive.SceneBatch -> ref SwapTarget -> own Rende
     let (next_r, ok) = encode_rtv target.width target.height target.rtv scene r
     if ok then
         let hr = IDXGISwapChain1.present target.swap sync 0
-        let status =
-            if hr == DXGI_STATUS_OCCLUDED then SwapStatus.Occluded
-            elif hr < 0 then SwapStatus.Failed
-            else SwapStatus.Presented
-        (next_r, status)
+        let removed = if hr < 0 then ID3D11Device.get_removed_reason next_r.device else 0
+        (next_r, classify_present hr removed)
     else
-        (next_r, SwapStatus.Failed)
+        let removed = ID3D11Device.get_removed_reason next_r.device
+        (next_r, classify_present (-1) removed)
 
 private def readback :: ref ID3D11DeviceContext -> ref ID3D11Texture2D -> ref ID3D11Texture2D -> i64 -> i64 -> Maybe<[ubyte]> = \ctx src stage w h ->
     let src_ptr = c_ptr_tex src src 0
@@ -2089,3 +2212,68 @@ test "D3D11 glyph atlas keeps frame-live pages and renders oversized text" =
                     let i = (y * 1200 + x) * 4
                     if px[i] > 40 && px[i + 1] > 40 && px[i + 2] > 40 then right_lit += 1 else ()
             assert (left_lit > 40 && right_lit > 40)
+
+private def test_dummy_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_param l_param ->
+    Win32.def_proc hwnd msg w_param l_param
+
+test "D3D11 Flip Model classifies device loss and probes hidden HWND swapchain" =
+    assert (is_device_lost DXGI_ERROR_DEVICE_REMOVED)
+    assert (is_device_lost DXGI_ERROR_DEVICE_HUNG)
+    assert (is_device_lost DXGI_ERROR_DEVICE_RESET)
+    assert (is_device_lost DXGI_ERROR_DRIVER_INTERNAL_ERROR)
+    assert (not (is_device_lost DXGI_STATUS_OCCLUDED))
+    assert (not (is_device_lost 0))
+    assert (classify_present 0 0 == SwapStatus.Presented)
+    assert (classify_present DXGI_STATUS_OCCLUDED 0 == SwapStatus.Occluded)
+    assert (classify_present DXGI_ERROR_DEVICE_REMOVED 0 == SwapStatus.DeviceLost)
+    assert (classify_present DXGI_ERROR_DEVICE_RESET 0 == SwapStatus.DeviceLost)
+    assert (classify_present (-1) DXGI_ERROR_DEVICE_HUNG == SwapStatus.DeviceLost)
+    assert (classify_present (-1) 0 == SwapStatus.Failed)
+
+    let cls = ZString.literal "AkariFlipTestCls"
+    let title = ZString.literal "flip test"
+    let _ = Win32.register_class cls (FnPtr.of test_dummy_proc)
+    let hwnd = Win32.create_hwnd cls title Win32.WS_POPUP 0 0 64 64
+    assert (hwnd != 0)
+    match create () with
+    | Maybe.None -> assert false
+    | Maybe.Some r0 ->
+        assert (not (is_removed r0))
+        match swapchain hwnd 64 64 r0 with
+        | Maybe.None -> assert false
+        | Maybe.Some target ->
+            let st = probe target
+            assert (st == SwapStatus.Presented || st == SwapStatus.Occluded)
+            let scene = Primitive.SceneBatch {
+                viewport: Geom.size 64.0 64.0,
+                clear_color: Color.rgba 0.0 0.0 1.0 1.0,
+                quads: [],
+                texts: [Primitive.TextDrawCmd { text: "A", origin: Geom.point 4.0 4.0, font_size: 16.0, color: Color.rgba 1.0 1.0 1.0 1.0, clip: Primitive.clear() }],
+                quad_front: 0,
+                text_front: 1,
+                layers: [(0, 1)],
+                shadows: [],
+                underlines: [],
+                paths: [],
+                images: [],
+                animation: false,
+            }
+            let (r1, drawn) = r0 |> draw_swap 0 scene target
+            assert (drawn == SwapStatus.Presented || drawn == SwapStatus.Occluded)
+            let same_cfg = TextSystem.Config { font: $"{r1.text_cfg.font}", locale: $"{r1.text_cfg.locale}" }
+            let (r_same, changed_same) = sync_font same_cfg r1
+            assert (not changed_same && not (HashMap.is_empty r_same.glyph_entries))
+            let alt_cfg = TextSystem.Config { font: $"{same_cfg.font}-alt", locale: $"{same_cfg.locale}" }
+            let (r_alt, changed_alt) = sync_font alt_cfg r_same
+            assert (changed_alt && HashMap.is_empty r_alt.glyph_entries && HashMap.is_empty r_alt.atlas.entries)
+            release_swap r_alt target
+            match create () with
+            | Maybe.None -> assert false
+            | Maybe.Some r2 ->
+                match swapchain hwnd 64 64 r2 with
+                | Maybe.None -> assert false
+                | Maybe.Some target2 ->
+                    let st2 = probe target2
+                    assert (st2 == SwapStatus.Presented || st2 == SwapStatus.Occluded)
+                    release_swap r2 target2
+    Win32.destroy hwnd
