@@ -13,7 +13,7 @@
 - **複数行入力・仮想リスト・ポップオーバー**: 書記素を分割しない範囲選択とクリップボード、固定行高 `UniformList`、前面の `Anchored` を提供します。
 - **拡張描画・アニメーション**: `Shadow`・`Underline`・`Path`・RGBA 画像と、Reduced Motion を尊重する補間を提供します。
 - **Linux バックエンド**: Wayland / X11、Vulkan、Fontconfig・HarfBuzz・FreeType、日本語 IME とクリップボードに対応します。
-- **Windows バックエンド**: Win32（Per-Monitor DPI v2・`WHEEL_DELTA` 正規化・`WM_APP + 1` / `SetTimer` スケジューラ）、Direct3D 11（HLSL `Quad` / `Sprite` / `Shadow` / `Underline` / `Path` / RGBA 画像アトラス・WARP フォールバック）、DirectWrite / Direct2D テキスト計測・ラスタライズ、IMM32 日本語 IME、`CF_UNICODETEXT` クリップボード、DXGI VSync（`Present(1, 0)`）および `SPI_GETCLIENTAREAANIMATION` Reduced Motion 連携に対応します。
+- **Windows バックエンド**: Win32（Per-Monitor DPI v2・`WHEEL_DELTA` 正規化・`WM_APP + 1` / `SetTimer` スケジューラ・動的カーソル・マルチクリック範囲選択・フォーカス喪失時クリーンアップ・DWM ダークタイトルバー・`WindowOptions` サイズ制約 / リサイズ可否・アプリケーションアイコン）、Direct3D 11（Flip Model スワップチェーン・デバイスロスト復旧・最小化保護・HLSL `Quad` / `Sprite` / `Shadow` / `Underline` / `Path` / RGBA 画像アトラス・WARP フォールバック）、DirectWrite / Direct2D（システム UI フォント解決・ロケール追従・HiDPI グリフ原点整合）、IMM32 日本語 IME（文節下線・候補ウィンドウ位置追従・`WM_IME_REQUEST` 再変換 / 周辺文取得・`HIMC` 有効化制御）、拡張仮想キー / AltGr 判定 / 単語・行単位ナビゲーション、`CF_UNICODETEXT` クリップボード、DXGI VSync（`Present(1, 0)`）、`SPI_GETCLIENTAREAANIMATION` Reduced Motion 連携、および GitHub Actions Windows CI に対応します。
 
 ## ディレクトリ構成
 

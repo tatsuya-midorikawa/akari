@@ -52,3 +52,10 @@
 | F14 | [Windows IMM32 日本語 IME・システムクリップボード・counter_ime 統合](_completed/F14-windows-imm32-ime-and-clipboard.md) | P3 | M | F05, F08, F13 | done |
 | F15 | [Windows 拡張 Scene プリミティブ HLSL シェーダと VSync アニメーション対応](_completed/F15-windows-extended-primitives-and-animation.md) | P3 | M | F10, F13 | done |
 | F16 | [Linux バックエンド（Wayland/X11・Vulkan・HarfBuzz/FreeType・text-input-v3）](_completed/F16-linux-wayland-vulkan-ime.md) | P3 | L | F05, F06, F07, F08, F10, F11 | done |
+| F17 | [Windows E2E 検証パリティ・Effect 実ウィンドウ検証と GitHub Actions Windows CI の整備](_completed/F17-windows-e2e-parity-and-ci.md) | P2 | M | F14, F15 | done |
+| F18 | [Direct3D 11 Flip Model スワップチェーン移行・デバイスロスト復旧・最小化保護](_completed/F18-windows-d3d11-flip-swapchain-and-device-recovery.md) | P3 | M | F15 | done |
+| F19 | [IMM32 文節下線・候補位置・WM_IME_REQUEST 再変換・HIMC 有効化制御](_completed/F19-windows-imm32-clauses-reconversion-and-context.md) | P3 | M | F14 | done |
+| F20 | [Windows 拡張仮想キー・AltGr 判定・単語／行単位テキストナビゲーション](_completed/F20-windows-virtual-keys-altgr-and-text-navigation.md) | P3 | M | F14 | done |
+| F21 | [Windows 動的カーソル・マルチクリック範囲選択・フォーカス喪失時の状態クリーンアップ](_completed/F21-windows-cursor-multiclick-and-focus-lifecycle.md) | P3 | M | F14 | done |
+| F22 | [DirectWrite システム UI フォント解決・ロケール追従・HiDPI グリフ原点整合](_completed/F22-windows-directwrite-system-font-and-hidpi-metrics.md) | P3 | S | F13 | done |
+| F23 | [DWM ダークタイトルバー・WindowOptions サイズ制約・実行ファイルアイコン対応](_completed/F23-windows-dwm-dark-frame-constraints-and-icon.md) | P3 | S | F12 | done |
