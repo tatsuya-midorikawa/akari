@@ -1,14 +1,20 @@
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveCompiler } from './check-api-style.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const compiler = resolveCompiler(root);
+if (!compiler) {
+    console.error('error: tsuzuri compiler binary not found');
+    process.exit(1);
+}
+
 const temp = mkdtempSync(join(tmpdir(), 'akari-effect-'));
 const source = join(temp, 'Effect.tz');
 const native = join(temp, 'native');
-const compiler = process.env.TSUZURI_BIN || 'tsuzuri';
 const tests = `
 test "Effect spawn posts a background result to the scheduler" =
     let clock = clock ()
@@ -55,7 +61,7 @@ test "Effect spawn canceled result is discarded" =
     assert (drain (ref sink) == [])
 `;
 
-const windowTest = `
+const macosWindowTest = `
 private def effect_smoke :: unit -> bool = \\() ->
     let holder: Anchor.Shared<Mutex<(i64 * i64 * i64)>> = Anchor.create_shared (Mutex.create (0, 0, 0))
     let holder_tok = Anchor.shared_token (ref holder)
@@ -134,6 +140,94 @@ test "Effect macos spawn redraws and closes the window" =
     assert (effect_smoke ())
 `;
 
+const windowsWindowTest = `
+private const EFFECT_TIMEOUT_TIMER_ID: i64u = 0x7fff0002
+
+private def effect_smoke_win :: unit -> bool = \\() ->
+    Win32.enable_dpi ()
+    let opts = Akari.window "akari Effect smoke" 160.0 100.0
+    match open_hwnd opts Win32.WS_POPUP with
+    | Maybe.None -> false
+    | Maybe.Some (hwnd, vp, scale) ->
+        let sched = Win32.scheduler hwnd
+        let notified = Arc.new (Atomic.create 0)
+        let flag = Arc.share notified
+        let notify = Owned.function (\\() ->
+            Atomic.store (Arc.get flag) 1
+            let _ = Win32.post_msg hwnd Win32.WM_POST 0 0
+            ())
+        let sink = Effect.sink_notify notify (Win32.platform sched)
+        let pump_sink = Effect.share sink
+        let result = Arc.new (Atomic.create 0)
+        let result_driver = Arc.share result
+        let driver = Owned.function (\\cmd ->
+            match cmd with
+            | SessionDriver.Command.BuildScroll (clear, v, _, _, _) ->
+                let scene = Primitive.SceneBatch { viewport: v, clear_color: clear, quads: [], texts: [], quad_front: 0, text_front: 0, layers: [], shadows: [], underlines: [], paths: [], images: [], animation: false }
+                SessionDriver.Response.ScrollScene (scene, Scroll.empty())
+            | SessionDriver.Command.SyncFocus (_, fid, ime) -> SessionDriver.Response.FocusState (fid, ime)
+            | SessionDriver.Command.SyncScroll (_, fid, ime, _) -> SessionDriver.Response.FocusState (fid, ime)
+            | _ -> SessionDriver.Response.CommitResult false)
+        let pump = Owned.function (\\() ->
+            let messages = Effect.drain pump_sink
+            for msg in messages do
+                let _ = Atomic.fetch_add (Arc.get result_driver) msg
+            messages.length)
+        let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.of_array [pump] })
+        let driver_tok = Anchor.token driver_anchor
+        match attach_host hwnd vp scale opts.background driver_tok sched false with
+        | Maybe.None ->
+            Effect.close sink
+            let _ = Anchor.token driver_anchor
+            false
+        | Maybe.Some host_anchor ->
+            let tok = Anchor.token host_anchor
+            let drew0 = redraw_host tok
+            let child = Effect.spawn (Owned.function (\\_ -> 1)) sink
+            Effect.after 10 10 sink
+            Win32.set_timer hwnd EFFECT_TIMEOUT_TIMER_ID 5000
+            let mut msg = Win32.empty_msg()
+            let mut timed_out = false
+            let mut waited = 0
+            while waited < 200 && not timed_out && Atomic.load (Arc.get result) != 11 do
+                while Win32.peek_msg msg do
+                    if msg.message == Win32.WM_TIMER && msg.w_param == EFFECT_TIMEOUT_TIMER_ID then
+                        timed_out = true
+                    else
+                        Win32.translate_msg msg
+                        Win32.dispatch_msg msg
+                waited += 1
+                if not timed_out && Atomic.load (Arc.get result) != 11 && Win32.get_msg msg > 0 then
+                    if msg.message == Win32.WM_TIMER && msg.w_param == EFFECT_TIMEOUT_TIMER_ID then
+                        timed_out = true
+                    else
+                        Win32.translate_msg msg
+                        Win32.dispatch_msg msg
+                else
+                    ()
+            Win32.kill_timer hwnd EFFECT_TIMEOUT_TIMER_ID
+            let frames =
+                match tok |> Anchor.read (\\(host: ref HostState) -> host.frames_drawn) with
+                | Result.Ok n -> n
+                | Result.Error _ -> 0
+            let total = Atomic.load (Arc.get result)
+            let saw_notify = Atomic.load (Arc.get notified) == 1
+            Owned.drop child
+            Effect.close sink
+            teardown_host hwnd tok
+            let _ = Anchor.token driver_anchor
+            assert drew0
+            assert (not timed_out)
+            assert (total == 11)
+            assert (frames >= 2)
+            assert saw_notify
+            assert (Effect.generation sink == 1)
+            true
+
+test "Effect windows spawn redraws and closes the window" =
+    assert (effect_smoke_win ())
+`;
+
 try {
     copyFileSync(resolve(root, 'Runtime/Effect.tz'), source);
     appendFileSync(source, tests);
@@ -142,14 +236,28 @@ try {
         if (result.error) throw result.error;
         if (result.status !== 0) process.exitCode = result.status ?? 1;
     }
-    mkdirSync(native);
-    for (const file of ['Tsuzuri.toml', 'Akari.tz']) copyFileSync(resolve(root, file), join(native, file));
-    // stable コンパイラの具体化時に Sim の借用診断が誤検出されるため、実ウィンドウ検証では Sim を含めない。
-    for (const dir of ['Core', 'Layout', 'Scene', 'Runtime', 'MacOS', 'Windows', 'Linux']) cpSync(resolve(root, dir), join(native, dir), { recursive: true });
-    appendFileSync(join(native, 'MacOS/WindowApp.tz'), windowTest);
-    const result = spawnSync(compiler, ['test', native, '--filter', 'Effect macos', '-O0'], { stdio: 'inherit' });
-    if (result.error) throw result.error;
-    if (result.status !== 0) process.exitCode = result.status ?? 1;
+    if (process.platform === 'darwin' || process.platform === 'win32') {
+        mkdirSync(native);
+        for (const file of ['Tsuzuri.toml', 'Akari.tz']) copyFileSync(resolve(root, file), join(native, file));
+        // 単独の一時コピーを tsuzuri test で検証すると、Sim や WindowApp.tz の単体テストが
+        // SessionDriver.create を具体化する際に借用診断の誤検出（E1013/E1014）が発生する。
+        // それらの単体テストは tsuzuri test .（-O0/-O3）で実行済みのため、一時コピーでは除外する。
+        for (const dir of ['Core', 'Layout', 'Scene', 'Runtime', 'MacOS', 'Windows', 'Linux']) {
+            cpSync(resolve(root, dir), join(native, dir), { recursive: true });
+        }
+        const isWin = process.platform === 'win32';
+        const targetFile = join(native, isWin ? 'Windows/WindowApp.tz' : 'MacOS/WindowApp.tz');
+        if (isWin) {
+            const body = readFileSync(targetFile, 'utf8');
+            const cut = body.indexOf('\ntest "');
+            if (cut >= 0) writeFileSync(targetFile, `${body.slice(0, cut)}\n`);
+        }
+        appendFileSync(targetFile, isWin ? windowsWindowTest : macosWindowTest);
+        const filter = isWin ? 'Effect windows spawn' : 'Effect macos';
+        const result = spawnSync(compiler, ['test', native, '--filter', filter, '-O0'], { stdio: 'inherit' });
+        if (result.error) throw result.error;
+        if (result.status !== 0) process.exitCode = result.status ?? 1;
+    }
 } finally {
     rmSync(temp, { recursive: true, force: true });
 }

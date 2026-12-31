@@ -18,10 +18,37 @@ jobs:
           GIT_DEFAULT_HASH: sha256
       - name: Install Tsuzuri
         run: |
-          curl --retry 3 --compressed -fsSL 'https://marketplace.visualstudio.com/_apis/public/gallery/publishers/tmidorikawa/vsextensions/tsuzuri/2026.1218.1/vspackage?targetPlatform=darwin-arm64' -o "$RUNNER_TEMP/tsuzuri.vsix"
-          echo "75ead8532aabc66743b3a1a081f1c29921b5903a8932a9c22de9376037b48724  $RUNNER_TEMP/tsuzuri.vsix" | shasum -a 256 -c
+          curl --retry 3 --compressed -fsSL 'https://marketplace.visualstudio.com/_apis/public/gallery/publishers/tmidorikawa/vsextensions/tsuzuri/2026.1230.2/vspackage?targetPlatform=darwin-arm64' -o "$RUNNER_TEMP/tsuzuri.vsix"
+          echo "9c628aa6afa6569ade99481c7a3d3079a592b826c53b0bcf63514b1ec16a0aa2  $RUNNER_TEMP/tsuzuri.vsix" | shasum -a 256 -c
           unzip -q "$RUNNER_TEMP/tsuzuri.vsix" -d "$RUNNER_TEMP/tsuzuri"
           chmod +x "$RUNNER_TEMP/tsuzuri/extension/toolchain/bin/"*
           echo "$RUNNER_TEMP/tsuzuri/extension/toolchain/bin" >> "$GITHUB_PATH"
       - name: Run checks and E2E
         run: sh _scripts/run-e2e.sh
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+      - name: Install Tsuzuri
+        shell: pwsh
+        run: |
+          $vsix = Join-Path $env:RUNNER_TEMP 'tsuzuri.vsix'
+          $dest = Join-Path $env:RUNNER_TEMP 'tsuzuri'
+          curl.exe --retry 3 --compressed -fsSL 'https://marketplace.visualstudio.com/_apis/public/gallery/publishers/tmidorikawa/vsextensions/tsuzuri/2026.1230.2/vspackage?targetPlatform=win32-x64' -o $vsix
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download Tsuzuri VSIX (exit $LASTEXITCODE)" }
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $vsix).Hash.ToLowerInvariant()
+          $expected = 'fb2d788dfc2bd88c28481dadfdc4f94d9a40355ccb1ad3f1b04fd21bea2d9ee7'
+          if ($actual -ne $expected) { throw "SHA-256 mismatch: expected $expected, got $actual" }
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          tar.exe -xf $vsix -C $dest
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract Tsuzuri VSIX (exit $LASTEXITCODE)" }
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $dest 'extension\toolchain\bin')
+      - name: Run checks and E2E
+        shell: pwsh
+        run: pwsh -File _scripts/run-e2e.ps1

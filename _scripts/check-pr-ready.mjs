@@ -65,7 +65,7 @@ export function selectChecks({ files, removed = [], compiler = null }) {
     // moves or deletes: a link to a moved ticket or to a renamed heading is reported here.
     const pages = [...new Set([...(existsSync(resolve(root, 'docs/benchmarks.md')) ? ['docs/benchmarks.md'] : []), ...[...files, ...removed].filter(file => file.endsWith('.md'))])];
     if (pages.length) checks.push({ name: 'links', ...node(script('check-links.mjs'), ...pages.flatMap(page => ['--into', page])) });
-    if (touched.akari) checks.push({ name: 'akari API style', command: 'sh', args: [script('check-api-style.sh')] });
+    if (touched.akari) checks.push({ name: 'akari API style', ...node(script('check-api-style.mjs')) });
     if (touched.rust) {
         checks.push({ name: 'cargo fmt', command: 'cargo', args: ['fmt', '--all', '--', '--check'] });
         checks.push({ name: 'cargo clippy', ...slot('cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--', '-D', 'warnings') });
