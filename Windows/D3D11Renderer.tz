@@ -460,6 +460,7 @@ record AtlasEntry {
     uv_h: f32,
     logical_w: f32,
     logical_h: f32,
+    pad: f32,
 } deriving (Eq, Display)
 
 /// シェルフパッキング方式のグリフテクスチャアトラスです。
@@ -1303,7 +1304,7 @@ private def stage_sized :: ref ID3D11Device -> ref ID3D11DeviceContext -> ref Pr
                 ()
             let page = Vec.len previous
             previous = previous |> Vec.add (ImagePage { texture: tex, srv: srv })
-            let entry = AtlasEntry { uv_x: 0.0, uv_y: 0.0, uv_w: 1.0, uv_h: 1.0, logical_w: cmd.width as f32, logical_h: cmd.height as f32 }
+            let entry = AtlasEntry { uv_x: 0.0, uv_y: 0.0, uv_w: 1.0, uv_h: 1.0, logical_w: cmd.width as f32, logical_h: cmd.height as f32, pad: 0.0 }
             let cache = entries |> HashMap.insert key (page, entry)
             (fresh, previous, cache, Maybe.Some (page, entry))
     | _ -> (atlas, pages, entries, Maybe.None)
@@ -1333,7 +1334,7 @@ private def stage_atlas_image :: ref ID3D11Device -> ref ID3D11DeviceContext -> 
     else
         let page = Vec.len previous
         let raw = bgra cmd
-        let bmp = TextSystem.Bitmap { width: pw, height: ph, ascent: 0.0, descent: 0.0, bgra: pad_bgra cmd.width cmd.height raw }
+        let bmp = TextSystem.Bitmap { width: pw, height: ph, ascent: 0.0, descent: 0.0, pad: 0.0, bgra: pad_bgra cmd.width cmd.height raw }
         let (next, entry) = upload_glyph ctx 1.0 $"{key}" bmp current
         match entry with
         | Maybe.Some e ->
@@ -1345,6 +1346,7 @@ private def stage_atlas_image :: ref ID3D11Device -> ref ID3D11DeviceContext -> 
                 uv_h: (cmd.height as f32) * inv,
                 logical_w: cmd.width as f32,
                 logical_h: cmd.height as f32,
+                pad: 0.0,
             }
             let cache = entries |> HashMap.insert key (page, inner)
             (next, previous, cache, Maybe.Some (page, inner))
@@ -1434,6 +1436,7 @@ private def upload_glyph :: ref ID3D11DeviceContext -> f64 -> own string -> ref 
             uv_h: (bmp.height as f32) * inv,
             logical_w: (bmp.width as f32) / eff_s,
             logical_h: (bmp.height as f32) / eff_s,
+            pad: bmp.pad as f32,
         }
         let entries = atlas.entries |> HashMap.insert key entry
         ({ atlas with entries = entries, cursor_x = nx, cursor_y = ny, row_height = nrh }, Maybe.Some entry)
@@ -1495,7 +1498,7 @@ private def stage_sized_glyph :: ref ID3D11Device -> ref ID3D11DeviceContext -> 
             let page = Vec.len previous
             previous = previous |> Vec.add (ImagePage { texture: tex, srv: srv })
             let eff_s = (if scale < 1.0 then 1.0 else scale) as f32
-            let entry = AtlasEntry { uv_x: 0.0, uv_y: 0.0, uv_w: 1.0, uv_h: 1.0, logical_w: (bmp.width as f32) / eff_s, logical_h: (bmp.height as f32) / eff_s }
+            let entry = AtlasEntry { uv_x: 0.0, uv_y: 0.0, uv_w: 1.0, uv_h: 1.0, logical_w: (bmp.width as f32) / eff_s, logical_h: (bmp.height as f32) / eff_s, pad: bmp.pad as f32 }
             let cache = entries |> HashMap.insert key (page, entry)
             (fresh, previous, cache, Maybe.Some (page, entry))
     | _ -> (atlas, pages, entries, Maybe.None)
@@ -1553,8 +1556,8 @@ private def prepare_sprites :: ref ID3D11Device -> ref ID3D11DeviceContext -> f6
             match entry_opt with
             | Maybe.Some (page, e) ->
                 let sp = Primitive.SpriteInstance {
-                    x: cmd.origin.x as f32,
-                    y: cmd.origin.y as f32,
+                    x: (cmd.origin.x as f32) - e.pad,
+                    y: (cmd.origin.y as f32) - e.pad,
                     width: e.logical_w,
                     height: e.logical_h,
                     uv_x: e.uv_x,

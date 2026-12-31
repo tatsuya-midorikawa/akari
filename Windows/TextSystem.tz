@@ -118,7 +118,16 @@ record Bitmap {
     height: i64,
     ascent: f64,
     descent: f64,
+    pad: f64,
     bgra: [ubyte],
+}
+
+/// DirectWrite フォントコレクション COM インタフェースです。
+@trusted
+extern interface IDWriteFontCollection : Com.IUnknown "a84cee02-3eea-4eee-a827-87c1a02a0fcc" {
+    get_family_count :: unit -> i32u
+    get_family :: i32u -> i64u -> i32
+    find_family :: ref ZString -> ref mut i32u -> ref mut i32 -> i32
 }
 
 /// DirectWrite テキスト書式 COM インタフェースです。
@@ -198,7 +207,7 @@ extern interface IDWriteTextLayout : IDWriteTextFormat "53737037-6d14-410b-9bfe-
 /// DirectWrite ファクトリ COM インタフェースです。
 @trusted
 extern interface IDWriteFactory : Com.IUnknown "b859ee5a-d838-4b5b-a2e8-1adc7d93db48" {
-    s03 :: i64u -> i32 -> i32
+    get_system_fonts :: ref mut i64u -> i32 -> i32
     s04 :: i64u -> i64u -> i32u -> i64u -> i32
     s05 :: i64u -> i32
     s06 :: i64u -> i32
@@ -394,22 +403,94 @@ private pure def single_line :: ref string -> string = \text ->
             let c = text[i]
             if c == 0x000a || c == 0x000d then 0x0020 else c))
 
-private def make_layout :: f64 -> f64 -> bool -> ref string -> Maybe<IDWriteTextLayout> = \font_size max_w wrap text ->
+private def system_fonts :: ref IDWriteFactory -> Maybe<IDWriteFontCollection> = \factory ->
+    let mut raw = 0ul
+    if IDWriteFactory.get_system_fonts factory raw 0 < 0 then
+        let _ = Win32.adopt_unknown raw
+        Maybe.None
+    else
+        match Win32.adopt_unknown raw with
+        | Maybe.None -> Maybe.None
+        | Maybe.Some unk ->
+            match Com.cast unk with
+            | Result.Ok col -> Maybe.Some col
+            | Result.Error _ -> Maybe.None
+
+private def has_font :: ref string -> ref IDWriteFontCollection -> bool = \name col ->
+    if name.length == 0 then
+        false
+    else
+        match ZString.of $"{name}" with
+        | Result.Error _ -> false
+        | Result.Ok z ->
+            let mut idx = 0
+            let mut exists = 0
+            IDWriteFontCollection.find_family col z idx exists >= 0 && exists != 0
+
+private def pick_font :: ref string -> ref IDWriteFontCollection -> string = \candidate col ->
+    let fallbacks = [$"{candidate}", "Segoe UI", "Yu Gothic UI", "Arial"]
+    let mut found = ""
+    for name in fallbacks do
+        if found.length == 0 && has_font name col then
+            found = $"{name}"
+        else
+            ()
+    if found.length > 0 then found else "Segoe UI"
+
+private def resolve_font :: ref IDWriteFactory -> string = \factory ->
+    let candidate = Win32.message_font ()
+    match system_fonts factory with
+    | Maybe.Some col -> pick_font candidate col
+    | Maybe.None -> if candidate.length > 0 then candidate else "Segoe UI"
+
+/// 解決済みのシステム UI フォントファミリ名とユーザーロケール名を保持します。
+record Config {
+    font: string,
+    locale: string,
+} deriving (Eq, Display)
+
+/// 実行環境のシステム UI フォントファミリ名を返します。
+def ui_font :: unit -> string = \() ->
+    match c_dwrite_factory DWRITE_FACTORY_SHARED Com.iid with
+    | Result.Ok factory -> resolve_font factory
+    | Result.Error _ ->
+        let candidate = Win32.message_font ()
+        if candidate.length > 0 then candidate else "Segoe UI"
+
+/// 実行環境の BCP 47 ユーザーロケール名を返します。
+def ui_locale :: unit -> string = \() ->
+    Win32.locale_name ()
+
+/// 現在の OS 設定からシステム UI フォントとロケールを解決して返します。
+def config :: unit -> Config = \() ->
+    Routine.with_locked_thread (\() -> Config { font: ui_font (), locale: ui_locale () })
+
+private def make_format_for :: ref IDWriteFactory -> ref string -> ref string -> f32 -> Maybe<IDWriteTextFormat> = \factory family locale sz ->
+    match (ZString.of $"{family}", ZString.of $"{locale}") with
+    | (Result.Ok font_z, Result.Ok loc_z) ->
+        match IDWriteFactory.create_format factory font_z 0 DWRITE_WEIGHT_NORMAL DWRITE_STYLE_NORMAL DWRITE_STRETCH_NORMAL sz loc_z with
+        | Result.Ok fmt -> Maybe.Some fmt
+        | Result.Error _ -> Maybe.None
+    | _ -> Maybe.None
+
+private def make_layout_cfg :: ref Config -> f64 -> f64 -> bool -> ref string -> Maybe<IDWriteTextLayout> = \cfg font_size max_w wrap text ->
     match c_dwrite_factory DWRITE_FACTORY_SHARED Com.iid with
     | Result.Error _ -> Maybe.None
     | Result.Ok factory ->
         let sz = (if font_size < 1.0 then 1.0 else font_size) as f32
-        let font = ZString.literal "Yu Gothic UI"
-        let locale = ZString.literal "ja-jp"
-        match IDWriteFactory.create_format factory font 0 DWRITE_WEIGHT_NORMAL DWRITE_STYLE_NORMAL DWRITE_STRETCH_NORMAL sz locale with
-        | Result.Error _ -> Maybe.None
-        | Result.Ok fmt ->
+        match make_format_for factory cfg.font cfg.locale sz with
+        | Maybe.None -> Maybe.None
+        | Maybe.Some fmt ->
             let _ = IDWriteTextFormat.set_word_wrap fmt (if wrap then DWRITE_WRAP_ENABLED else DWRITE_WRAP_NONE)
             let mw = if max_w > 0.0 then max_w as f32 else MAX_DIM
             let norm = if wrap then $"{text}" else single_line text
             match IDWriteFactory.create_layout factory norm fmt mw MAX_DIM with
             | Result.Ok layout -> Maybe.Some layout
             | Result.Error _ -> Maybe.None
+
+private def make_layout :: f64 -> f64 -> bool -> ref string -> Maybe<IDWriteTextLayout> = \font_size max_w wrap text ->
+    let cfg = config ()
+    make_layout_cfg cfg font_size max_w wrap text
 
 private def line_metrics :: ref IDWriteTextLayout -> (f64 * f64) = \layout ->
     let mut lm = [LineMetrics { length: 0, trailing_ws: 0, newline_len: 0, height: 0.0, baseline: 0.0, is_trimmed: 0 }]
@@ -419,20 +500,20 @@ private def line_metrics :: ref IDWriteTextLayout -> (f64 * f64) = \layout ->
     let b = lm[0].baseline as f64
     (b, if h > b then h - b else 0.0)
 
-/// DirectWrite で単行文字列の論理ピクセル寸法を計測します。
-def measure :: f64 -> ref string -> Geom.Size = \font_size text ->
+/// 解決済みの Config を用いて単行文字列の論理ピクセル寸法を計測します。
+def measure_cfg :: ref Config -> f64 -> ref string -> Geom.Size = \cfg font_size text ->
     Routine.with_locked_thread (\() ->
         let sz = if font_size < 1.0 then 1.0 else font_size
         if text.length == 0 then
             let space = " "
-            match make_layout sz 0.0 false space with
+            match make_layout_cfg cfg sz 0.0 false space with
             | Maybe.None -> Geom.size 0.0 (sz * 1.3)
             | Maybe.Some layout ->
                 let mut m = empty_metrics()
                 let _ = IDWriteTextLayout.get_metrics layout m
                 Geom.size 0.0 (if m.height > 0.0 then m.height as f64 else sz * 1.3)
         else
-            match make_layout sz 0.0 false text with
+            match make_layout_cfg cfg sz 0.0 false text with
             | Maybe.None -> Flex.measure sz text
             | Maybe.Some layout ->
                 let mut m = empty_metrics()
@@ -442,6 +523,11 @@ def measure :: f64 -> ref string -> Geom.Size = \font_size text ->
                     let w = m.width_with_trailing as f64
                     let h = m.height as f64
                     Geom.size (if w < 0.0 then 0.0 else w) (if h < 1.0 then sz * 1.3 else h))
+
+/// DirectWrite で単行文字列の論理ピクセル寸法を計測します。
+def measure :: f64 -> ref string -> Geom.Size = \font_size text ->
+    let cfg = config ()
+    measure_cfg cfg font_size text
 
 /// 指定幅での折り返し寸法と行数を DirectWrite で計測します。
 def measure_wrapped :: f64 -> f64 -> ref string -> (Geom.Size * i64) = \font_size max_w text ->
@@ -457,12 +543,12 @@ def measure_wrapped :: f64 -> f64 -> ref string -> (Geom.Size * i64) = \font_siz
             let lines = if m.line_count == 0 then 1 else m.line_count as i64
             (Geom.size (m.width_with_trailing as f64) (m.height as f64), lines)
 
-private def caret_rect :: f64 -> f64 -> i64 -> ref string -> Geom.Bounds = \font_size max_w idx text ->
+private def caret_rect_cfg :: ref Config -> f64 -> f64 -> i64 -> ref string -> Geom.Bounds = \cfg font_size max_w idx text ->
     Routine.with_locked_thread (\() ->
         let sz = if font_size < 1.0 then 1.0 else font_size
         let clamped = Int.clamp idx 0 text.length
         let wrap = max_w > 0.0
-        match make_layout sz max_w wrap text with
+        match make_layout_cfg cfg sz max_w wrap text with
         | Maybe.None -> Geom.bounds (Flex.advance sz clamped text) 0.0 0.0 (sz * 1.3)
         | Maybe.Some layout ->
             let mut px = 0.0f
@@ -472,21 +558,30 @@ private def caret_rect :: f64 -> f64 -> i64 -> ref string -> Geom.Bounds = \font
             let h = if hm.height > 0.0 then hm.height as f64 else sz * 1.3
             Geom.bounds (if px < 0.0 then 0.0 else px as f64) (if hm.top < 0.0 then 0.0 else hm.top as f64) (hm.width as f64) h)
 
-/// 指定 UTF-16 インデックス位置までの水平オフセットを DirectWrite で計算します。
-def advance :: f64 -> i64 -> ref string -> f64 = \font_size idx text ->
+private def caret_rect :: f64 -> f64 -> i64 -> ref string -> Geom.Bounds = \font_size max_w idx text ->
+    let cfg = config ()
+    caret_rect_cfg cfg font_size max_w idx text
+
+/// 解決済みの Config を用いて指定 UTF-16 インデックスまでの水平オフセットを計算します。
+def advance_cfg :: ref Config -> f64 -> i64 -> ref string -> f64 = \cfg font_size idx text ->
     if text.length == 0 || idx <= 0 then
         0.0
     else
-        let rect = caret_rect font_size 0.0 idx text
+        let rect = caret_rect_cfg cfg font_size 0.0 idx text
         if rect.origin.x < 0.0 then 0.0 else rect.origin.x
 
-/// 行内の相対 X 座標から最も近い UTF-16 インデックスを返します。
-def index_at :: f64 -> f64 -> ref string -> i64 = \font_size rel_x text ->
+/// 指定 UTF-16 インデックス位置までの水平オフセットを DirectWrite で計算します。
+def advance :: f64 -> i64 -> ref string -> f64 = \font_size idx text ->
+    let cfg = config ()
+    advance_cfg cfg font_size idx text
+
+/// 解決済みの Config を用いて行内の相対 X 座標から最も近い UTF-16 インデックスを返します。
+def index_cfg :: ref Config -> f64 -> f64 -> ref string -> i64 = \cfg font_size rel_x text ->
     if text.length == 0 || rel_x <= 0.0 then
         0
     else
         Routine.with_locked_thread (\() ->
-            match make_layout font_size 0.0 false text with
+            match make_layout_cfg cfg font_size 0.0 false text with
             | Maybe.None -> Flex.index_at font_size rel_x text
             | Maybe.Some layout ->
                 let mut trailing = 0
@@ -498,6 +593,37 @@ def index_at :: f64 -> f64 -> ref string -> i64 = \font_size rel_x text ->
                     let pos = hm.position as i64
                     let step = if trailing != 0 then hm.length as i64 else 0
                     Int.clamp (pos + step) 0 text.length)
+
+/// 行内の相対 X 座標から最も近い UTF-16 インデックスを返します。
+def index_at :: f64 -> f64 -> ref string -> i64 = \font_size rel_x text ->
+    let cfg = config ()
+    index_cfg cfg font_size rel_x text
+
+/// 解決済みの Config を用いて行内の相対 X 座標の下にある書記素クラスタ開始位置を返します。
+def hit_char_cfg :: ref Config -> f64 -> f64 -> ref string -> i64 = \cfg font_size rel_x text ->
+    if text.length == 0 || rel_x <= 0.0 then
+        0
+    else
+        Routine.with_locked_thread (\() ->
+            match make_layout_cfg cfg font_size 0.0 false text with
+            | Maybe.None -> Flex.index_at font_size rel_x text
+            | Maybe.Some layout ->
+                let mut trailing = 0
+                let mut inside = 0
+                let mut hm = empty_hit()
+                if IDWriteTextLayout.hit_test_point layout (rel_x as f32) 1.0 trailing inside hm < 0 then
+                    0
+                elif inside != 0 then
+                    ImeState.boundary (Int.clamp (hm.position as i64) 0 text.length) text
+                else
+                    let pos = hm.position as i64
+                    let step = if trailing != 0 then hm.length as i64 else 0
+                    Int.clamp (pos + step) 0 text.length)
+
+/// 行内の相対 X 座標の下にある書記素クラスタの開始 UTF-16 インデックスを返します。
+def hit_char :: f64 -> f64 -> ref string -> i64 = \font_size rel_x text ->
+    let cfg = config ()
+    hit_char_cfg cfg font_size rel_x text
 
 private def create_white_brush :: ref ID2D1DCRenderTarget -> Maybe<ID2D1Brush> = \rt ->
     let white = D2DColorF { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
@@ -527,25 +653,26 @@ private def make_dc_rt :: unit -> Maybe<(ID2D1DCRenderTarget * ID2D1Brush)> = \(
             | Maybe.Some brush -> Maybe.Some (rt, brush)
             | Maybe.None -> Maybe.None
 
-private def render_on_dc :: ref ID2D1DCRenderTarget -> ref ID2D1Brush -> ref IDWriteTextLayout -> i64u -> i64u -> i64 -> i64 -> f64 -> f64 -> Maybe<Bitmap> = \rt brush layout hdc bits pw ph asc desc ->
+private def render_on_dc :: ref ID2D1DCRenderTarget -> ref ID2D1Brush -> ref IDWriteTextLayout -> i64u -> i64u -> i64 -> i64 -> i64 -> f64 -> f64 -> f64 -> Maybe<Bitmap> = \rt brush layout hdc bits pw ph pad_px asc desc logical_pad ->
     let rc = Win32.Rect { left: 0, top: 0, right: pw as i32, bottom: ph as i32 }
     if ID2D1DCRenderTarget.bind_dc rt hdc rc < 0 then
         Maybe.None
     else
         let clear_col = D2DColorF { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+        let off = pad_px as f32
         ID2D1DCRenderTarget.begin_draw rt
         ID2D1DCRenderTarget.clear rt clear_col
         ID2D1DCRenderTarget.set_text_aa rt D2D1_AA_GRAYSCALE
-        ID2D1DCRenderTarget.draw_layout rt (D2DPoint2F { x: 1.0, y: 1.0 }) layout brush D2D1_DRAW_COLOR_FONT
+        ID2D1DCRenderTarget.draw_layout rt (D2DPoint2F { x: off, y: off }) layout brush D2D1_DRAW_COLOR_FONT
         if ID2D1DCRenderTarget.end_draw rt 0 0 < 0 then
             Maybe.None
         else
             let total = pw * ph * 4
             let mut buf = Array.init total (\_ -> 0uy)
             let _ = c_copy_u8 buf bits (total as i64u)
-            Maybe.Some (Bitmap { width: pw, height: ph, ascent: asc, descent: desc, bgra: buf })
+            Maybe.Some (Bitmap { width: pw, height: ph, ascent: asc, descent: desc, pad: logical_pad, bgra: buf })
 
-private def draw_to_dc :: ref IDWriteTextLayout -> i64 -> i64 -> f64 -> f64 -> Maybe<Bitmap> = \layout pw ph asc desc ->
+private def draw_to_dc :: ref IDWriteTextLayout -> i64 -> i64 -> i64 -> f64 -> f64 -> f64 -> Maybe<Bitmap> = \layout pw ph pad_px asc desc logical_pad ->
     match make_dc_rt () with
     | Maybe.None -> Maybe.None
     | Maybe.Some (rt, brush) ->
@@ -580,7 +707,7 @@ private def draw_to_dc :: ref IDWriteTextLayout -> i64 -> i64 -> f64 -> f64 -> M
             Maybe.None
         else
             let old = c_select_obj hdc dib
-            let out = render_on_dc rt brush layout hdc bits pw ph asc desc
+            let out = render_on_dc rt brush layout hdc bits pw ph pad_px asc desc logical_pad
             let _ = c_select_obj hdc old
             let _ = c_delete_obj dib
             let _ = c_delete_dc hdc
@@ -592,23 +719,30 @@ private def raster_layout :: f64 -> ref IDWriteTextLayout -> Maybe<Bitmap> = \ef
         Maybe.None
     else
         let (asc, desc) = line_metrics layout
-        let pw = ((Math.ceil (m.width_with_trailing as f64)) as i64) + 4
-        let ph = ((Math.ceil (m.height as f64)) as i64) + 4
+        let pad_px = (Math.ceil eff) as i64
+        let logical_pad = (pad_px as f64) / eff
+        let pw = ((Math.ceil (m.width_with_trailing as f64)) as i64) + pad_px * 2 + 2
+        let ph = ((Math.ceil (m.height as f64)) as i64) + pad_px * 2 + 2
         if pw <= 0 || ph <= 0 then
             Maybe.None
         else
-            draw_to_dc layout pw ph (asc / eff) (desc / eff)
+            draw_to_dc layout pw ph pad_px (asc / eff) (desc / eff) logical_pad
 
-/// 文字列を DirectWrite + Direct2D でプリマルチプライド BGRA8 ビットマップへラスタライズします。
-def raster :: f64 -> f64 -> ref string -> Maybe<Bitmap> = \font_size scale text ->
+/// 解決済みの Config を用いてプリマルチプライド BGRA8 ビットマップへラスタライズします。
+def raster_cfg :: ref Config -> f64 -> f64 -> ref string -> Maybe<Bitmap> = \cfg font_size scale text ->
     if text.length == 0 then
         Maybe.None
     else
         let eff = if scale < 1.0 then 1.0 else scale
         let scaled = (if font_size < 1.0 then 1.0 else font_size) * eff
-        match make_layout scaled 0.0 false text with
+        match make_layout_cfg cfg scaled 0.0 false text with
         | Maybe.None -> Maybe.None
         | Maybe.Some layout -> raster_layout eff layout
+
+/// 文字列を DirectWrite + Direct2D でプリマルチプライド BGRA8 ビットマップへラスタライズします。
+def raster :: f64 -> f64 -> ref string -> Maybe<Bitmap> = \font_size scale text ->
+    let cfg = config ()
+    raster_cfg cfg font_size scale text
 
 test "DirectWrite measures wraps hit-tests and rasterizes Japanese and emoji" =
     let ascii = "Count: 0"
@@ -640,7 +774,48 @@ test "DirectWrite measures wraps hit-tests and rasterizes Japanese and emoji" =
     | Maybe.None -> assert false
     | Maybe.Some bmp ->
         assert (bmp.width > 40 && bmp.height > 16)
+        assert (bmp.pad == 1.0)
         let mut lit = 0
         for i in 0 ..< (bmp.width * bmp.height) do
             if bmp.bgra[i * 4 + 3] > 0 then lit += 1 else ()
         assert (lit > 40 && bmp.bgra[3] == 0)
+
+test "DirectWrite resolves system font locale and aligns HiDPI raster pad" =
+    let loc = ui_locale ()
+    let font = ui_font ()
+    assert (loc.length > 0)
+    assert (font.length > 0)
+    match c_dwrite_factory DWRITE_FACTORY_SHARED Com.iid with
+    | Result.Error _ -> assert false
+    | Result.Ok factory ->
+        match system_fonts factory with
+        | Maybe.None -> assert false
+        | Maybe.Some col ->
+            let missing = "__NonExistentAkariFont__"
+            let fb = pick_font missing col
+            assert (fb == "Segoe UI" || fb == "Yu Gothic UI" || fb == "Arial")
+            assert (fb != missing)
+    let sample = "灯り A 😀"
+    let base_sz = measure 18.0 sample
+    let scales = [1.0, 1.25, 1.5, 2.0]
+    for scale in scales do
+        match raster 18.0 scale sample with
+        | Maybe.None -> assert false
+        | Maybe.Some bmp ->
+            let pad_px = (Math.ceil scale) as i64
+            let expected_pad = (pad_px as f64) / scale
+            assert (bmp.pad == expected_pad)
+            let logical_w = (bmp.width as f64) / scale - expected_pad * 2.0
+            let logical_h = (bmp.height as f64) / scale - expected_pad * 2.0
+            assert (logical_w >= base_sz.width * 0.8 && logical_h >= base_sz.height * 0.8)
+            assert (bmp.bgra[3] == 0)
+            let mut min_x = bmp.width
+            for y in 0 ..< bmp.height do
+                for x in 0 ..< bmp.width do
+                    if bmp.bgra[(y * bmp.width + x) * 4 + 3] > 0 && x < min_x then min_x = x else ()
+            assert (min_x >= pad_px)
+
+    let phrase = "hello world"
+    let right_of_o = (advance 18.0 5 phrase) - 1.0
+    assert (index_at 18.0 right_of_o phrase == 5)
+    assert (hit_char 18.0 right_of_o phrase == 4)
