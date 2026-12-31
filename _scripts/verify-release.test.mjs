@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { parseReleaseVersion, verifyRepoVersion } from './verify-release.mjs';
+import { normalizeCompilerPath, parseReleaseVersion, verifyRepoVersion } from './verify-release.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -98,6 +98,20 @@ test('verifyRepoVersion detects mismatches across files, tags, and README snippe
             readme: goodReadme.replace(expectedSha, 'b'.repeat(64)),
         });
         assert.throws(() => verifyRepoVersion(dir, { expectedContentSha256: expectedSha }), /sha256 mismatch/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('normalizeCompilerPath resolves relative filesystem paths and preserves PATH names', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'akari-compiler-path-'));
+    try {
+        const localBin = join(dir, 'tsuzuri.exe');
+        writeFileSync(localBin, '', 'utf8');
+        assert.equal(normalizeCompilerPath('./target/toolchain/bin/tsuzuri', dir), resolve(dir, './target/toolchain/bin/tsuzuri'));
+        assert.equal(normalizeCompilerPath('tsuzuri.exe', dir), localBin);
+        assert.equal(normalizeCompilerPath('tsuzuri', dir), 'tsuzuri');
+        assert.equal(normalizeCompilerPath(localBin, dir), localBin);
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }

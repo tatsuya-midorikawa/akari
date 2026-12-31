@@ -5,9 +5,9 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveCompiler } from './check-api-style.mjs';
 
@@ -244,6 +244,18 @@ function renderReleaseNotes({ version, tag, assetName, releaseUrl, contentSha256
     ].join('\n');
 }
 
+export function normalizeCompilerPath(raw, baseDir = process.cwd()) {
+    if (!raw || isAbsolute(raw)) return raw;
+    if (raw.includes('/') || raw.includes('\\')) return resolve(baseDir, raw);
+    const candidate = resolve(baseDir, raw);
+    try {
+        return statSync(candidate).isFile() ? candidate : raw;
+    } catch (error) {
+        if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return raw;
+        throw error;
+    }
+}
+
 export function packageRelease(root = defaultRoot, { repo = 'tatsuya-midorikawa/akari', outDir, tag = '', compiler = null } = {}) {
     if (!REPO_RE.test(repo)) {
         throw new Error(`invalid repository name '${repo}': expected owner/repo`);
@@ -252,7 +264,7 @@ export function packageRelease(root = defaultRoot, { repo = 'tatsuya-midorikawa/
         throw new Error('--out-dir is required');
     }
     const info = verifyRepoVersion(root, { tag });
-    const tz = compiler ?? resolveCompiler(root);
+    const tz = normalizeCompilerPath(compiler ?? resolveCompiler(root));
     if (!tz) {
         throw new Error('tsuzuri compiler binary not found');
     }
