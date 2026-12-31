@@ -1,5 +1,12 @@
 namespace Akari
 
+/// ポインタ位置に応じたシステムカーソル種別を表します。
+union Cursor =
+    | Arrow
+    | IBeam
+    | Pointing
+    deriving (Eq, Display)
+
 /// ウィンドウホストから MVU ドライバへ送るコマンドです。
 union Command =
     | BuildScene of (Color * Geom.Size * ImeState)
@@ -19,6 +26,8 @@ union Command =
     | ScrollFontSize of (Geom.Size * ImeState * Scroll.State)
     | ScrollIndex of (Geom.Point * Geom.Size * ImeState * Scroll.State)
     | ScrollBias of (Geom.Point * Geom.Size * ImeState * Scroll.State)
+    | ScrollCursor of (Geom.Point * Geom.Size * ImeState * Scroll.State)
+    | ScrollTextHit of (Geom.Point * Geom.Size * ImeState * Scroll.State)
     | CommitInput of (string * Geom.Size * ImeState)
     | ScrollCommit of (string * Geom.Size * ImeState * Scroll.State)
     | CandidateRect of (i64 * i64 * Geom.Size * ImeState)
@@ -40,6 +49,8 @@ union Response =
     | FontSizeFound of f64
     | CharIndex of i64
     | CharBias of (i64 * bool)
+    | CursorFound of Cursor
+    | TextHitFound of Maybe<(f64 * f64 * i64 * i64)>
 
 private def eval_tree :: i64 -> ref Owned.Function<'state, ('state * Node<'msg>)> -> Node<'msg> = \state_tok view_ref ->
     let mut tree: Node<'msg> = Node.empty()
@@ -87,6 +98,96 @@ private def apply_msgs :: i64 -> ref Owned.Function<('msg * 'state), ('state * [
         match Vec.pop_mut rev with
         | Maybe.Some msg -> apply_msg state_tok upd_ref fx_ref msg
         | Maybe.None -> ()
+
+private pure def slot_cursor :: ref Flex.Slot<'msg> -> Maybe<Cursor> = \s ->
+    if s.is_text_input then
+        Maybe.Some Cursor.IBeam
+    else
+        match s.event with
+        | Maybe.Some (Node.Event.Click _) -> Maybe.Some Cursor.Pointing
+        | _ ->
+            if Scroll.blocks false s.behavior then Maybe.Some Cursor.Arrow else Maybe.None
+
+private def cursor_layer :: i64 -> Geom.Point -> ref Vec<Flex.Slot<'msg>> -> Maybe<Cursor> = \layer pt slots ->
+    let mut i = Vec.len slots
+    let mut found: Maybe<Cursor> = Maybe.None
+    while i > 0 && found == Maybe.None do
+        i -= 1
+        let s = Vec.at i slots
+        if s.layer == layer && Scroll.hit pt s.clip s.bounds then
+            found = slot_cursor s
+        else
+            ()
+    found
+
+private record CursorSlot {
+    layer: i64,
+    clip: Maybe<Geom.Bounds>,
+    bounds: Geom.Bounds,
+    cursor: Maybe<Cursor>,
+}
+
+private record CursorCache {
+    valid: bool,
+    viewport: Geom.Size,
+    slots: [CursorSlot],
+}
+
+private def extract_cursor_slots :: ref Flex.Layout<'msg> -> [CursorSlot] = \layout ->
+    let n = Vec.len layout.slots
+    let mut out: Vec<CursorSlot> = Vec.with_cap n
+    for i in 0 ..< n do
+        let s = Vec.at i layout.slots
+        Vec.push (CursorSlot { layer: s.layer, clip: s.clip, bounds: s.bounds, cursor: slot_cursor s }) out
+    Vec.to_array out
+
+private pure def query_cursor_slots :: Geom.Point -> ref [CursorSlot] -> Cursor = \pt slots ->
+    let mut i = slots.length
+    let mut best_layer = 0
+    let mut found: Maybe<Cursor> = Maybe.None
+    while i > 0 do
+        i -= 1
+        let s = ref slots[i]
+        if Scroll.hit pt s.clip s.bounds then
+            match (s.cursor, found) with
+            | (Maybe.Some cur, Maybe.None) ->
+                best_layer = s.layer
+                found = Maybe.Some cur
+            | (Maybe.Some cur, Maybe.Some _) ->
+                if s.layer > best_layer then
+                    best_layer = s.layer
+                    found = Maybe.Some cur
+                else
+                    ()
+            | _ -> ()
+        else
+            ()
+    Maybe.or Cursor.Arrow found
+
+private def save_cursor_cache :: ref Mutex<CursorCache> -> Geom.Size -> ref Flex.Layout<'msg> -> unit = \cache vp layout ->
+    let slots = extract_cursor_slots layout
+    Mutex.with_lock cache (\c ->
+        c.valid = true
+        c.viewport = vp
+        c.slots = slots)
+
+private def clear_cursor_cache :: ref Mutex<CursorCache> -> unit = \cache ->
+    Mutex.with_lock cache (\c ->
+        c.valid = false)
+
+/// 前面レイヤー・クリップ・透過設定を反映し、指定座標のカーソル種別を返します。
+def hit_cursor :: Geom.Point -> ref Flex.Layout<'msg> -> Cursor = \pt layout ->
+    let mut last = 0
+    for i in 0 ..< Vec.len layout.slots do
+        let s = Vec.at i layout.slots
+        if s.layer > last then last = s.layer else ()
+    let mut found: Maybe<Cursor> = Maybe.None
+    for pass in 0 ..< last + 1 do
+        if found == Maybe.None then
+            found = cursor_layer (last - pass) pt layout.slots
+        else
+            ()
+    Maybe.or Cursor.Arrow found
 
 private def find_center :: ref string -> ref Flex.Layout<'msg> -> Maybe<Geom.Point> = \target_id layout ->
     let mut found: Maybe<Geom.Point> = Maybe.None
@@ -310,6 +411,8 @@ def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string)
     let state_tok = Anchor.token state_anchor
     let upd_fn = prog.update
     let vw_fn = prog.view
+    let cursor_cache = Arc.new (Mutex.create (CursorCache { valid: false, viewport: Geom.size 0.0 0.0, slots: [] }))
+    let c_cap = Arc.share cursor_cache
     let driver =
         Owned.function (\cmd ->
             let u_ref = ref upd_fn
@@ -318,13 +421,16 @@ def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string)
             let m_ref = ref measure_fn
             let a_ref = ref advance_fn
             let i_ref = ref index_fn
+            let c_ref = Arc.get c_cap
             match cmd with
             | BuildScene (clear_col, vp, ime) ->
                 let layout = eval_layout state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp ime
+                save_cursor_cache c_ref vp layout
                 let batch = Primitive.compile clear_col (\sz idx s -> Owned.call a_ref (sz, idx, $"{s}")) layout
                 SceneBuilt batch
             | FocusScene (clear_col, vp, fid, ime) ->
                 let layout = eval_layout state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp ime |> Flex.focus fid
+                save_cursor_cache c_ref vp layout
                 let batch = Primitive.compile clear_col (\sz idx s -> Owned.call a_ref (sz, idx, $"{s}")) layout
                 SceneBuilt batch
             | CenterOfId (target_id, vp, ime) ->
@@ -333,6 +439,7 @@ def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string)
                 CenterFound found
             | PointerDown (pt, vp, ime) ->
                 let layout = eval_layout state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp ime
+                save_cursor_cache c_ref vp layout
                 let hit = Flex.hit pt layout.slots
                 let (click, focus, hit_input, handled) = hit
                 let (focus, caret) =
@@ -346,11 +453,13 @@ def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string)
             | FocusDown (pt, vp, fid, ime) ->
                 let (node, registry) = Focus.scan_metric (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (Scroll.empty()) (ImeState.clone ime) (eval_tree state_tok v_ref)
                 let layout = node |> Flex.compute (\sz s -> Owned.call m_ref (sz, $"{s}")) ime vp
+                save_cursor_cache c_ref vp layout
                 let (target, caret) = resolve_target_caret i_ref pt layout (focus_target pt layout registry)
                 let (click, _, hit_input, handled) = Flex.hit pt layout.slots
                 handle_focus_pointer state_tok u_ref e_ref (click, hit_input, handled) target caret fid ime
             | BuildScroll (clear_col, vp, fid, ime, scroll) ->
                 let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp ime scroll |> Flex.focus fid
+                save_cursor_cache c_ref vp layout
                 let batch = Primitive.compile clear_col (\sz idx s -> Owned.call a_ref (sz, idx, $"{s}")) layout
                 let copy = Scroll.clone scroll
                 let next = Flex.sync layout copy
@@ -359,10 +468,12 @@ def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string)
             | ScrollDown (pt, vp, fid, ime, scroll) ->
                 let (node, registry) = Focus.scan_metric (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (Scroll.clone scroll) (ImeState.clone ime) (eval_tree state_tok v_ref)
                 let layout = node |> Flex.compute_scroll (\sz s -> Owned.call m_ref (sz, $"{s}")) ime scroll vp
+                save_cursor_cache c_ref vp layout
                 let (target, caret) = resolve_target_caret i_ref pt layout (focus_target pt layout registry)
                 let (click, _, hit_input, handled) = Flex.hit pt layout.slots
                 handle_focus_pointer state_tok u_ref e_ref (click, hit_input, handled) target caret fid ime
             | Wheel (pt, delta, vp, ime, scroll) ->
+                clear_cursor_cache c_ref
                 let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp ime scroll
                 let copy = Scroll.clone scroll
                 let (next, handled) = Flex.wheel pt delta layout copy
@@ -399,7 +510,38 @@ def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string)
                 let (idx, trailing) = Flex.caret_bias (\sz x s -> Owned.call i_ref (sz, x, $"{s}")) pt ime.focused_id layout
                 let _ = layout
                 CharBias (idx, trailing)
+            | ScrollCursor (pt, vp, ime, scroll) ->
+                let cached = Mutex.with_lock c_ref (\c ->
+                    if c.valid && c.viewport == vp then
+                        Maybe.Some (query_cursor_slots pt c.slots)
+                    else
+                        Maybe.None)
+                match cached with
+                | Maybe.Some cur -> CursorFound cur
+                | Maybe.None ->
+                    let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp ime scroll
+                    save_cursor_cache c_ref vp layout
+                    let cur = hit_cursor pt layout
+                    let _ = layout
+                    CursorFound cur
+            | ScrollTextHit (pt, vp, ime, scroll) ->
+                let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp ime scroll
+                let mut hit: Maybe<(f64 * f64 * i64 * i64)> = Maybe.None
+                for ti in 0 ..< layout.texts.length do
+                    let t = ref layout.texts[ti]
+                    if t.input_id != "" && t.input_id == ime.focused_id && t.lines.length > 0 then
+                        let rel_y = pt.y - t.bounds.origin.y
+                        let mut li = 0
+                        for k in 0 ..< t.lines.length do
+                            if rel_y >= t.lines[k].bounds.origin.y then li = k else ()
+                        let line = ref t.lines[li]
+                        hit = Maybe.Some (t.font_size, pt.x - t.bounds.origin.x, line.start, line.end)
+                    else
+                        ()
+                let _ = layout
+                TextHitFound hit
             | KeyDown (k, vp, fid, ime) ->
+                clear_cursor_cache c_ref
                 if (k.code == Focus.HOME || k.code == Focus.END) && ime.focused_id != "" then
                     let initial = Focus.press_metric (\sz s -> Owned.call m_ref (sz, $"{s}")) (Scroll.empty()) vp k fid (ImeState.clone ime) (eval_tree state_tok v_ref)
                     let empty_s = Scroll.empty()
@@ -413,6 +555,7 @@ def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string)
                     let (result, moved) = vertical_key state_tok v_ref m_ref a_ref i_ref k vp (Scroll.empty()) initial
                     key_cmd state_tok u_ref e_ref v_ref m_ref k vp (Scroll.empty()) [] result moved Maybe.None
             | ClipKey (k, vp, fid, ime, scroll, board) ->
+                clear_cursor_cache c_ref
                 if (k.code == Focus.HOME || k.code == Focus.END) && ime.focused_id != "" then
                     let initial = Focus.press_metric (\sz s -> Owned.call m_ref (sz, $"{s}")) (Scroll.clone scroll) vp k fid (ImeState.clone ime) (eval_tree state_tok v_ref)
                     let fid_copy = $"{ime.focused_id}"
@@ -425,14 +568,17 @@ def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string)
                     let (result, moved) = vertical_key state_tok v_ref m_ref a_ref i_ref k vp (Scroll.clone scroll) initial
                     key_cmd state_tok u_ref e_ref v_ref m_ref k vp scroll [] result moved (Maybe.Some board)
             | SyncFocus (vp, fid, ime) ->
+                clear_cursor_cache c_ref
                 let (_, registry) = Focus.scan_metric (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (Scroll.empty()) (ImeState.clone ime) (eval_tree state_tok v_ref)
                 let (next_fid, next_ime) = Focus.sync registry fid ime
                 FocusState (next_fid, next_ime)
             | SyncScroll (vp, fid, ime, scroll) ->
+                clear_cursor_cache c_ref
                 let (_, registry) = Focus.scan_metric (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (Scroll.clone scroll) (ImeState.clone ime) (eval_tree state_tok v_ref)
                 let (next_fid, next_ime) = Focus.sync registry fid ime
                 FocusState (next_fid, next_ime)
             | CommitInput (committed, vp, ime) ->
+                clear_cursor_cache c_ref
                 let layout = eval_layout state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp ime
                 match find_input_msg ime.focused_id committed layout.slots with
                 | Maybe.Some msg ->
@@ -440,6 +586,7 @@ def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string)
                     CommitResult true
                 | Maybe.None -> CommitResult false
             | ScrollCommit (committed, vp, ime, scroll) ->
+                clear_cursor_cache c_ref
                 let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp ime scroll
                 match find_input_msg ime.focused_id committed layout.slots with
                 | Maybe.Some msg ->
@@ -455,3 +602,37 @@ def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string)
                 let idx = find_char_index i_ref pt ime.focused_id layout
                 CharIndex idx)
     (state_anchor, driver)
+
+test "Cursor SessionDriver reuses cached cursor slots across ScrollCursor queries" =
+    let views = Arc.new (Atomic.create 0)
+    let views_vw = Arc.share views
+    let prog = Program {
+        initial: (0, []),
+        update: Owned.function (\((_: unit), s) -> (s, [])),
+        view: Owned.function (\s ->
+            let _ = Atomic.fetch_add (Arc.get views_vw) 1
+            let tree = Node.col [
+                Node.input "in" "" "abc" |> Node.width 100.0 |> Node.height 30.0,
+                Node.button "btn" "Go" () |> Node.width 100.0 |> Node.height 30.0,
+            ]
+            (s, tree)),
+    }
+    let mfn = Owned.function (\((sz: f64), (s: string)) -> Flex.measure sz s)
+    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> Flex.advance sz idx s)
+    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> Flex.index_at sz x s)
+    let (state_anchor, driver) = prog |> create (Owned.function (\(_: unit) -> ())) mfn afn ifn
+    let vp = Geom.size 200.0 120.0
+    let _ = Owned.call driver (Command.BuildScroll (Color.clear(), vp, "", ImeState.empty(), Scroll.empty()))
+    assert (Atomic.load (Arc.get views) == 1)
+    let r_in = Owned.call driver (Command.ScrollCursor (Geom.point 10.0 10.0, vp, ImeState.empty(), Scroll.empty()))
+    let r_btn = Owned.call driver (Command.ScrollCursor (Geom.point 10.0 40.0, vp, ImeState.empty(), Scroll.empty()))
+    let r_bg = Owned.call driver (Command.ScrollCursor (Geom.point 150.0 100.0, vp, ImeState.empty(), Scroll.empty()))
+    let _ = Anchor.token state_anchor
+    let is_cur = \want resp ->
+        match resp with
+        | Response.CursorFound c -> c == want
+        | _ -> false
+    assert (is_cur Cursor.IBeam r_in)
+    assert (is_cur Cursor.Pointing r_btn)
+    assert (is_cur Cursor.Arrow r_bg)
+    assert (Atomic.load (Arc.get views) == 1)

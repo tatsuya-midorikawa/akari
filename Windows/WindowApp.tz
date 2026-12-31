@@ -32,8 +32,14 @@ private record HostState {
     focus: Focus.Id,
     scroll: Scroll.State,
     drag: Maybe<i64>,
+    drag_mode: i64,
+    drag_span: (i64 * i64),
     reconvert_ctx: Maybe<(i64 * i64)>,
+    cursor: SessionDriver.Cursor,
+    click_state: Win32.ClickState,
     renderer: D3D11Renderer.Renderer,
+    text_cfg_store: Anchor.Shared<Mutex<TextSystem.Config>>,
+    text_cfg_tok: i64,
     target: Maybe<D3D11Renderer.SwapTarget>,
     scheduler: Maybe<Win32.Scheduler>,
     background: Color,
@@ -287,9 +293,27 @@ private def sync_ime_ctx :: i64 -> unit = \tok ->
     else
         ()
 
+private def make_text_cfg :: unit -> (Anchor.Shared<Mutex<TextSystem.Config>> * i64) = \() ->
+    let store = Anchor.create_shared (Mutex.create (TextSystem.config ()))
+    let tok = Anchor.shared_token store
+    (store, tok)
+
+private def read_text_cfg :: i64 -> TextSystem.Config = \cfg_tok ->
+    match cfg_tok |> Anchor.read_shared (\(m: ref Mutex<TextSystem.Config>) ->
+        Mutex.with_lock m (\c -> TextSystem.Config { font: $"{c.font}", locale: $"{c.locale}" })) with
+    | Result.Ok cfg -> cfg
+    | Result.Error _ -> TextSystem.config ()
+
+private def write_text_cfg :: i64 -> ref TextSystem.Config -> unit = \cfg_tok next_cfg ->
+    let _ = cfg_tok |> Anchor.read_shared (\(m: ref Mutex<TextSystem.Config>) ->
+        Mutex.with_lock m (\c ->
+            deref c = TextSystem.Config { font: $"{next_cfg.font}", locale: $"{next_cfg.locale}" }))
+
 private def sync_candidate :: ref HostState -> unit = \host ->
     match candidate_bounds host with
-    | Maybe.Some (rect, font_size) -> Ime.update_candidate host.hwnd host.scale font_size rect
+    | Maybe.Some (rect, font_size) ->
+        let cfg = read_text_cfg host.text_cfg_tok
+        Ime.update_candidate_font host.hwnd host.scale font_size cfg.font rect
     | Maybe.None -> ()
 
 private def refresh_candidate :: i64 -> unit = \tok ->
@@ -297,14 +321,16 @@ private def refresh_candidate :: i64 -> unit = \tok ->
         match tok |> Anchor.read (\(host: ref HostState) ->
             if ImeState.is_marked host.ime then
                 match candidate_bounds host with
-                | Maybe.Some (rect, font_size) -> Maybe.Some (host.hwnd, host.scale, font_size, rect)
+                | Maybe.Some (rect, font_size) ->
+                    let cfg = read_text_cfg host.text_cfg_tok
+                    Maybe.Some (host.hwnd, host.scale, font_size, cfg.font, rect)
                 | Maybe.None -> Maybe.None
             else
                 Maybe.None) with
         | Result.Ok val -> val
         | Result.Error _ -> Maybe.None
     match target with
-    | Maybe.Some (hwnd, scale, font_size, rect) -> Ime.update_candidate hwnd scale font_size rect
+    | Maybe.Some (hwnd, scale, font_size, font, rect) -> Ime.update_candidate_font hwnd scale font_size font rect
     | Maybe.None -> ()
 
 private def apply_delete_key :: Focus.Key -> i64 -> Geom.Size -> ref Scroll.State -> own ImeState -> (ImeState * bool) = \k driver_tok vp scroll ime ->
@@ -530,33 +556,93 @@ private def handle_ime_end :: i64 -> unit = \tok ->
     else
         ()
 
+private def hit_char_index :: Geom.Point -> ref HostState -> Maybe<i64> = \pt host ->
+    let cmd = SessionDriver.Command.ScrollTextHit (pt, host.viewport, ImeState.clone host.ime, Scroll.clone host.scroll)
+    match invoke_driver host.driver_tok cmd with
+    | Maybe.Some (SessionDriver.Response.TextHitFound (Maybe.Some (sz, rel_x, ls, le))) ->
+        let part = ImeState.slice ls le host.ime.buffer
+        let cfg = read_text_cfg host.text_cfg_tok
+        Maybe.Some (ls + TextSystem.hit_char_cfg cfg sz rel_x part)
+    | _ -> Maybe.None
+
+private pure def drag_ime :: i64 -> (i64 * i64) -> i64 -> i64 -> bool -> own ImeState -> ImeState = \mode span start idx trailing ime ->
+    if mode == 2 then
+        ImeState.drag_span span (ImeState.word_bounds idx ime.buffer) ime
+    elif mode == 3 then
+        ImeState.drag_span span (ImeState.line_bounds idx ime.buffer) ime
+    else
+        ime |> ImeState.move start false |> ImeState.move idx true |> ImeState.bias trailing
+
 private def handle_mouse_move :: i64 -> i64 -> unit = \tok l_param ->
     let mut changed = false
+    let mut hover_cursor = Maybe.None
     let changed_ref = ref mut changed
+    let cursor_ref = ref mut hover_cursor
     let _ = tok |> Anchor.update (\(host: HostState) ->
+        let pt = logical_point host.scale l_param
         match host.drag with
-        | Maybe.None -> host
-        | Maybe.Some start ->
-            let pt = logical_point host.scale l_param
-            let cmd = SessionDriver.Command.ScrollBias (pt, host.viewport, ImeState.clone host.ime, Scroll.clone host.scroll)
+        | Maybe.None ->
+            let cmd = SessionDriver.Command.ScrollCursor (pt, host.viewport, ImeState.clone host.ime, Scroll.clone host.scroll)
             match invoke_driver host.driver_tok cmd with
-            | Maybe.Some (SessionDriver.Response.CharBias (idx, trailing)) ->
-                let next_ime = host.ime |> ImeState.move start false |> ImeState.move idx true |> ImeState.bias trailing
-                deref changed_ref = true
-                { host with ime = next_ime }
-            | _ -> host)
+            | Maybe.Some (SessionDriver.Response.CursorFound next_cur) ->
+                if next_cur != host.cursor then
+                    deref cursor_ref = Maybe.Some next_cur
+                    { host with cursor = next_cur }
+                else
+                    host
+            | _ -> host
+        | Maybe.Some start ->
+            if host.drag_mode >= 2 then
+                match hit_char_index pt host with
+                | Maybe.Some idx ->
+                    let next_ime = drag_ime host.drag_mode host.drag_span start idx false host.ime
+                    deref changed_ref = true
+                    { host with ime = next_ime }
+                | Maybe.None -> host
+            else
+                let cmd = SessionDriver.Command.ScrollBias (pt, host.viewport, ImeState.clone host.ime, Scroll.clone host.scroll)
+                match invoke_driver host.driver_tok cmd with
+                | Maybe.Some (SessionDriver.Response.CharBias (idx, trailing)) ->
+                    let next_ime = drag_ime host.drag_mode host.drag_span start idx trailing host.ime
+                    deref changed_ref = true
+                    { host with ime = next_ime }
+                | _ -> host)
+    match hover_cursor with
+    | Maybe.Some cur -> Win32.set_cursor cur
+    | Maybe.None -> ()
     if changed then
         let _ = redraw_host tok
     else
         ()
 
-private def handle_down :: i64 -> i64u -> i64 -> unit = \tok hwnd l_param ->
+private pure def click_select :: i64 -> i64 -> own ImeState -> (ImeState * i64 * (i64 * i64)) = \count hit_pos ime ->
+    if ime.focused_id == "" then
+        (ime, 0, (0, 0))
+    else
+        let pos = Int.clamp hit_pos 0 ime.buffer.length
+        if count == 2 then
+            let span = ImeState.word_bounds pos ime.buffer
+            let (lo, hi) = span
+            (ImeState.select_range lo hi ime, 2, span)
+        elif count == 3 then
+            let span = ImeState.line_bounds pos ime.buffer
+            let (lo, hi) = span
+            (ImeState.select_range lo hi ime, 3, span)
+        else
+            (ime, 1, (pos, pos))
+
+private def handle_down :: i64 -> i64u -> i64 -> bool -> unit = \tok hwnd l_param is_dbl ->
     Win32.set_capture hwnd
+    let (max_ms, max_dx, max_dy) = Win32.dblclk_params ()
+    let now = Win32.msg_time ()
+    let px = Win32.lo_i16 l_param
+    let py = Win32.hi_i16 l_param
     let mut cancel_hwnd = 0ul
     let cancel_ref = ref mut cancel_hwnd
     let _ = tok |> Anchor.update (\(host: HostState) ->
         let prev_input = $"{host.ime.focused_id}"
         let prev_marked = ImeState.is_marked host.ime
+        let click = Win32.advance_click max_ms max_dx max_dy now px py is_dbl host.click_state
         let pt = logical_point host.scale l_param
         let cmd = SessionDriver.Command.ScrollDown (pt, host.viewport, $"{host.focus}", ImeState.clone host.ime, Scroll.clone host.scroll)
         match invoke_driver host.driver_tok cmd with
@@ -565,16 +651,41 @@ private def handle_down :: i64 -> i64u -> i64 -> unit = \tok hwnd l_param ->
                 deref cancel_ref = host.hwnd
             else
                 ()
-            let drag = if ime.focused_id == "" then Maybe.None else Maybe.Some (ImeState.caret ime)
-            let updated = { host with focus = fid, ime = ime, drag = drag, high_surrogate = 0 }
+            let caret_pos = ImeState.caret ime
+            let hit_host = { host with focus = fid, ime = ImeState.clone ime }
+            let hit_pos =
+                if click.count >= 2 && ime.focused_id != "" then
+                    Maybe.or caret_pos (hit_char_index pt hit_host)
+                else
+                    caret_pos
+            let (selected_ime, mode, span) = click_select click.count hit_pos ime
+            let drag = if selected_ime.focused_id == "" then Maybe.None else Maybe.Some caret_pos
+            let next_reconv = if prev_input != selected_ime.focused_id then Maybe.None else hit_host.reconvert_ctx
+            let updated = { hit_host with ime = selected_ime, drag = drag, drag_mode = mode, drag_span = span, reconvert_ctx = next_reconv, click_state = click, high_surrogate = 0 }
             sync_candidate updated
             updated
-        | _ -> host)
+        | _ -> { host with click_state = click })
     if cancel_hwnd != 0 then
         Ime.cancel cancel_hwnd
     else
         ()
     let _ = redraw_host tok
+
+private def handle_focus_lost :: i64 -> i64u -> unit = \tok hwnd ->
+    let _ = tok |> Anchor.update (\(host: HostState) ->
+        { host with drag = Maybe.None, drag_mode = 0, reconvert_ctx = Maybe.None, high_surrogate = 0, suppress_char = false, click_state = Win32.empty_click() })
+    Win32.release_capture_if hwnd
+
+private def handle_set_cursor :: i64 -> i64u -> i32u -> i64u -> i64 -> i64 = \tok hwnd msg w_param l_param ->
+    if Win32.lo_i16 l_param != Win32.HTCLIENT then
+        Win32.def_proc hwnd msg w_param l_param
+    else
+        let cur =
+            match tok |> Anchor.read (\(host: ref HostState) -> host.cursor) with
+            | Result.Ok c -> c
+            | Result.Error _ -> SessionDriver.Cursor.Arrow
+        Win32.set_cursor cur
+        1
 
 private def handle_wheel :: i64 -> i64u -> i32u -> i64u -> i64 -> unit = \tok hwnd msg w_param l_param ->
     let (cx, cy) = Win32.screen_to_client hwnd (Win32.lo_i16 l_param as i32) (Win32.hi_i16 l_param as i32)
@@ -638,13 +749,24 @@ private def handle_minmax :: i64 -> i64u -> i32u -> i64u -> i64 -> i64 = \tok hw
     | Maybe.None -> Win32.def_proc hwnd msg w_param l_param
 
 private def handle_setting_change :: i64 -> i64u -> unit = \tok hwnd ->
-    let bg_opt =
-        match tok |> Anchor.read (\(host: ref HostState) -> Maybe.Some host.background) with
-        | Result.Ok v -> v
-        | Result.Error _ -> Maybe.None
-    match bg_opt with
+    let next_cfg = TextSystem.config ()
+    let mut bg_out = Maybe.None
+    let mut font_changed = false
+    let bg_ref = ref mut bg_out
+    let fc_ref = ref mut font_changed
+    let _ = tok |> Anchor.update (\(host: HostState) ->
+        let (next_r, changed) = D3D11Renderer.sync_font next_cfg host.renderer
+        write_text_cfg host.text_cfg_tok next_cfg
+        deref bg_ref = Maybe.Some host.background
+        deref fc_ref = changed
+        { host with renderer = next_r })
+    match bg_out with
     | Maybe.Some bg -> Win32.apply_dark_frame hwnd (Win32.dark_frame (Win32.system_dark_mode ()) bg)
     | Maybe.None -> ()
+    if font_changed then
+        let _ = redraw_host tok
+    else
+        ()
 
 private def on_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_param l_param ->
     let tok = Win32.get_user_data hwnd
@@ -670,18 +792,32 @@ private def on_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_para
     elif msg == Win32.WM_SETTINGCHANGE then
         handle_setting_change tok hwnd
         Win32.def_proc hwnd msg w_param l_param
+    elif msg == Win32.WM_SETCURSOR then
+        handle_set_cursor tok hwnd msg w_param l_param
+    elif msg == Win32.WM_KILLFOCUS then
+        handle_focus_lost tok hwnd
+        0
+    elif msg == Win32.WM_ACTIVATE then
+        if Win32.lo_i16 (w_param as i64) == Win32.WA_INACTIVE then
+            handle_focus_lost tok hwnd
+        else
+            ()
+        Win32.def_proc hwnd msg w_param l_param
     elif msg == Win32.WM_MOUSEMOVE then
         handle_mouse_move tok l_param
         0
     elif msg == Win32.WM_LBUTTONDOWN then
-        handle_down tok hwnd l_param
+        handle_down tok hwnd l_param false
+        0
+    elif msg == Win32.WM_LBUTTONDBLCLK then
+        handle_down tok hwnd l_param true
         0
     elif msg == Win32.WM_LBUTTONUP then
         Win32.release_capture ()
-        let _ = tok |> Anchor.update (\(host: HostState) -> { host with drag = Maybe.None })
+        let _ = tok |> Anchor.update (\(host: HostState) -> { host with drag = Maybe.None, drag_mode = 0 })
         0
     elif msg == Win32.WM_CAPTURECHANGED || msg == Win32.WM_CANCELMODE then
-        let _ = tok |> Anchor.update (\(host: HostState) -> { host with drag = Maybe.None })
+        let _ = tok |> Anchor.update (\(host: HostState) -> { host with drag = Maybe.None, drag_mode = 0 })
         0
     elif msg == Win32.WM_KEYDOWN then
         let ctrl = Win32.key_down Ime.VK_CONTROL
@@ -742,16 +878,16 @@ private def on_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_para
     else
         Win32.def_proc hwnd msg w_param l_param
 
-private def driver_for :: own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> (Anchor<'state> * Owned.Function<SessionDriver.Command, SessionDriver.Response>) = \fx_fn prog ->
-    let mfn = Owned.function (\((sz: f64), (s: string)) -> TextSystem.measure sz s)
-    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> TextSystem.advance sz idx s)
-    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> TextSystem.index_at sz x s)
+private def driver_for :: i64 -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> (Anchor<'state> * Owned.Function<SessionDriver.Command, SessionDriver.Response>) = \cfg_tok fx_fn prog ->
+    let mfn = Owned.function (\((sz: f64), (s: string)) -> TextSystem.measure_cfg (read_text_cfg cfg_tok) sz s)
+    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> TextSystem.advance_cfg (read_text_cfg cfg_tok) sz idx s)
+    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> TextSystem.index_cfg (read_text_cfg cfg_tok) sz x s)
     prog |> SessionDriver.create fx_fn mfn afn ifn
 
-private def effect_driver :: Send<'msg> => own Effect.RuntimeSink<'msg> -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Program<'state, 'msg, 'fx> -> (Anchor<'state> * Owned.Function<SessionDriver.Command, SessionDriver.Response> * Owned.Function<unit, i64>) = \sink fx_fn prog ->
-    let mfn = Owned.function (\((sz: f64), (s: string)) -> TextSystem.measure sz s)
-    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> TextSystem.advance sz idx s)
-    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> TextSystem.index_at sz x s)
+private def effect_driver :: Send<'msg> => i64 -> own Effect.RuntimeSink<'msg> -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Program<'state, 'msg, 'fx> -> (Anchor<'state> * Owned.Function<SessionDriver.Command, SessionDriver.Response> * Owned.Function<unit, i64>) = \cfg_tok sink fx_fn prog ->
+    let mfn = Owned.function (\((sz: f64), (s: string)) -> TextSystem.measure_cfg (read_text_cfg cfg_tok) sz s)
+    let afn = Owned.function (\((sz: f64), (idx: i64), (s: string)) -> TextSystem.advance_cfg (read_text_cfg cfg_tok) sz idx s)
+    let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> TextSystem.index_cfg (read_text_cfg cfg_tok) sz x s)
     prog |> EffectDriver.create sink fx_fn mfn afn ifn
 
 private def open_hwnd :: ref WindowOptions -> i32u -> Maybe<(i64u * Geom.Size * f64 * i32u)> = \opts base_style ->
@@ -779,14 +915,15 @@ private def open_hwnd :: ref WindowOptions -> i32u -> Maybe<(i64u * Geom.Size * 
         let vp = Geom.size (Win32.to_logical scale (pw as f64)) (Win32.to_logical scale (ph as f64))
         Maybe.Some (hwnd, vp, scale, style)
 
-private def attach_host :: i64u -> Geom.Size -> f64 -> Color -> i32u -> Maybe<Geom.Size> -> i64 -> own Win32.Scheduler -> bool -> Maybe<Anchor<HostState>> = \hwnd vp scale bg win_style min_size driver_tok sched visible ->
+private def attach_host_cfg :: own Anchor.Shared<Mutex<TextSystem.Config>> -> i64 -> i64u -> Geom.Size -> f64 -> Color -> i32u -> Maybe<Geom.Size> -> i64 -> own Win32.Scheduler -> bool -> Maybe<Anchor<HostState>> = \cfg_store cfg_tok hwnd vp scale bg win_style min_size driver_tok sched visible ->
     let (pw, ph) = Win32.client_size hwnd
     match D3D11Renderer.create () with
     | Maybe.None ->
         Win32.close_scheduler sched
         Win32.destroy hwnd
         Maybe.None
-    | Maybe.Some renderer ->
+    | Maybe.Some raw_renderer ->
+        let (renderer, _) = D3D11Renderer.sync_font (read_text_cfg cfg_tok) raw_renderer
         match D3D11Renderer.swapchain hwnd pw ph renderer with
         | Maybe.None ->
             Win32.close_scheduler sched
@@ -804,8 +941,14 @@ private def attach_host :: i64u -> Geom.Size -> f64 -> Color -> i32u -> Maybe<Ge
                 focus: "",
                 scroll: Scroll.empty(),
                 drag: Maybe.None,
+                drag_mode: 0,
+                drag_span: (0, 0),
                 reconvert_ctx: Maybe.None,
+                cursor: SessionDriver.Cursor.Arrow,
+                click_state: Win32.empty_click(),
                 renderer: renderer,
+                text_cfg_store: cfg_store,
+                text_cfg_tok: cfg_tok,
                 target: Maybe.Some target,
                 scheduler: Maybe.Some sched,
                 background: bg,
@@ -826,6 +969,10 @@ private def attach_host :: i64u -> Geom.Size -> f64 -> Color -> i32u -> Maybe<Ge
             Win32.set_user_data hwnd (Anchor.token host_anchor)
             if visible then Win32.show hwnd true else ()
             Maybe.Some host_anchor
+
+private def attach_host :: i64u -> Geom.Size -> f64 -> Color -> i32u -> Maybe<Geom.Size> -> i64 -> own Win32.Scheduler -> bool -> Maybe<Anchor<HostState>> = \hwnd vp scale bg win_style min_size driver_tok sched visible ->
+    let (cfg_store, cfg_tok) = make_text_cfg ()
+    attach_host_cfg cfg_store cfg_tok hwnd vp scale bg win_style min_size driver_tok sched visible
 
 private def teardown_host :: i64u -> i64 -> unit = \hwnd tok ->
     Win32.set_user_data hwnd 0
@@ -861,11 +1008,12 @@ def run :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state,
     match open_hwnd opts Win32.WS_OVERLAPPEDWINDOW with
     | Maybe.None -> 1
     | Maybe.Some (hwnd, vp, scale, style) ->
-        let (state_anchor, driver) = driver_for fx_fn prog
+        let (cfg_store, cfg_tok) = make_text_cfg ()
+        let (state_anchor, driver) = driver_for cfg_tok fx_fn prog
         let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.empty() })
         let driver_tok = Anchor.token driver_anchor
         let sched = Win32.scheduler hwnd
-        match attach_host hwnd vp scale opts.background style opts.min_size driver_tok sched true with
+        match attach_host_cfg cfg_store cfg_tok hwnd vp scale opts.background style opts.min_size driver_tok sched true with
         | Maybe.None -> 1
         | Maybe.Some host_anchor ->
             let tok = Anchor.token host_anchor
@@ -886,10 +1034,11 @@ def run_effect :: Send<'msg> => WindowOptions -> own Owned.Function<('fx * ref E
             let _ = Win32.post_msg hwnd Win32.WM_POST 0 0
             ())
         let sink = Effect.sink_notify notify (Win32.platform sched)
-        let (state_anchor, driver, pump) = effect_driver (Effect.share sink) fx_fn prog
+        let (cfg_store, cfg_tok) = make_text_cfg ()
+        let (state_anchor, driver, pump) = effect_driver cfg_tok (Effect.share sink) fx_fn prog
         let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.of_array [pump] })
         let driver_tok = Anchor.token driver_anchor
-        match attach_host hwnd vp scale opts.background style opts.min_size driver_tok sched true with
+        match attach_host_cfg cfg_store cfg_tok hwnd vp scale opts.background style opts.min_size driver_tok sched true with
         | Maybe.None ->
             Effect.close sink
             1
@@ -950,7 +1099,8 @@ private def smoke_ime :: i64u -> i64 -> ref string -> ref string -> bool = \hwnd
     let cand_ok = match tok |> Anchor.read (\(host: ref HostState) ->
         match candidate_bounds host with
         | Maybe.Some (rect, font_size) ->
-            Ime.update_candidate hwnd host.scale font_size rect
+            let cfg = read_text_cfg host.text_cfg_tok
+            Ime.update_candidate_font hwnd host.scale font_size cfg.font rect
             rect.size.width > 0.0 && rect.size.height > 0.0
         | Maybe.None -> false) with
                   | Result.Ok yes -> yes
@@ -1007,11 +1157,12 @@ def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'stat
     match open_hwnd opts Win32.WS_POPUP with
     | Maybe.None -> false
     | Maybe.Some (hwnd, vp, scale, style) ->
-        let (state_anchor, driver) = driver_for fx_fn prog
+        let (cfg_store, cfg_tok) = make_text_cfg ()
+        let (state_anchor, driver) = driver_for cfg_tok fx_fn prog
         let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.empty() })
         let driver_tok = Anchor.token driver_anchor
         let sched = Win32.scheduler hwnd
-        match attach_host hwnd vp scale opts.background style opts.min_size driver_tok sched false with
+        match attach_host_cfg cfg_store cfg_tok hwnd vp scale opts.background style opts.min_size driver_tok sched false with
         | Maybe.None -> false
         | Maybe.Some host_anchor ->
             let tok = Anchor.token host_anchor
@@ -1084,7 +1235,8 @@ test "D3D11 minimize and restore preserve Scroll.State offset and viewport" =
             update: Owned.function (\((_: unit), s) -> (s, [])),
             view: Owned.function (\s -> (s, Node.list "list" 30 20.0 160.0 2 (\_ -> Node.text "row"))),
         }
-        let (state_anchor, driver) = driver_for (Owned.function (\(_: unit) -> ())) prog
+        let (_cfg_store, cfg_tok) = make_text_cfg ()
+        let (state_anchor, driver) = driver_for cfg_tok (Owned.function (\(_: unit) -> ())) prog
         let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.empty() })
         let sched = Win32.scheduler hwnd
         match attach_host hwnd vp scale opts.background style opts.min_size (Anchor.token driver_anchor) sched false with
@@ -1122,7 +1274,8 @@ test "WindowsIme HIMC detaches on non-input focus and restores on TextInput focu
             update: Owned.function (\((_: unit), s) -> (s, [])),
             view: Owned.function (\s -> (s, Node.col [Node.input "in" "" "abc" |> Node.focus "in"])),
         }
-        let (state_anchor, driver) = driver_for (Owned.function (\(_: unit) -> ())) prog
+        let (_cfg_store, cfg_tok) = make_text_cfg ()
+        let (state_anchor, driver) = driver_for cfg_tok (Owned.function (\(_: unit) -> ())) prog
         let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.empty() })
         let sched = Win32.scheduler hwnd
         match attach_host hwnd vp scale opts.background style opts.min_size (Anchor.token driver_anchor) sched false with
@@ -1174,6 +1327,41 @@ test "WindowsIme HIMC detaches on non-input focus and restores on TextInput focu
                 | Result.Ok v -> v
                 | Result.Error _ -> true
             assert (not detached_after)
+            teardown_host hwnd tok
+            let _ = Anchor.token driver_anchor
+            let _ = Anchor.token state_anchor
+            ()
+
+test "Cursor WM_SETCURSOR delegates non-client and WM_KILLFOCUS resets drag state" =
+    let opts = Akari.window "cursor" 200.0 100.0
+    match open_hwnd opts Win32.WS_POPUP with
+    | Maybe.None -> assert false
+    | Maybe.Some (hwnd, vp, scale, style) ->
+        let prog = Akari.Program {
+            initial: (0, []),
+            update: Owned.function (\((_: unit), s) -> (s, [])),
+            view: Owned.function (\s -> (s, Node.col [Node.input "in" "" "hello world" |> Node.focus "in"])),
+        }
+        let (_cfg_store, cfg_tok) = make_text_cfg ()
+        let (state_anchor, driver) = driver_for cfg_tok (Owned.function (\(_: unit) -> ())) prog
+        let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.empty() })
+        let sched = Win32.scheduler hwnd
+        match attach_host hwnd vp scale opts.background style opts.min_size (Anchor.token driver_anchor) sched false with
+        | Maybe.None -> assert false
+        | Maybe.Some host_anchor ->
+            let tok = Anchor.token host_anchor
+            let set_res = Win32.send_msg hwnd Win32.WM_SETCURSOR hwnd Win32.HTCLIENT
+            assert (set_res == 1)
+            let _ = Win32.send_msg hwnd Win32.WM_SETCURSOR hwnd 11
+            let _ = tok |> Anchor.update (\(host: HostState) ->
+                { host with drag = Maybe.Some 2, drag_mode = 2, high_surrogate = 0xd83d, suppress_char = true, click_state = Win32.ClickState { count: 2, time: 100, x: 5, y: 5 } })
+            let _ = Win32.send_msg hwnd Win32.WM_KILLFOCUS 0 0
+            let reset_ok =
+                match tok |> Anchor.read (\(host: ref HostState) ->
+                    host.drag == Maybe.None && host.drag_mode == 0 && host.high_surrogate == 0 && not host.suppress_char && host.click_state.count == 0) with
+                | Result.Ok yes -> yes
+                | Result.Error _ -> false
+            assert reset_ok
             teardown_host hwnd tok
             let _ = Anchor.token driver_anchor
             let _ = Anchor.token state_anchor

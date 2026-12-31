@@ -246,6 +246,10 @@ try {
             cpSync(resolve(root, dir), join(native, dir), { recursive: true });
         }
         const isWin = process.platform === 'win32';
+        const sessionFile = join(native, 'Runtime/SessionDriver.tz');
+        const sessionBody = readFileSync(sessionFile, 'utf8');
+        const sessionCut = sessionBody.indexOf('\ntest "');
+        if (sessionCut >= 0) writeFileSync(sessionFile, `${sessionBody.slice(0, sessionCut)}\n`);
         const targetFile = join(native, isWin ? 'Windows/WindowApp.tz' : 'MacOS/WindowApp.tz');
         if (isWin) {
             const body = readFileSync(targetFile, 'utf8');

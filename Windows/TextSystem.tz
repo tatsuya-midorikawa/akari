@@ -819,3 +819,4 @@ test "DirectWrite resolves system font locale and aligns HiDPI raster pad" =
     let right_of_o = (advance 18.0 5 phrase) - 1.0
     assert (index_at 18.0 right_of_o phrase == 5)
     assert (hit_char 18.0 right_of_o phrase == 4)
+    assert (ImeState.word_bounds (hit_char 18.0 right_of_o phrase) phrase == (0, 5))
