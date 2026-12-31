@@ -305,6 +305,23 @@ pure def word_step :: i64 -> bool -> own ImeState -> ImeState = \delta extend st
         let pos = word_boundary delta (caret state) state.buffer
         move pos extend state
 
+/// 指定位置を含む単語（空白・句読点・一般文字の文字種境界）の UTF-16 範囲を返します。
+pure def word_bounds :: i64 -> ref string -> (i64 * i64) = \idx text ->
+    let len = text.length
+    if len == 0 then
+        (0, 0)
+    else
+        let offsets = Unicode.grapheme_boundaries text
+        let last = offsets.length - 1
+        let mut cur = boundary_index (Int.clamp idx 0 len) offsets
+        if cur >= last && cur > 0 then cur -= 1 else ()
+        let kind = char_kind text[offsets[cur]]
+        let mut lo = cur
+        let mut hi = cur + 1
+        while lo > 0 && char_kind text[offsets[lo - 1]] == kind do lo -= 1
+        while hi < last && char_kind text[offsets[hi]] == kind do hi += 1
+        (offsets[lo], offsets[hi])
+
 /// 指定位置を含む論理行（改行区切り）の UTF-16 範囲を返します。
 pure def line_bounds :: i64 -> ref string -> (i64 * i64) = \idx text ->
     (row_start idx text, row_end idx text)
@@ -316,6 +333,17 @@ pure def select_range :: i64 -> i64 -> own ImeState -> ImeState = \start stop st
     let lo = if a <= b then a else b
     let hi = if a <= b then b else a
     { state with selected_loc = lo, selected_len = hi - lo, anchor = lo, trailing = false }
+
+/// 開始時のアンカー範囲と現在の単語・行範囲を包含するように選択範囲を拡張します。
+pure def drag_span :: (i64 * i64) -> (i64 * i64) -> own ImeState -> ImeState = \anchor_span cur_span state ->
+    let (a0, a1) = anchor_span
+    let (c0, c1) = cur_span
+    let raw_lo = if a0 <= c0 then a0 else c0
+    let raw_hi = if a1 >= c1 then a1 else c1
+    let lo = boundary raw_lo state.buffer
+    let hi = boundary raw_hi state.buffer
+    let anchor = if c0 < a0 then a1 else a0
+    { state with selected_loc = lo, selected_len = if hi > lo then hi - lo else 0, anchor = anchor, trailing = false }
 
 /// バッファ全体の先頭または末尾へ移動し、extend が真なら選択範囲を拡張します。
 pure def doc_edge :: bool -> bool -> own ImeState -> ImeState = \to_end extend state ->
@@ -603,3 +631,18 @@ test "ImeState word navigation deletion line edges and Insert clipboard shortcut
     assert (x_ok && cut_out == Maybe.Some "" && cut_s.buffer == "")
     let (pasted, paste_out, v_ok) = clip (Focus.key Focus.INSERT |> Focus.shift) board cut_s
     assert (v_ok && paste_out == Maybe.Some "alpha" && pasted.buffer == "alpha")
+
+test "ImeState word_bounds line_bounds select_range and drag_span handle Unicode" =
+    let text = "hello 世界😀\nnext line"
+    assert (word_bounds 2 text == (0, 5))
+    assert (word_bounds 7 text == (6, 10))
+    assert (word_bounds 9 text == (6, 10))
+    assert (line_bounds 2 text == (0, 10))
+    assert (line_bounds 12 text == (11, 20))
+    let s0 = empty() |> focus "in" $"{text}"
+    let s1 = clone s0 |> select_range 6 10
+    assert (copy s1 == "世界😀")
+    let s2 = drag_span (6, 10) (0, 5) s1
+    assert (copy s2 == "hello 世界😀" && s2.anchor == 10)
+    let s3 = drag_span (0, 10) (11, 20) s0
+    assert (s3.selected_loc == 0 && s3.selected_len == 20 && s3.anchor == 0)

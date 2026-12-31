@@ -311,6 +311,11 @@ def range_bounds :: own (ref 'state -> Node<'msg>) -> i64 -> i64 -> ref Session<
     let (layout, _) = frame view_fn sim
     Primitive.range_bounds Flex.advance sim.ime.focused_id loc len layout
 
+/// 指定座標の要素に応じたシステムカーソル種別を返します。
+def cursor :: own (ref 'state -> Node<'msg>) -> Geom.Point -> ref Session<'state, 'fx> -> SessionDriver.Cursor = \view_fn pt sim ->
+    let (layout, _) = frame view_fn sim
+    SessionDriver.hit_cursor pt layout
+
 private pure def button_view :: ref i64 -> Node<i64> = \_ ->
     Node.col [Node.button "go" "Go" 1]
 
@@ -548,3 +553,18 @@ test "UniformList Sim scrolled row focus keys clipboard and IME commit persist" 
     let sim6 = sim5 |> key list_input_view list_input_update (Focus.key Focus.A |> Focus.cmd)
     let sim7 = sim6 |> mark "変換" |> commit list_input_view list_input_update "ime"
     assert (sim7.state == 3 && sim7.focus == "row-50")
+
+private pure def cursor_view :: ref i64 -> Node<i64> = \_ ->
+    Node.col [
+        Node.button "btn" "Btn" 1 |> Node.height 30.0,
+        Node.input "in" "" "abc" |> Node.height 30.0,
+        Node.col [] |> Node.height 30.0 |> Node.hitbox Scroll.HitboxBehavior.BlockMouse,
+        Node.anchored (Geom.bounds 0.0 60.0 20.0 20.0) (Geom.size 40.0 30.0) (Node.button "ov" "O" 2),
+    ] |> Node.width 100.0 |> Node.height 120.0
+
+test "Cursor Sim resolves button input overlay and blocker hit tests" =
+    let sim: Session<i64, unit> = boot (Geom.size 100.0 120.0) (0, [])
+    assert (cursor cursor_view (Geom.point 10.0 10.0) sim == SessionDriver.Cursor.Pointing)
+    assert (cursor cursor_view (Geom.point 10.0 40.0) sim == SessionDriver.Cursor.IBeam)
+    assert (cursor cursor_view (Geom.point 10.0 70.0) sim == SessionDriver.Cursor.Arrow)
+    assert (cursor cursor_view (Geom.point 10.0 105.0) sim == SessionDriver.Cursor.Pointing)

@@ -10,6 +10,10 @@ const WM_ARM_TIMER: i32u = 0x8002
 
 /// ウィンドウ破棄メッセージです。
 const WM_DESTROY: i32u = 0x0002
+/// ウィンドウアクティブ化通知メッセージです。
+const WM_ACTIVATE: i32u = 0x0006
+/// ウィンドウフォーカス喪失通知メッセージです。
+const WM_KILLFOCUS: i32u = 0x0008
 /// クライアントサイズ変更メッセージです。
 const WM_SIZE: i32u = 0x0005
 /// 再描画要求メッセージです。
@@ -24,6 +28,8 @@ const WM_SETTINGCHANGE: i32u = 0x001a
 const WM_GETMINMAXINFO: i32u = 0x0024
 /// モード解除通知メッセージです。
 const WM_CANCELMODE: i32u = 0x001f
+/// マウスカーソル設定問い合わせメッセージです。
+const WM_SETCURSOR: i32u = 0x0020
 /// キー押下メッセージです。
 const WM_KEYDOWN: i32u = 0x0100
 /// 文字入力メッセージです。
@@ -44,6 +50,8 @@ const WM_MOUSEMOVE: i32u = 0x0200
 const WM_LBUTTONDOWN: i32u = 0x0201
 /// 左マウスボタン解放メッセージです。
 const WM_LBUTTONUP: i32u = 0x0202
+/// 左マウスボタンダブルクリックメッセージです。
+const WM_LBUTTONDBLCLK: i32u = 0x0203
 /// 垂直マウスホイールメッセージです。
 const WM_MOUSEWHEEL: i32u = 0x020a
 /// 水平マウスホイールメッセージです。
@@ -67,6 +75,10 @@ const WS_MAXIMIZEBOX: i32u = 0x00010000
 const WS_POPUP: i32u = 0x80000000
 /// WM_SIZE の最小化通知 wParam 値です。
 const SIZE_MINIMIZED: i64u = 1
+/// WM_SETCURSOR のクライアント領域ヒットテスト値です。
+const HTCLIENT: i64 = 1
+/// WM_ACTIVATE の非アクティブ通知下位ワード値です。
+const WA_INACTIVE: i64 = 0
 /// 既定のウィンドウ位置・寸法を指定する値です。
 const CW_USEDEFAULT: i32 = -2147483648
 
@@ -83,6 +95,11 @@ private const NCM_MSG_FACE_OFF: i64 = 436
 private const LF_FACESIZE: i64 = 32
 private const LOCALE_NAME_MAX: i64 = 85
 private const IDC_ARROW: i64u = 32512
+private const IDC_IBEAM: i64u = 32513
+private const IDC_HAND: i64u = 32649
+private const CS_DBLCLKS: i32u = 0x0008
+private const SM_CXDOUBLECLK: i32 = 36
+private const SM_CYDOUBLECLK: i32 = 37
 private const IDI_APPLICATION: i64u = 32512
 private const DWMWA_DARK_MODE: i32u = 20
 private const DWMWA_DARK_MODE_OLD: i32u = 19
@@ -184,9 +201,57 @@ private extern "GetDpiForWindow" def c_get_dpi :: i64u -> i32u
 @link("kernel32")
 private extern "GetModuleHandleW" def c_module_handle :: i64u -> i64u
 
+/// 連続クリック判定の状態です。
+record ClickState {
+    count: i64,
+    time: i32u,
+    x: i64,
+    y: i64,
+} deriving (Eq, Display)
+
+/// 初期状態の ClickState を返します。
+pure def empty_click :: ClickState =
+    ClickState { count: 0, time: 0, x: 0, y: 0 }
+
+/// ダブルクリック通知の補完時にも 3 回目から 1 回目へのリセットを維持してクリック状態を更新します。
+pure def advance_click :: i32u -> i64 -> i64 -> i32u -> i64 -> i64 -> bool -> ClickState -> ClickState = \max_ms max_dx max_dy now x y is_dbl prev ->
+    let raw = next_click max_ms max_dx max_dy now x y prev
+    if is_dbl && raw.count == 1 && prev.count != 3 then { raw with count = 2 } else raw
+
+/// 時間と許容矩形から連続クリック回数（1・2・3）を更新します。
+pure def next_click :: i32u -> i64 -> i64 -> i32u -> i64 -> i64 -> ClickState -> ClickState = \max_ms max_dx max_dy now x y prev ->
+    let dt = now - prev.time
+    let dx = if x >= prev.x then x - prev.x else prev.x - x
+    let dy = if y >= prev.y then y - prev.y else prev.y - y
+    let rx = if max_dx < 2 then 1 else max_dx / 2
+    let ry = if max_dy < 2 then 1 else max_dy / 2
+    let chain = prev.count > 0 && dt <= max_ms && dx <= rx && dy <= ry
+    let count = if not chain || prev.count >= 3 then 1 else prev.count + 1
+    ClickState { count: count, time: now, x: x, y: y }
+
 @trusted
 @link("user32")
 private extern "LoadCursorW" def c_load_cursor :: i64u -> i64u -> i64u
+
+@trusted
+@link("user32")
+private extern "SetCursor" def c_set_cursor :: i64u -> i64u
+
+@trusted
+@link("user32")
+private extern "GetCapture" def c_get_capture :: unit -> i64u
+
+@trusted
+@link("user32")
+private extern "GetMessageTime" def c_msg_time :: unit -> i32u
+
+@trusted
+@link("user32")
+private extern "GetDoubleClickTime" def c_dblclk_time :: unit -> i32u
+
+@trusted
+@link("user32")
+private extern "GetSystemMetrics" def c_sys_metrics :: i32 -> i32
 
 @trusted
 @link("user32")
@@ -398,6 +463,33 @@ private def module_handle :: unit -> i64u = \() ->
 private def arrow_cursor :: unit -> i64u = \() ->
     c_load_cursor 0 IDC_ARROW
 
+/// 共通カーソル種別に対応するシステムカーソルを適用します。
+def set_cursor :: SessionDriver.Cursor -> unit = \cursor ->
+    let id =
+        match cursor with
+        | SessionDriver.Cursor.Arrow -> IDC_ARROW
+        | SessionDriver.Cursor.IBeam -> IDC_IBEAM
+        | SessionDriver.Cursor.Pointing -> IDC_HAND
+    let _ = c_set_cursor (c_load_cursor 0 id)
+
+/// 指定 HWND が現在のマウスキャプチャを保持している場合のみ解放します。
+def release_capture_if :: i64u -> unit = \hwnd ->
+    if hwnd != 0 && c_get_capture () == hwnd then
+        let _ = c_release_capture ()
+    else
+        ()
+
+/// 直近メッセージのタイムスタンプ（ミリ秒）を返します。
+def msg_time :: unit -> i32u = \() ->
+    c_msg_time ()
+
+/// ダブルクリック判定の時間（ミリ秒）と許容幅・高さを返します。
+def dblclk_params :: unit -> (i32u * i64 * i64) = \() ->
+    let t = c_dblclk_time ()
+    let cx = c_sys_metrics SM_CXDOUBLECLK as i64
+    let cy = c_sys_metrics SM_CYDOUBLECLK as i64
+    (if t == 0 then 500 else t, if cx <= 0 then 4 else cx, if cy <= 0 then 4 else cy)
+
 private def app_icon :: unit -> i64u = \() ->
     let custom = c_load_icon (module_handle ()) 1
     if custom != 0 then custom else c_load_icon 0 IDI_APPLICATION
@@ -456,7 +548,7 @@ def register_class :: ref ZString -> FnPtr<(i64u -> i32u -> i64u -> i64 -> i64)>
     let icon = app_icon ()
     let wc = WndClassExW {
         cb_size: 80,
-        style: 3,
+        style: 3 | CS_DBLCLKS,
         lpfn_wnd_proc: proc,
         cb_cls_extra: 0,
         cb_wnd_extra: 0,
@@ -917,3 +1009,25 @@ test "Win32 WindowOptions constraints dark frame and DPI min track size" =
     assert (w96 > 300 && h96 > 200)
     assert (w144 > w96 && h144 > h96)
     assert (w192 > w144 && h192 > h144)
+
+test "Cursor Win32 next_click tracks single double triple and resets" =
+    let c1 = next_click 500 4 4 1000 10 20 (empty_click())
+    assert (c1.count == 1)
+    let c2 = next_click 500 4 4 1200 12 21 c1
+    assert (c2.count == 2)
+    let c3 = next_click 500 4 4 1400 11 20 c2
+    assert (c3.count == 3)
+    let c4 = next_click 500 4 4 1500 11 20 c3
+    assert (c4.count == 1)
+    let far = next_click 500 4 4 1600 40 20 c1
+    assert (far.count == 1)
+    let late = next_click 500 4 4 2000 10 20 c1
+    assert (late.count == 1)
+
+    let a1 = advance_click 500 4 4 100 10 20 false (empty_click())
+    let a2 = advance_click 500 4 4 200 10 20 true a1
+    let a3 = advance_click 500 4 4 300 10 20 false a2
+    let a4 = advance_click 500 4 4 400 10 20 true a3
+    assert (a1.count == 1 && a2.count == 2 && a3.count == 3 && a4.count == 1)
+    let slow_d = advance_click 500 4 4 1000 10 20 true (empty_click())
+    assert (slow_d.count == 2)
