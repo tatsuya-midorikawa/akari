@@ -1,0 +1,188 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build and verify .tzlib without creating a GitHub Release'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    runs-on: macos-15
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.pkg.outputs.version }}
+      tag: ${{ steps.pkg.outputs.tag }}
+      tzlib_sha256: ${{ steps.pkg.outputs.tzlib_sha256 }}
+      content_sha256: ${{ steps.pkg.outputs.content_sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+        env:
+          GIT_DEFAULT_HASH: sha256
+      - name: Verify release commit is on main
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD
+      - name: Install Tsuzuri
+        run: |
+          curl --retry 3 --compressed -fsSL 'https://marketplace.visualstudio.com/_apis/public/gallery/publishers/tmidorikawa/vsextensions/tsuzuri/2026.1230.2/vspackage?targetPlatform=darwin-arm64' -o "$RUNNER_TEMP/tsuzuri.vsix"
+          echo "9c628aa6afa6569ade99481c7a3d3079a592b826c53b0bcf63514b1ec16a0aa2  $RUNNER_TEMP/tsuzuri.vsix" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/tsuzuri.vsix" -d "$RUNNER_TEMP/tsuzuri"
+          chmod +x "$RUNNER_TEMP/tsuzuri/extension/toolchain/bin/"*
+          echo "$RUNNER_TEMP/tsuzuri/extension/toolchain/bin" >> "$GITHUB_PATH"
+      - name: Run release verifier unit tests
+        run: node --test _scripts/verify-release.test.mjs
+      - name: Run checks and E2E
+        run: sh _scripts/run-e2e.sh
+      - name: Build and verify .tzlib
+        id: pkg
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          if [ -n "$RELEASE_TAG" ]; then
+            node _scripts/verify-release.mjs package --repo "$GITHUB_REPOSITORY" --out-dir "$RUNNER_TEMP/release-dist" --tag "$RELEASE_TAG" > "$RUNNER_TEMP/release-meta.json"
+          else
+            node _scripts/verify-release.mjs package --repo "$GITHUB_REPOSITORY" --out-dir "$RUNNER_TEMP/release-dist" > "$RUNNER_TEMP/release-meta.json"
+          fi
+          node -e "
+            const fs = require('node:fs');
+            const meta = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
+            const lines = [
+              'version=' + meta.version,
+              'tag=' + meta.tag,
+              'tzlib_sha256=' + meta.archiveSha256,
+              'content_sha256=' + meta.contentSha256,
+            ];
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, lines.join('\n') + '\n');
+          " "$RUNNER_TEMP/release-meta.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: akari-tzlib
+          path: ${{ runner.temp }}/release-dist/*
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    outputs:
+      tzlib_sha256: ${{ steps.pkg.outputs.tzlib_sha256 }}
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+        env:
+          GIT_DEFAULT_HASH: sha256
+      - name: Install Tsuzuri
+        shell: pwsh
+        run: |
+          $vsix = Join-Path $env:RUNNER_TEMP 'tsuzuri.vsix'
+          $dest = Join-Path $env:RUNNER_TEMP 'tsuzuri'
+          curl.exe --retry 3 --compressed -fsSL 'https://marketplace.visualstudio.com/_apis/public/gallery/publishers/tmidorikawa/vsextensions/tsuzuri/2026.1230.2/vspackage?targetPlatform=win32-x64' -o $vsix
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download Tsuzuri VSIX (exit $LASTEXITCODE)" }
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $vsix).Hash.ToLowerInvariant()
+          $expected = 'fb2d788dfc2bd88c28481dadfdc4f94d9a40355ccb1ad3f1b04fd21bea2d9ee7'
+          if ($actual -ne $expected) { throw "SHA-256 mismatch: expected $expected, got $actual" }
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          tar.exe -xf $vsix -C $dest
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract Tsuzuri VSIX (exit $LASTEXITCODE)" }
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $dest 'extension\toolchain\bin')
+      - name: Run release verifier unit tests
+        shell: pwsh
+        run: node --test _scripts/verify-release.test.mjs
+      - name: Run checks and E2E
+        shell: pwsh
+        run: pwsh -File _scripts/run-e2e.ps1
+      - name: Build and verify .tzlib
+        id: pkg
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          $outDir = Join-Path $env:RUNNER_TEMP 'release-dist'
+          $argsList = @('_scripts/verify-release.mjs', 'package', '--repo', $env:GITHUB_REPOSITORY, '--out-dir', $outDir)
+          if ($env:RELEASE_TAG) { $argsList += @('--tag', $env:RELEASE_TAG) }
+          $raw = & node @argsList
+          if ($LASTEXITCODE -ne 0) { throw "verify-release.mjs package failed (exit $LASTEXITCODE)" }
+          $meta = ($raw -join "`n") | ConvertFrom-Json
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "tzlib_sha256=$($meta.archiveSha256)"
+
+  publish:
+    needs: [checks, windows]
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && (github.ref_type == 'tag' || github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+        env:
+          GIT_DEFAULT_HASH: sha256
+      - uses: actions/download-artifact@v4
+        with:
+          name: akari-tzlib
+          path: ${{ runner.temp }}/release-dist
+      - name: Verify checksums and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.checks.outputs.version }}
+          TAG: ${{ needs.checks.outputs.tag }}
+          MACOS_SHA256: ${{ needs.checks.outputs.tzlib_sha256 }}
+          WINDOWS_SHA256: ${{ needs.windows.outputs.tzlib_sha256 }}
+        run: |
+          set -eu
+          if [ -z "$MACOS_SHA256" ] || [ "$MACOS_SHA256" != "$WINDOWS_SHA256" ]; then
+            echo "error: cross-OS .tzlib SHA-256 mismatch (macos=$MACOS_SHA256, windows=$WINDOWS_SHA256)" >&2
+            exit 1
+          fi
+          (cd "$RUNNER_TEMP/release-dist" && sha256sum -c "akari-$VERSION.tzlib.sha256")
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD
+          git fetch --tags --force origin
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "error: release $TAG already exists" >&2
+            exit 1
+          fi
+          EXISTING_TAG_COMMIT="$(git rev-list -n 1 "refs/tags/$TAG" 2>/dev/null || true)"
+          if [ -n "$EXISTING_TAG_COMMIT" ]; then
+            if [ "$EXISTING_TAG_COMMIT" != "$GITHUB_SHA" ]; then
+              echo "error: tag $TAG points to $EXISTING_TAG_COMMIT, expected $GITHUB_SHA" >&2
+              exit 1
+            fi
+            gh release create "$TAG" \
+              "$RUNNER_TEMP/release-dist/akari-$VERSION.tzlib" \
+              "$RUNNER_TEMP/release-dist/akari-$VERSION.tzlib.sha256" \
+              "$RUNNER_TEMP/release-dist/akari-$VERSION.json" \
+              --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
+              --title "akari $TAG" \
+              --notes-file "$RUNNER_TEMP/release-dist/RELEASE_NOTES.md"
+          else
+            gh release create "$TAG" \
+              "$RUNNER_TEMP/release-dist/akari-$VERSION.tzlib" \
+              "$RUNNER_TEMP/release-dist/akari-$VERSION.tzlib.sha256" \
+              "$RUNNER_TEMP/release-dist/akari-$VERSION.json" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "akari $TAG" \
+              --notes-file "$RUNNER_TEMP/release-dist/RELEASE_NOTES.md"
+          fi

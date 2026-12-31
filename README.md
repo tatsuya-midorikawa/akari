@@ -31,6 +31,17 @@
 - `_features/` / `_performances/`: 機能実装チケットと性能改善チケット（運用ルールは [_features/GUIDE.md](_features/GUIDE.md)・[_performances/GUIDE.md](_performances/GUIDE.md) を参照）
 - `AGENTS.md`: 公開 API 設計規約・Tsuzuri コーディングスタイル規約（Linux kernel coding style 適合版 / D-59・D-70・D-71）
 
+## パッケージ利用（`.tzlib`）
+
+GitHub Releases で配布している `.tzlib` を、`Tsuzuri.toml` の `[dependencies]` に指定して利用できます。
+
+```toml
+[dependencies]
+akari = { tzlib = "https://github.com/tatsuya-midorikawa/akari/releases/download/v2026.1231.1/akari-2026.1231.1.tzlib", sha256 = "0e44b3114ac7e636c6150e04af1d8c3fbc7920c9b472a380c2bbc58eadda06a2", capabilities = ["ffi", "time"] }
+```
+
+設定後に `tsuzuri fetch .` を実行すると、`Tsuzuri.lock` とローカルパッケージストアへ取得されます。
+
 ## ビルド・起動・E2E テスト
 
 Tsuzuri の `E31`（`[sources]`）と `E32`（`@cfg`）以降が必要です。Wave 1 の検証には、VS Code 拡張 `2026.1218.1` に同梱された `cf1488363924b128706d287a9e34a18048cc85c4` のコンパイラを使いました。Linux の実行には Wayland `text-input-v3` 対応の SDL2（検証は 2.32.70）、Wayland または X11、Vulkan、Fontconfig・HarfBuzz・FreeType、GIO・zlib、日本語フォント（Noto CJK）を用意してください。
