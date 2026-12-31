@@ -21,6 +21,8 @@ private record HostState {
     target: Maybe<D3D11Renderer.SwapTarget>,
     scheduler: Maybe<Win32.Scheduler>,
     background: Color,
+    win_style: i32u,
+    min_size: Maybe<Geom.Size>,
     viewport: Geom.Size,
     scale: f64,
     frames_drawn: i64,
@@ -424,6 +426,28 @@ private def handle_timer :: i64 -> i64u -> unit = \tok tid ->
     else
         ()
 
+private def handle_minmax :: i64 -> i64u -> i32u -> i64u -> i64 -> i64 = \tok hwnd msg w_param l_param ->
+    let info =
+        match tok |> Anchor.read (\(host: ref HostState) -> (host.win_style, host.min_size)) with
+        | Result.Ok pair -> pair
+        | Result.Error _ -> (Win32.WS_OVERLAPPEDWINDOW, Maybe.None)
+    let (style, min_opt) = info
+    match min_opt with
+    | Maybe.Some sz ->
+        let (mw, mh) = Win32.min_track_size style (Win32.dpi hwnd) sz
+        Win32.write_min_track l_param mw mh
+        0
+    | Maybe.None -> Win32.def_proc hwnd msg w_param l_param
+
+private def handle_setting_change :: i64 -> i64u -> unit = \tok hwnd ->
+    let bg_opt =
+        match tok |> Anchor.read (\(host: ref HostState) -> Maybe.Some host.background) with
+        | Result.Ok v -> v
+        | Result.Error _ -> Maybe.None
+    match bg_opt with
+    | Maybe.Some bg -> Win32.apply_dark_frame hwnd (Win32.dark_frame (Win32.system_dark_mode ()) bg)
+    | Maybe.None -> ()
+
 private def on_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_param l_param ->
     let tok = Win32.get_user_data hwnd
     if tok == 0 then
@@ -440,6 +464,11 @@ private def on_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_para
     elif msg == Win32.WM_SIZE then
         handle_resize tok hwnd
         0
+    elif msg == Win32.WM_GETMINMAXINFO then
+        handle_minmax tok hwnd msg w_param l_param
+    elif msg == Win32.WM_SETTINGCHANGE then
+        handle_setting_change tok hwnd
+        Win32.def_proc hwnd msg w_param l_param
     elif msg == Win32.WM_MOUSEMOVE then
         handle_mouse_move tok l_param
         0
@@ -520,8 +549,9 @@ private def effect_driver :: Send<'msg> => own Effect.RuntimeSink<'msg> -> own O
     let ifn = Owned.function (\((sz: f64), (x: f64), (s: string)) -> TextSystem.index_at sz x s)
     prog |> EffectDriver.create sink fx_fn mfn afn ifn
 
-private def open_hwnd :: ref WindowOptions -> i32u -> Maybe<(i64u * Geom.Size * f64)> = \opts style ->
+private def open_hwnd :: ref WindowOptions -> i32u -> Maybe<(i64u * Geom.Size * f64 * i32u)> = \opts base_style ->
     Win32.enable_dpi ()
+    let style = if base_style == Win32.WS_OVERLAPPEDWINDOW then Win32.style_for opts.resizable else base_style
     let cls = ZString.literal "AkariWindowCls"
     let _ = Win32.register_class cls (FnPtr.of on_wnd_proc)
     let w = if opts.size.width < 1.0 then 1 else opts.size.width as i32
@@ -532,6 +562,7 @@ private def open_hwnd :: ref WindowOptions -> i32u -> Maybe<(i64u * Geom.Size * 
     if hwnd == 0 then
         Maybe.None
     else
+        Win32.apply_dark_frame hwnd (Win32.dark_frame (Win32.system_dark_mode ()) opts.background)
         let scale = Win32.dpi_scale (Win32.dpi hwnd)
         if scale != 1.0 then
             let phys_w = (Win32.to_physical scale opts.size.width) as i32
@@ -541,9 +572,9 @@ private def open_hwnd :: ref WindowOptions -> i32u -> Maybe<(i64u * Geom.Size * 
             ()
         let (pw, ph) = Win32.client_size hwnd
         let vp = Geom.size (Win32.to_logical scale (pw as f64)) (Win32.to_logical scale (ph as f64))
-        Maybe.Some (hwnd, vp, scale)
+        Maybe.Some (hwnd, vp, scale, style)
 
-private def attach_host :: i64u -> Geom.Size -> f64 -> Color -> i64 -> own Win32.Scheduler -> bool -> Maybe<Anchor<HostState>> = \hwnd vp scale bg driver_tok sched visible ->
+private def attach_host :: i64u -> Geom.Size -> f64 -> Color -> i32u -> Maybe<Geom.Size> -> i64 -> own Win32.Scheduler -> bool -> Maybe<Anchor<HostState>> = \hwnd vp scale bg win_style min_size driver_tok sched visible ->
     let (pw, ph) = Win32.client_size hwnd
     match D3D11Renderer.create () with
     | Maybe.None ->
@@ -568,6 +599,8 @@ private def attach_host :: i64u -> Geom.Size -> f64 -> Color -> i64 -> own Win32
                 target: Maybe.Some target,
                 scheduler: Maybe.Some sched,
                 background: bg,
+                win_style: win_style,
+                min_size: min_size,
                 viewport: vp,
                 scale: scale,
                 frames_drawn: 0,
@@ -609,12 +642,12 @@ private def loop_messages :: unit -> unit = \() ->
 def run :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> i32 = \opts fx_fn prog ->
     match open_hwnd opts Win32.WS_OVERLAPPEDWINDOW with
     | Maybe.None -> 1
-    | Maybe.Some (hwnd, vp, scale) ->
+    | Maybe.Some (hwnd, vp, scale, style) ->
         let (state_anchor, driver) = driver_for fx_fn prog
         let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.empty() })
         let driver_tok = Anchor.token driver_anchor
         let sched = Win32.scheduler hwnd
-        match attach_host hwnd vp scale opts.background driver_tok sched true with
+        match attach_host hwnd vp scale opts.background style opts.min_size driver_tok sched true with
         | Maybe.None -> 1
         | Maybe.Some host_anchor ->
             let tok = Anchor.token host_anchor
@@ -629,7 +662,7 @@ def run :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state,
 def run_effect :: Send<'msg> => WindowOptions -> own Owned.Function<('fx * ref Effect.RuntimeSink<'msg>), unit> -> own Program<'state, 'msg, 'fx> -> i32 = \opts fx_fn prog ->
     match open_hwnd opts Win32.WS_OVERLAPPEDWINDOW with
     | Maybe.None -> 1
-    | Maybe.Some (hwnd, vp, scale) ->
+    | Maybe.Some (hwnd, vp, scale, style) ->
         let sched = Win32.scheduler hwnd
         let notify = Owned.function (\() ->
             let _ = Win32.post_msg hwnd Win32.WM_POST 0 0
@@ -638,7 +671,7 @@ def run_effect :: Send<'msg> => WindowOptions -> own Owned.Function<('fx * ref E
         let (state_anchor, driver, pump) = effect_driver (Effect.share sink) fx_fn prog
         let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.of_array [pump] })
         let driver_tok = Anchor.token driver_anchor
-        match attach_host hwnd vp scale opts.background driver_tok sched true with
+        match attach_host hwnd vp scale opts.background style opts.min_size driver_tok sched true with
         | Maybe.None ->
             Effect.close sink
             1
@@ -752,12 +785,12 @@ private def smoke_multiline :: i64u -> i64 -> bool = \hwnd tok ->
 def smoke :: WindowOptions -> own Owned.Function<'fx, unit> -> own Program<'state, 'msg, 'fx> -> own string -> own string -> own string -> own string -> own (ref 'state -> bool) -> bool = \opts fx_fn prog btn_id input_id marked commit verify ->
     match open_hwnd opts Win32.WS_POPUP with
     | Maybe.None -> false
-    | Maybe.Some (hwnd, vp, scale) ->
+    | Maybe.Some (hwnd, vp, scale, style) ->
         let (state_anchor, driver) = driver_for fx_fn prog
         let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.empty() })
         let driver_tok = Anchor.token driver_anchor
         let sched = Win32.scheduler hwnd
-        match attach_host hwnd vp scale opts.background driver_tok sched false with
+        match attach_host hwnd vp scale opts.background style opts.min_size driver_tok sched false with
         | Maybe.None -> false
         | Maybe.Some host_anchor ->
             let tok = Anchor.token host_anchor

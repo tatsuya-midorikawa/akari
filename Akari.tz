@@ -8,6 +8,8 @@ record WindowOptions {
     title: string,
     size: Geom.Size,
     background: Color,
+    min_size: Maybe<Geom.Size>,
+    resizable: bool,
 }
 
 /// タイトルと論理サイズから既定の WindowOptions を構築します。
@@ -16,7 +18,17 @@ pure def window :: own string -> f64 -> f64 -> WindowOptions = \title w h ->
         title: title,
         size: Geom.size w h,
         background: Color.hex 0x0f172a,
+        min_size: Maybe.None,
+        resizable: true,
     }
+
+/// ウィンドウの最小論理サイズを指定します。
+pure def min_size :: f64 -> f64 -> own WindowOptions -> WindowOptions = \w h opts ->
+    { opts with min_size = Maybe.Some (Geom.size w h) }
+
+/// ウィンドウのリサイズ可否を指定します。
+pure def resizable :: bool -> own WindowOptions -> WindowOptions = \enabled opts ->
+    { opts with resizable = enabled }
 
 /// MVU アプリケーションの定義を保持します。
 record Program<'state, 'msg, 'fx> {

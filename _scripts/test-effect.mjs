@@ -148,7 +148,7 @@ private def effect_smoke_win :: unit -> bool = \\() ->
     let opts = Akari.window "akari Effect smoke" 160.0 100.0
     match open_hwnd opts Win32.WS_POPUP with
     | Maybe.None -> false
-    | Maybe.Some (hwnd, vp, scale) ->
+    | Maybe.Some (hwnd, vp, scale, style) ->
         let sched = Win32.scheduler hwnd
         let notified = Arc.new (Atomic.create 0)
         let flag = Arc.share notified
@@ -175,7 +175,7 @@ private def effect_smoke_win :: unit -> bool = \\() ->
             messages.length)
         let driver_anchor = Anchor.create (DriverBox { driver: driver, pump: Vec.of_array [pump] })
         let driver_tok = Anchor.token driver_anchor
-        match attach_host hwnd vp scale opts.background driver_tok sched false with
+        match attach_host hwnd vp scale opts.background style opts.min_size driver_tok sched false with
         | Maybe.None ->
             Effect.close sink
             let _ = Anchor.token driver_anchor
