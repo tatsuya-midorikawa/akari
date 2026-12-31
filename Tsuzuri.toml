@@ -12,4 +12,4 @@ windows = ["Windows"]
 linux = ["Linux"]
 
 [capabilities]
-allow = ["ffi"]
+allow = ["ffi", "time"]

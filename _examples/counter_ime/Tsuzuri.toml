@@ -4,10 +4,10 @@ version = "0.1.0"
 namespace = "CounterIme"
 
 [dependencies]
-akari = { path = "../..", capabilities = ["ffi"] }
+akari = { path = "../..", capabilities = ["ffi", "time"] }
 
 [capabilities]
-allow = ["env", "ffi"]
+allow = ["env", "ffi", "time"]
 
 [windows]
 subsystem = "windows"
