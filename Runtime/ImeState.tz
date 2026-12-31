@@ -235,18 +235,6 @@ pure def vertical :: i64 -> bool -> own ImeState -> (ImeState * bool) = \delta e
             let idx = lo + Flex.index_at 16.0 x dst
             (move idx extend state, true)
 
-/// 指定位置を含む論理行（改行区切り）の UTF-16 範囲を返します。
-pure def line_bounds :: i64 -> ref string -> (i64 * i64) = \idx text ->
-    (row_start idx text, row_end idx text)
-
-/// 指定 UTF-16 範囲を書記素境界へ揃えて選択します。
-pure def select_range :: i64 -> i64 -> own ImeState -> ImeState = \start stop state ->
-    let a = boundary start state.buffer
-    let b = boundary stop state.buffer
-    let lo = if a <= b then a else b
-    let hi = if a <= b then b else a
-    { state with selected_loc = lo, selected_len = hi - lo, anchor = lo, trailing = false }
-
 /// 入力欄の全文を選択します。
 pure def all :: own ImeState -> ImeState = \state ->
     { state with selected_loc = 0, selected_len = state.buffer.length, anchor = 0, trailing = false }
@@ -268,13 +256,193 @@ pure def cut :: own ImeState -> (ImeState * Maybe<string>) = \state ->
 pure def paste :: own string -> own ImeState -> (ImeState * string) = \text state ->
     insert text (state.selected_loc as i64u) (state.selected_len as i64u) state
 
-/// Cmd+C・X・V・A を処理し、状態とモデルへコミットする文字列を返します。
+private pure def is_ws :: i16u -> bool = \u ->
+    u == 0x0020 || u == 0x0009 || u == 0x000a || u == 0x000d || u == 0x3000
+
+private pure def is_punct :: i16u -> bool = \u ->
+    (u >= 0x0021 && u <= 0x002f)
+        || (u >= 0x003a && u <= 0x0040)
+        || (u >= 0x005b && u <= 0x0060)
+        || (u >= 0x007b && u <= 0x007e)
+        || (u >= 0x3001 && u <= 0x3002)
+        || (u >= 0x3008 && u <= 0x3011)
+        || (u >= 0xff01 && u <= 0xff0f)
+        || (u >= 0xff1a && u <= 0xff20)
+        || (u >= 0xff3b && u <= 0xff40)
+        || (u >= 0xff5b && u <= 0xff65)
+
+private pure def char_kind :: i16u -> i64 = \u ->
+    if is_ws u then 0 elif is_punct u then 1 else 2
+
+private pure def word_boundary :: i64 -> i64 -> ref string -> i64 = \delta idx text ->
+    let offsets = Unicode.grapheme_boundaries text
+    let mut cur = boundary_index (Int.clamp idx 0 text.length) offsets
+    if delta < 0 then
+        while cur > 0 && is_ws text[offsets[cur - 1]] do cur -= 1
+        if cur > 0 then
+            let kind = char_kind text[offsets[cur - 1]]
+            while cur > 0 && char_kind text[offsets[cur - 1]] == kind do cur -= 1
+        else
+            ()
+        offsets[cur]
+    elif delta > 0 then
+        let last = offsets.length - 1
+        while cur < last && is_ws text[offsets[cur]] do cur += 1
+        if cur < last then
+            let kind = char_kind text[offsets[cur]]
+            while cur < last && char_kind text[offsets[cur]] == kind do cur += 1
+        else
+            ()
+        offsets[cur]
+    else
+        offsets[cur]
+
+/// 単語境界単位で前後へ移動し、extend が真なら選択範囲を拡張します。
+pure def word_step :: i64 -> bool -> own ImeState -> ImeState = \delta extend state ->
+    if state.focused_id == "" || is_marked state then
+        state
+    else
+        let pos = word_boundary delta (caret state) state.buffer
+        move pos extend state
+
+/// 指定位置を含む論理行（改行区切り）の UTF-16 範囲を返します。
+pure def line_bounds :: i64 -> ref string -> (i64 * i64) = \idx text ->
+    (row_start idx text, row_end idx text)
+
+/// 指定 UTF-16 範囲を書記素境界へ揃えて選択します。
+pure def select_range :: i64 -> i64 -> own ImeState -> ImeState = \start stop state ->
+    let a = boundary start state.buffer
+    let b = boundary stop state.buffer
+    let lo = if a <= b then a else b
+    let hi = if a <= b then b else a
+    { state with selected_loc = lo, selected_len = hi - lo, anchor = lo, trailing = false }
+
+/// バッファ全体の先頭または末尾へ移動し、extend が真なら選択範囲を拡張します。
+pure def doc_edge :: bool -> bool -> own ImeState -> ImeState = \to_end extend state ->
+    if state.focused_id == "" || is_marked state then
+        state
+    else
+        let pos = if to_end then state.buffer.length else 0
+        move pos extend state
+
+private pure def find_line_idx :: i64 -> bool -> ref [Flex.Line] -> i64 = \pos trailing rows ->
+    let mut idx = rows.length - 1
+    let mut found = false
+    for i in 0 ..< rows.length do
+        if not found then
+            let r = ref rows[i]
+            let inside = pos >= r.start && pos < r.end
+            let hard_end = i + 1 < rows.length && rows[i + 1].start > r.end
+            let at_end = pos == r.end && (trailing || hard_end || i == rows.length - 1)
+            if inside || at_end then
+                idx = i
+                found = true
+            else
+                ()
+        else
+            ()
+    if idx < 0 then 0 else idx
+
+/// 現在行（折り返しまたは改行区切り）の先頭または末尾へ移動し、折り返し境界の親和性を保持します。
+pure def line_edge :: bool -> bool -> ref [Flex.Line] -> own ImeState -> ImeState = \to_end extend rows state ->
+    if state.focused_id == "" || is_marked state then
+        state
+    elif rows.length == 0 then
+        let pos = caret state
+        let target = if to_end then row_end pos state.buffer else row_start pos state.buffer
+        move target extend state
+    else
+        let pos = caret state
+        let idx = find_line_idx pos state.trailing rows
+        let row = ref rows[idx]
+        let target = if to_end then row.end else row.start
+        let next_wrap =
+            to_end
+                && idx + 1 < rows.length
+                && row.end == rows[idx + 1].start
+                && row.end > row.start
+                && state.buffer[row.end - 1] != 0x000a
+        move target extend state |> bias next_wrap
+
+/// Home・End・Cmd+左右矢印のテキスト移動キーを処理します。
+pure def nav_key :: Focus.Key -> ref [Flex.Line] -> own ImeState -> (ImeState * bool) = \k rows state ->
+    if state.focused_id == "" || is_marked state || k.ctrl || k.alt then
+        (state, false)
+    elif k.code == Focus.HOME then
+        let next = if k.cmd then doc_edge false k.shift state else line_edge false k.shift rows state
+        (next, true)
+    elif k.code == Focus.END then
+        let next = if k.cmd then doc_edge true k.shift state else line_edge true k.shift rows state
+        (next, true)
+    elif k.code == Focus.LEFT && k.cmd then
+        (word_step (-1) k.shift state, true)
+    elif k.code == Focus.RIGHT && k.cmd then
+        (word_step 1 k.shift state, true)
+    else
+        (state, false)
+
+/// 直後の書記素または選択範囲を削除します。
+pure def delete_forward :: own ImeState -> (ImeState * Maybe<string>) = \state ->
+    if is_marked state then
+        (state, Maybe.None)
+    elif state.selected_len > 0 then
+        cut state
+    else
+        let pos = caret state
+        if pos >= state.buffer.length then
+            (state, Maybe.None)
+        else
+            let stop = next 1 pos state.buffer
+            let (edited, out) = insert "" (pos as i64u) ((stop - pos) as i64u) state
+            (edited, Maybe.Some out)
+
+/// キャレットから前後どちらかの単語境界まで（選択中は選択範囲）を削除します。
+pure def delete_word :: i64 -> own ImeState -> (ImeState * Maybe<string>) = \delta state ->
+    if is_marked state then
+        (state, Maybe.None)
+    elif state.selected_len > 0 then
+        cut state
+    else
+        let pos = caret state
+        let target = word_boundary delta pos state.buffer
+        let lo = if target < pos then target else pos
+        let hi = if target > pos then target else pos
+        if hi <= lo then
+            (state, Maybe.None)
+        else
+            let buf = splice lo (hi - lo) "" state.buffer
+            let out = $"{buf}"
+            ({ state with buffer = buf, selected_loc = lo, selected_len = 0, anchor = -1, trailing = false }, Maybe.Some out)
+
+/// Cmd+Backspace・Cmd+Delete の単語削除を処理します。
+pure def edit_key :: Focus.Key -> own ImeState -> (ImeState * Maybe<string> * bool) = \k state ->
+    if state.focused_id == "" || is_marked state || not k.cmd || k.ctrl || k.alt then
+        (state, Maybe.None, false)
+    elif k.code == Focus.BACKSPACE then
+        let (next, out) = delete_word (-1) state
+        (next, out, true)
+    elif k.code == Focus.DELETE then
+        let (next, out) = delete_word 1 state
+        (next, out, true)
+    else
+        (state, Maybe.None, false)
+
+/// Cmd+C・X・V・A および Windows 標準の Insert/Delete 系クリップボード操作を処理します。
 def clip :: Focus.Key -> ref Clipboard -> own ImeState -> (ImeState * Maybe<string> * bool) = \k board state ->
-    if not k.cmd || k.ctrl || k.alt || k.shift || state.focused_id == "" || is_marked state then
+    if state.focused_id == "" || is_marked state || k.ctrl || k.alt then
+        (state, Maybe.None, false)
+    elif not k.cmd && k.shift && k.code == Focus.INSERT then
+        let (next, committed) = paste (Clipboard.read board) state
+        (next, Maybe.Some committed, true)
+    elif not k.cmd && k.shift && k.code == Focus.DELETE then
+        if state.selected_len > 0 then Clipboard.write (copy state) board else ()
+        let (next, committed) = cut state
+        (next, committed, true)
+    elif not k.cmd || k.shift then
         (state, Maybe.None, false)
     elif k.code == Focus.A then
         (all state, Maybe.None, true)
-    elif k.code == Focus.C then
+    elif k.code == Focus.C || k.code == Focus.INSERT then
         if state.selected_len > 0 then Clipboard.write (copy state) board else ()
         (state, Maybe.None, true)
     elif k.code == Focus.X then
@@ -374,3 +542,64 @@ test "TextInput Unicode Indic Hangul and Arabic clusters move and backspace toge
     let (hangul, _) = backspace (clone arabic)
     let (indic, _) = backspace (clone hangul)
     assert (arabic.buffer.length == 4 && hangul.buffer.length == 2 && indic.buffer == "")
+
+test "ImeState word navigation deletion line edges and Insert clipboard shortcuts" =
+    let s0 = empty() |> focus "in" "hello, 世界😀 end" |> move 0 false
+    let w1 = clone s0 |> word_step 1 false
+    assert (caret w1 == 5)
+    let w2 = clone w1 |> word_step 1 false
+    assert (caret w2 == 6)
+    let w3 = clone w2 |> word_step 1 true
+    assert (copy w3 == " 世界😀")
+    let wb = clone w3 |> word_step (-1) false
+    assert (caret wb == 7)
+    let (del_prev, prev_out) = clone s0 |> move 6 false |> delete_word (-1)
+    assert (del_prev.buffer == "hello 世界😀 end" && prev_out == Maybe.Some "hello 世界😀 end")
+    let (del_word, word_out) = clone s0 |> move 5 false |> delete_word (-1)
+    assert (del_word.buffer == ", 世界😀 end" && word_out == Maybe.Some ", 世界😀 end")
+    let (del_next, next_out) = clone s0 |> move 0 false |> delete_word 1
+    assert (del_next.buffer == ", 世界😀 end" && next_out == Maybe.Some ", 世界😀 end")
+
+    let rows = [
+        Flex.Line { start: 0, end: 4, bounds: Geom.bounds 0.0 0.0 40.0 16.0 },
+        Flex.Line { start: 4, end: 8, bounds: Geom.bounds 0.0 16.0 40.0 16.0 },
+    ]
+    let wrap = empty() |> focus "in" "abcdefgh" |> move 1 false
+    let end0 = clone wrap |> line_edge true false rows
+    assert (caret end0 == 4 && end0.trailing)
+    let home0 = clone end0 |> line_edge false true rows
+    assert (home0.selected_loc == 0 && home0.selected_len == 4 && not home0.trailing)
+    let doc_e = clone wrap |> doc_edge true false
+    assert (caret doc_e == 8)
+
+    let hard_rows = [
+        Flex.Line { start: 0, end: 3, bounds: Geom.bounds 0.0 0.0 30.0 16.0 },
+        Flex.Line { start: 4, end: 7, bounds: Geom.bounds 0.0 16.0 30.0 16.0 },
+    ]
+    let hard = empty() |> focus "in" "abc\ndef" |> move 3 false
+    let hard_home = clone hard |> line_edge false false hard_rows
+    let hard_end = clone hard |> line_edge true false hard_rows
+    assert (caret hard_home == 0 && caret hard_end == 3)
+    let empty_head_rows = [
+        Flex.Line { start: 0, end: 0, bounds: Geom.bounds 0.0 0.0 0.0 16.0 },
+        Flex.Line { start: 1, end: 4, bounds: Geom.bounds 0.0 16.0 30.0 16.0 },
+    ]
+    let empty_head = empty() |> focus "in" "\ndef" |> move 0 false
+    assert (caret (clone empty_head |> line_edge false false empty_head_rows) == 0)
+    assert (caret (clone empty_head |> line_edge true false empty_head_rows) == 0)
+    let soft_at_3 = [
+        Flex.Line { start: 0, end: 3, bounds: Geom.bounds 0.0 0.0 30.0 16.0 },
+        Flex.Line { start: 3, end: 6, bounds: Geom.bounds 0.0 16.0 30.0 16.0 },
+    ]
+    let soft_s = empty() |> focus "in" "abcdef" |> move 3 false
+    assert (caret (clone soft_s |> bias true |> line_edge false false soft_at_3) == 0)
+    assert (caret (clone soft_s |> bias false |> line_edge false false soft_at_3) == 3)
+
+    let board = Clipboard.memory ()
+    let sel = empty() |> focus "in" "alpha" |> all
+    let (copied, _, c_ok) = clip (Focus.key Focus.INSERT |> Focus.cmd) board sel
+    assert (c_ok && Clipboard.read board == "alpha")
+    let (cut_s, cut_out, x_ok) = clip (Focus.key Focus.DELETE |> Focus.shift) board copied
+    assert (x_ok && cut_out == Maybe.Some "" && cut_s.buffer == "")
+    let (pasted, paste_out, v_ok) = clip (Focus.key Focus.INSERT |> Focus.shift) board cut_s
+    assert (v_ok && paste_out == Maybe.Some "alpha" && pasted.buffer == "alpha")

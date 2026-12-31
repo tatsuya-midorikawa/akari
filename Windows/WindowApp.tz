@@ -307,20 +307,6 @@ private def refresh_candidate :: i64 -> unit = \tok ->
     | Maybe.Some (hwnd, scale, font_size, rect) -> Ime.update_candidate hwnd scale font_size rect
     | Maybe.None -> ()
 
-private pure def forward_delete :: own ImeState -> (ImeState * Maybe<string>) = \state ->
-    if ImeState.is_marked state then
-        (state, Maybe.None)
-    elif state.selected_len > 0 then
-        ImeState.cut state
-    else
-        let pos = ImeState.caret state
-        if pos >= state.buffer.length then
-            (state, Maybe.None)
-        else
-            let next_pos = ImeState.next 1 pos state.buffer
-            let (edited, out) = ImeState.insert "" (pos as i64u) ((next_pos - pos) as i64u) state
-            (edited, Maybe.Some out)
-
 private def apply_delete_key :: Focus.Key -> i64 -> Geom.Size -> ref Scroll.State -> own ImeState -> (ImeState * bool) = \k driver_tok vp scroll ime ->
     if ime.focused_id == "" || ImeState.is_marked ime then
         (ime, false)
@@ -330,8 +316,8 @@ private def apply_delete_key :: Focus.Key -> i64 -> Geom.Size -> ref Scroll.Stat
         | Maybe.Some text -> commit_ime driver_tok vp scroll edited text
         | Maybe.None -> ()
         (edited, true)
-    elif k.code == Ime.FORWARD_DELETE then
-        let (edited, out) = forward_delete ime
+    elif k.code == Focus.DELETE then
+        let (edited, out) = ImeState.delete_forward ime
         match out with
         | Maybe.Some text -> commit_ime driver_tok vp scroll edited text
         | Maybe.None -> ()
@@ -702,14 +688,16 @@ private def on_wnd_proc :: i64u -> i32u -> i64u -> i64 -> i64 = \hwnd msg w_para
         let alt = Win32.key_down Ime.VK_MENU
         let shift = Win32.key_down Ime.VK_SHIFT
         let win = Win32.key_down Ime.VK_LWIN || Win32.key_down Ime.VK_RWIN
-        let _ = dispatch_key tok (Ime.translate_key (w_param as i32) ctrl alt shift win)
+        let alt_gr = Ime.is_alt_gr (Win32.key_down Ime.VK_LCONTROL) (Win32.key_down Ime.VK_RCONTROL) (Win32.key_down Ime.VK_RMENU)
+        let _ = dispatch_key tok (Ime.translate_key_altgr (w_param as i32) ctrl alt shift win alt_gr)
         0
     elif msg == Win32.WM_SYSKEYDOWN then
         let ctrl = Win32.key_down Ime.VK_CONTROL
         let alt = Win32.key_down Ime.VK_MENU
         let shift = Win32.key_down Ime.VK_SHIFT
         let win = Win32.key_down Ime.VK_LWIN || Win32.key_down Ime.VK_RWIN
-        if dispatch_key tok (Ime.translate_key (w_param as i32) ctrl alt shift win) then
+        let alt_gr = Ime.is_alt_gr (Win32.key_down Ime.VK_LCONTROL) (Win32.key_down Ime.VK_RCONTROL) (Win32.key_down Ime.VK_RMENU)
+        if dispatch_key tok (Ime.translate_key_altgr (w_param as i32) ctrl alt shift win alt_gr) then
             0
         else
             Win32.def_proc hwnd msg w_param l_param

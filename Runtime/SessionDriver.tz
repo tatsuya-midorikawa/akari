@@ -221,36 +221,63 @@ private def pointer_caret :: ref Owned.Function<(f64 * f64 * string), i64> -> Ge
             ()
     found
 
-private def key_cmd :: i64 -> ref Owned.Function<('msg * 'state), ('state * ['fx])> -> ref Owned.Function<'fx, unit> -> ref Owned.Function<'state, ('state * Node<'msg>)> -> own (f64 -> ref string -> Geom.Size) -> Focus.Key -> Geom.Size -> own Scroll.State -> own Focus.KeyResult<'msg> -> bool -> own Maybe<Clipboard> -> Response = \state_tok u_ref e_ref v_ref mfn k vp scroll result moved board ->
-    let vertical = result.ime
-    let (edited, clip_text, clipped) =
-        match board with
-        | Maybe.Some b ->
-            if result.outcome.handled || result.outcome.stopped || moved then (vertical, Maybe.None, false)
-            else ImeState.clip k b vertical
-        | Maybe.None -> (vertical, Maybe.None, false)
-    let (next_ime, committed, newline) =
-        if not clipped && not moved && not result.outcome.handled && not result.outcome.stopped
-            && k.code == Focus.ENTER && not k.cmd && not k.ctrl && not k.alt
-            && edited.focused_id != "" && not (ImeState.is_marked edited) then
-            let (next, text) = ImeState.insert "\n" ImeState.NOT_FOUND 0 (ImeState.clone edited)
-            let (tree, _) = Focus.scan_metric mfn vp (Scroll.clone scroll) (ImeState.clone edited) (eval_tree state_tok v_ref)
-            let (_, multi, msg) = input_node $"{edited.focused_id}" text tree
-            if multi then (next, msg, true) else (edited, Maybe.None, false)
+private def focused_lines :: ref string -> ref Flex.Layout<'msg> -> [Flex.Line] = \focused layout ->
+    let mut found: [Flex.Line] = []
+    for i in 0 ..< layout.texts.length do
+        let t = ref layout.texts[i]
+        if t.input_id != "" && t.input_id == deref focused then
+            found = Array.init t.lines.length (\j -> t.lines[j])
         else
-            (edited, Maybe.None, false)
-    match clip_text with
+            ()
+    found
+
+private def commit_input_text :: i64 -> ref Owned.Function<('msg * 'state), ('state * ['fx])> -> ref Owned.Function<'fx, unit> -> ref Owned.Function<'state, ('state * Node<'msg>)> -> ref Owned.Function<(f64 * string), Geom.Size> -> Geom.Size -> own Scroll.State -> ref ImeState -> own Maybe<string> -> unit = \state_tok u_ref e_ref v_ref m_ref vp scroll ime text_opt ->
+    match text_opt with
     | Maybe.Some text ->
-        let (tree, _) = Focus.scan_metric mfn vp (Scroll.clone scroll) (ImeState.clone next_ime) (eval_tree state_tok v_ref)
-        let (_, _, msg) = input_node $"{next_ime.focused_id}" text tree
+        let (tree, _) = Focus.scan_metric (\sz s -> Owned.call m_ref (sz, $"{s}")) vp scroll (ImeState.clone ime) (eval_tree state_tok v_ref)
+        let (_, _, msg) = input_node $"{ime.focused_id}" text tree
         match msg with
         | Maybe.Some value -> apply_msg state_tok u_ref e_ref value
         | Maybe.None -> ()
     | Maybe.None -> ()
+
+private def finish_nav_key :: i64 -> ref Owned.Function<('msg * 'state), ('state * ['fx])> -> ref Owned.Function<'fx, unit> -> Focus.Key -> ref [Flex.Line] -> own Focus.KeyResult<'msg> -> Response = \state_tok u_ref e_ref k rows result ->
+    let blocked = result.outcome.handled || result.outcome.stopped
+    let (next_ime, nav_handled) =
+        if blocked then (result.ime, false) else ImeState.nav_key k rows result.ime
+    apply_msgs state_tok u_ref e_ref result.outcome.messages
+    KeyResult (result.focus, next_ime, blocked || nav_handled)
+
+private def key_cmd :: i64 -> ref Owned.Function<('msg * 'state), ('state * ['fx])> -> ref Owned.Function<'fx, unit> -> ref Owned.Function<'state, ('state * Node<'msg>)> -> ref Owned.Function<(f64 * string), Geom.Size> -> Focus.Key -> Geom.Size -> own Scroll.State -> ref [Flex.Line] -> own Focus.KeyResult<'msg> -> bool -> own Maybe<Clipboard> -> Response = \state_tok u_ref e_ref v_ref m_ref k vp scroll rows result moved board ->
+    let base_ime = result.ime
+    let blocked = result.outcome.handled || result.outcome.stopped || moved
+    let (navigated, nav_handled) =
+        if blocked then (base_ime, false) else ImeState.nav_key k rows base_ime
+    let (edited, clip_text, clipped) =
+        match board with
+        | Maybe.Some b ->
+            if blocked || nav_handled then (navigated, Maybe.None, false)
+            else ImeState.clip k b navigated
+        | Maybe.None -> (navigated, Maybe.None, false)
+    let (after_edit, edit_text, edit_handled) =
+        if blocked || nav_handled || clipped then (edited, Maybe.None, false)
+        else ImeState.edit_key k edited
+    let (next_ime, committed, newline) =
+        if not blocked && not nav_handled && not clipped && not edit_handled
+            && k.code == Focus.ENTER && not k.cmd && not k.ctrl && not k.alt
+            && after_edit.focused_id != "" && not (ImeState.is_marked after_edit) then
+            let (next, text) = ImeState.insert "\n" ImeState.NOT_FOUND 0 (ImeState.clone after_edit)
+            let (tree, _) = Focus.scan_metric (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (Scroll.clone scroll) (ImeState.clone after_edit) (eval_tree state_tok v_ref)
+            let (_, multi, msg) = input_node $"{after_edit.focused_id}" text tree
+            if multi then (next, msg, true) else (after_edit, Maybe.None, false)
+        else
+            (after_edit, Maybe.None, false)
+    commit_input_text state_tok u_ref e_ref v_ref m_ref vp (Scroll.clone scroll) next_ime clip_text
+    commit_input_text state_tok u_ref e_ref v_ref m_ref vp scroll next_ime edit_text
     match committed with
     | Maybe.Some msg -> apply_msg state_tok u_ref e_ref msg
     | Maybe.None -> ()
-    let handled = result.outcome.handled || result.outcome.stopped || moved || clipped || newline
+    let handled = blocked || nav_handled || clipped || edit_handled || newline
     apply_msgs state_tok u_ref e_ref result.outcome.messages
     KeyResult (result.focus, next_ime, handled)
 
@@ -373,13 +400,30 @@ def create :: own Owned.Function<'fx, unit> -> own Owned.Function<(f64 * string)
                 let _ = layout
                 CharBias (idx, trailing)
             | KeyDown (k, vp, fid, ime) ->
-                let initial = Focus.press_metric (\sz s -> Owned.call m_ref (sz, $"{s}")) (Scroll.empty()) vp k fid ime (eval_tree state_tok v_ref)
-                let (result, moved) = vertical_key state_tok v_ref m_ref a_ref i_ref k vp (Scroll.empty()) initial
-                key_cmd state_tok u_ref e_ref v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) k vp (Scroll.empty()) result moved Maybe.None
+                if (k.code == Focus.HOME || k.code == Focus.END) && ime.focused_id != "" then
+                    let initial = Focus.press_metric (\sz s -> Owned.call m_ref (sz, $"{s}")) (Scroll.empty()) vp k fid (ImeState.clone ime) (eval_tree state_tok v_ref)
+                    let empty_s = Scroll.empty()
+                    let fid_copy = $"{ime.focused_id}"
+                    let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp ime empty_s
+                    let rows = focused_lines fid_copy layout
+                    let _ = layout
+                    finish_nav_key state_tok u_ref e_ref k rows initial
+                else
+                    let initial = Focus.press_metric (\sz s -> Owned.call m_ref (sz, $"{s}")) (Scroll.empty()) vp k fid ime (eval_tree state_tok v_ref)
+                    let (result, moved) = vertical_key state_tok v_ref m_ref a_ref i_ref k vp (Scroll.empty()) initial
+                    key_cmd state_tok u_ref e_ref v_ref m_ref k vp (Scroll.empty()) [] result moved Maybe.None
             | ClipKey (k, vp, fid, ime, scroll, board) ->
-                let initial = Focus.press_metric (\sz s -> Owned.call m_ref (sz, $"{s}")) (Scroll.clone scroll) vp k fid ime (eval_tree state_tok v_ref)
-                let (result, moved) = vertical_key state_tok v_ref m_ref a_ref i_ref k vp (Scroll.clone scroll) initial
-                key_cmd state_tok u_ref e_ref v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) k vp scroll result moved (Maybe.Some board)
+                if (k.code == Focus.HOME || k.code == Focus.END) && ime.focused_id != "" then
+                    let initial = Focus.press_metric (\sz s -> Owned.call m_ref (sz, $"{s}")) (Scroll.clone scroll) vp k fid (ImeState.clone ime) (eval_tree state_tok v_ref)
+                    let fid_copy = $"{ime.focused_id}"
+                    let layout = eval_scroll state_tok v_ref (\sz s -> Owned.call m_ref (sz, $"{s}")) vp ime scroll
+                    let rows = focused_lines fid_copy layout
+                    let _ = layout
+                    finish_nav_key state_tok u_ref e_ref k rows initial
+                else
+                    let initial = Focus.press_metric (\sz s -> Owned.call m_ref (sz, $"{s}")) (Scroll.clone scroll) vp k fid ime (eval_tree state_tok v_ref)
+                    let (result, moved) = vertical_key state_tok v_ref m_ref a_ref i_ref k vp (Scroll.clone scroll) initial
+                    key_cmd state_tok u_ref e_ref v_ref m_ref k vp scroll [] result moved (Maybe.Some board)
             | SyncFocus (vp, fid, ime) ->
                 let (_, registry) = Focus.scan_metric (\sz s -> Owned.call m_ref (sz, $"{s}")) vp (Scroll.empty()) (ImeState.clone ime) (eval_tree state_tok v_ref)
                 let (next_fid, next_ime) = Focus.sync registry fid ime

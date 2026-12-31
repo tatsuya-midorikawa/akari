@@ -25,9 +25,6 @@ const IMR_QUERYCHARPOSITION: i64u = 0x0006
 /// WM_IME_REQUEST: 周囲文脈の問い合わせです。
 const IMR_DOCUMENTFEED: i64u = 0x0007
 
-/// 前方削除キー（Delete）の共通キーコードです。
-const FORWARD_DELETE: i64 = 117
-
 /// Backspace キーの Win32 仮想キーコードです。
 const VK_BACK: i32 = 0x08
 /// Tab キーの Win32 仮想キーコードです。
@@ -44,17 +41,40 @@ const VK_MENU: i32 = 0x12
 const VK_LWIN: i32 = 0x5b
 /// 右 Windows キーの Win32 仮想キーコードです。
 const VK_RWIN: i32 = 0x5c
+/// 左 Control キーの Win32 仮想キーコードです。
+const VK_LCONTROL: i32 = 0xa2
+/// 右 Control キーの Win32 仮想キーコードです。
+const VK_RCONTROL: i32 = 0xa3
+/// 右 Alt キーの Win32 仮想キーコードです。
+const VK_RMENU: i32 = 0xa5
 
 private const CFS_EXCLUDE: i32u = 0x0080
 private const NI_COMPOSITIONSTR: i32u = 0x0015
 private const CPS_CANCEL: i32u = 0x0004
 private const VK_ESCAPE: i32 = 0x1b
 private const VK_SPACE: i32 = 0x20
+private const VK_PRIOR: i32 = 0x21
+private const VK_NEXT: i32 = 0x22
+private const VK_END: i32 = 0x23
+private const VK_HOME: i32 = 0x24
 private const VK_LEFT: i32 = 0x25
 private const VK_UP: i32 = 0x26
 private const VK_RIGHT: i32 = 0x27
 private const VK_DOWN: i32 = 0x28
+private const VK_INSERT: i32 = 0x2d
 private const VK_DELETE: i32 = 0x2e
+private const VK_OEM_1: i32 = 0xba
+private const VK_OEM_PLUS: i32 = 0xbb
+private const VK_OEM_COMMA: i32 = 0xbc
+private const VK_OEM_MINUS: i32 = 0xbd
+private const VK_OEM_PERIOD: i32 = 0xbe
+private const VK_OEM_2: i32 = 0xbf
+private const VK_OEM_3: i32 = 0xc0
+private const VK_OEM_4: i32 = 0xdb
+private const VK_OEM_5: i32 = 0xdc
+private const VK_OEM_6: i32 = 0xdd
+private const VK_OEM_7: i32 = 0xde
+private const VK_OEM_102: i32 = 0xe2
 private const LOGFONT_BYTES: i64 = 92
 private const RECONVERT_HDR_BYTES: i64 = 32
 private const CHARPOS_BYTES: i64 = 36
@@ -145,29 +165,78 @@ private extern "ImmSetCompositionFontW" def c_imm_set_font :: i64u -> ref [ubyte
 @link("imm32")
 private extern "ImmNotifyIME" def c_imm_notify :: i64u -> i32u -> i32u -> i32u -> i32
 
+private pure def oem_to_code :: i32 -> i64 = \vk ->
+    if vk == VK_OEM_1 then 41
+    elif vk == VK_OEM_PLUS then 24
+    elif vk == VK_OEM_COMMA then 43
+    elif vk == VK_OEM_MINUS then 27
+    elif vk == VK_OEM_PERIOD then 47
+    elif vk == VK_OEM_2 then 44
+    elif vk == VK_OEM_3 then 50
+    elif vk == VK_OEM_4 then 33
+    elif vk == VK_OEM_5 then 42
+    elif vk == VK_OEM_6 then 30
+    elif vk == VK_OEM_7 then 39
+    elif vk == VK_OEM_102 then 10
+    else -1
+
+private pure def numpad_to_code :: i32 -> i64 = \vk ->
+    if vk >= 0x60 && vk <= 0x69 then
+        let pads = [82, 83, 84, 85, 86, 87, 88, 89, 91, 92]
+        pads[(vk - 0x60) as i64]
+    elif vk == 0x6a then 67
+    elif vk == 0x6b then 69
+    elif vk == 0x6c then 95
+    elif vk == 0x6d then 78
+    elif vk == 0x6e then 65
+    elif vk == 0x6f then 75
+    else -1
+
 private pure def vk_to_code :: i32 -> i64 = \vk ->
     if vk == VK_TAB then Focus.TAB
     elif vk == VK_RETURN then Focus.ENTER
     elif vk == VK_ESCAPE then Focus.ESCAPE
     elif vk == VK_SPACE then Focus.SPACE
     elif vk == VK_BACK then Focus.BACKSPACE
-    elif vk == VK_DELETE then FORWARD_DELETE
+    elif vk == VK_INSERT then Focus.INSERT
+    elif vk == VK_HOME then Focus.HOME
+    elif vk == VK_PRIOR then Focus.PAGE_UP
+    elif vk == VK_DELETE then Focus.DELETE
+    elif vk == VK_END then Focus.END
+    elif vk == VK_NEXT then Focus.PAGE_DOWN
     elif vk == VK_LEFT then Focus.LEFT
     elif vk == VK_RIGHT then Focus.RIGHT
     elif vk == VK_DOWN then Focus.DOWN
     elif vk == VK_UP then Focus.UP
+    elif vk >= 0x70 && vk <= 0x7b then
+        let fns = [Focus.F1, Focus.F2, Focus.F3, Focus.F4, Focus.F5, Focus.F6, Focus.F7, Focus.F8, Focus.F9, Focus.F10, Focus.F11, Focus.F12]
+        fns[(vk - 0x70) as i64]
     elif vk >= 0x41 && vk <= 0x5a then
         let letters = [0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6]
         letters[(vk - 0x41) as i64]
     elif vk >= 0x30 && vk <= 0x39 then
         let digits = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25]
         digits[(vk - 0x30) as i64]
+    elif vk >= 0x60 && vk <= 0x6f then
+        numpad_to_code vk
     else
-        -1
+        oem_to_code vk
+
+/// 左 Ctrl と右 Alt の同時押下から AltGr 状態かを判定します。
+pure def is_alt_gr :: bool -> bool -> bool -> bool = \lctrl rctrl ralt ->
+    lctrl && not rctrl && ralt
+
+/// AltGr 状態を考慮して Win32 仮想キーと修飾状態を Focus.Key へ変換します。
+pure def translate_key_altgr :: i32 -> bool -> bool -> bool -> bool -> bool -> Focus.Key = \vk ctrl alt shift win alt_gr ->
+    if alt_gr then
+        Focus.key (-1)
+    else
+        let cmd = ctrl || win
+        Focus.key (vk_to_code vk) |> Focus.mods cmd false alt shift
 
 /// Win32 仮想キーと修飾状態を Focus.Key へ変換します（Ctrl/Win を主修飾 cmd へ割り当てます）。
 pure def translate_key :: i32 -> bool -> bool -> bool -> bool -> Focus.Key = \vk ctrl alt shift win ->
-    Focus.key (vk_to_code vk) |> Focus.mods (ctrl || win) false alt shift
+    translate_key_altgr vk ctrl alt shift win false
 
 private pure def apply_result :: i64 -> Maybe<string> -> own ImeState -> (ImeState * Maybe<string>) = \flags result_opt state ->
     if (flags & (GCS_RESULTSTR as i64)) == 0 then
@@ -624,7 +693,23 @@ test "WindowsIme translates virtual keys and maps Ctrl to primary cmd modifier" 
     assert (translate_key VK_TAB false false true false == (Focus.key Focus.TAB |> Focus.mods false false false true))
     assert (translate_key VK_RETURN false false false false == Focus.key Focus.ENTER)
     assert (translate_key VK_BACK false false false false == Focus.key Focus.BACKSPACE)
-    assert (translate_key VK_DELETE false false false false == Focus.key FORWARD_DELETE)
+    assert (translate_key VK_DELETE false false false false == Focus.key Focus.DELETE)
+    assert (translate_key VK_INSERT false false false false == Focus.key Focus.INSERT)
+    assert (translate_key VK_HOME false false false false == Focus.key Focus.HOME)
+    assert (translate_key VK_END false false false false == Focus.key Focus.END)
+    assert (translate_key VK_PRIOR false false false false == Focus.key Focus.PAGE_UP)
+    assert (translate_key VK_NEXT false false false false == Focus.key Focus.PAGE_DOWN)
+    assert (translate_key 0x70 false false false false == Focus.key Focus.F1)
+    assert (translate_key 0x7b false false false false == Focus.key Focus.F12)
+    assert (translate_key 0x60 false false false false == Focus.key 82)
+    assert (translate_key 0x6f false false false false == Focus.key 75)
+    assert (translate_key VK_OEM_1 false false false false == Focus.key 41)
+    assert (translate_key VK_OEM_MINUS false false false false == Focus.key 27)
+    assert (translate_key VK_OEM_102 false false false false == Focus.key 10)
+    assert (is_alt_gr true false true)
+    assert (not (is_alt_gr true true true))
+    let ag = translate_key_altgr 0x51 true true false false true
+    assert (ag.code == -1 && not ag.cmd && not ag.alt && not ag.ctrl)
     assert (translate_key VK_LEFT false false false false == Focus.key Focus.LEFT)
     assert (translate_key VK_RIGHT false false false false == Focus.key Focus.RIGHT)
     assert (translate_key VK_UP false false false false == Focus.key Focus.UP)

@@ -214,7 +214,17 @@ def scheduler :: ref Anchor.Shared<Mutex<Effect.Clock>> -> Effect.PlatformSchedu
 def advance :: i64 -> ref Anchor.Shared<Mutex<Effect.Clock>> -> unit = \ms clock ->
     Effect.advance ms clock
 
-/// キーを送信し、Tab・Shift+Tab とコンテキスト付きショートカットを処理します。
+private def focused_lines :: ref string -> ref Flex.Layout<'msg> -> [Flex.Line] = \focused layout ->
+    let mut found: [Flex.Line] = []
+    for i in 0 ..< layout.texts.length do
+        let t = ref layout.texts[i]
+        if t.input_id != "" && t.input_id == deref focused then
+            found = Array.init t.lines.length (\j -> t.lines[j])
+        else
+            ()
+    found
+
+/// キーを送信し、Tab・Shift+Tab・テキスト移動・単語削除とコンテキスト付きショートカットを処理します。
 def key :: own (ref 'state -> Node<'msg>) -> own ('msg -> 'state -> ('state * ['fx])) -> Focus.Key -> own Session<'state, 'fx> -> Session<'state, 'fx> = \view_fn update_fn k sim ->
     let node = view_fn sim.state
     let scroll = Scroll.clone sim.scroll
@@ -222,30 +232,40 @@ def key :: own (ref 'state -> Node<'msg>) -> own ('msg -> 'state -> ('state * ['
     let next = { sim with focus = result.focus, ime = result.ime }
     let ime = ImeState.clone next.ime
     let layout = view_fn next.state |> Flex.compute_scroll Flex.measure next.ime next.scroll next.viewport
+    let blocked = result.outcome.handled || result.outcome.stopped
     let (vertical, moved) =
-        if result.outcome.handled || result.outcome.stopped then (ime, false)
-        else Flex.vertical Flex.advance Flex.index_at k layout ime
-    let (edited, committed, clipped) =
-        if result.outcome.handled || result.outcome.stopped || moved then (vertical, Maybe.None, false)
-        else ImeState.clip k next.clipboard vertical
-    let (edited, committed, newline) =
-        if not clipped && not moved && not result.outcome.handled && not result.outcome.stopped
-            && k.code == Focus.ENTER && not k.cmd && not k.ctrl && not k.alt
-            && edited.focused_id != "" && not (ImeState.is_marked edited)
-            && multiline edited.focused_id layout then
-            let (next, text) = ImeState.insert "\n" ImeState.NOT_FOUND 0 edited
-            (next, Maybe.Some text, true)
+        if blocked then (ime, false) else Flex.vertical Flex.advance Flex.index_at k layout ime
+    let rows =
+        if not blocked && not moved && (k.code == Focus.HOME || k.code == Focus.END) then
+            focused_lines vertical.focused_id layout
         else
-            (edited, committed, false)
+            []
+    let (navigated, nav_handled) =
+        if blocked || moved then (vertical, false) else ImeState.nav_key k rows vertical
+    let (edited, committed, clipped) =
+        if blocked || moved || nav_handled then (navigated, Maybe.None, false)
+        else ImeState.clip k next.clipboard navigated
+    let (after_edit, edit_text, edit_handled) =
+        if blocked || moved || nav_handled || clipped then (edited, Maybe.None, false)
+        else ImeState.edit_key k edited
+    let (final_ime, final_commit, newline) =
+        if not blocked && not moved && not nav_handled && not clipped && not edit_handled
+            && k.code == Focus.ENTER && not k.cmd && not k.ctrl && not k.alt
+            && after_edit.focused_id != "" && not (ImeState.is_marked after_edit)
+            && multiline after_edit.focused_id layout then
+            let (inserted, text) = ImeState.insert "\n" ImeState.NOT_FOUND 0 after_edit
+            (inserted, Maybe.Some text, true)
+        else
+            (after_edit, if edit_handled then edit_text else committed, false)
     let _ = layout
-    let next2 = { next with ime = edited }
+    let next2 = { next with ime = final_ime }
     let committed_sim =
-        match committed with
+        match final_commit with
         | Maybe.Some text ->
             let fid = $"{next2.ime.focused_id}"
             apply_committed view_fn update_fn fid text next2
         | Maybe.None -> next2
-    let _ = clipped || newline
+    let _ = clipped || edit_handled || newline
     let updated = step_msgs update_fn result.outcome.messages committed_sim
     let focus = $"{updated.focus}"
     let synced_ime = ImeState.clone updated.ime
